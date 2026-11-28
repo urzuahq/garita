@@ -11,6 +11,7 @@
   "receipt": null,
   "risk": {
     "approvals": 0,
+    "approved": null,
     "author_counts": false,
     "class": "routine",
     "enforced": true,

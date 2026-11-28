@@ -75,6 +75,7 @@
   "receipt": ".garita/receipts/20261121T031502Z-push-01M7XM3Q4T8Z6R2K9V5B1N0HCW.json",
   "risk": {
     "approvals": null,
+    "approved": null,
     "author_counts": null,
     "class": null,
     "enforced": null,

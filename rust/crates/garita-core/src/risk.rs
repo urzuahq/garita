@@ -161,6 +161,7 @@ impl RiskPolicy {
             approvals: Some(class.approvals),
             author_counts: Some(class.author_counts),
             needs_person: class.approvals >= 1,
+            approved: None,
             matched_by: matched.matched_by,
             required: Vec::new(),
         }
