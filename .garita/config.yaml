@@ -1,0 +1,11 @@
+schema_version: 1
+risk:
+  classes:
+    - { name: routine, approvals: 0 }
+    - { name: standard, approvals: 0 }
+    - { name: guarded, approvals: 1 }
+  default: standard
+  match:
+    - { paths: ["docs/**", "**/*.md", ".changeset/**", "scripts/*-test.sh"], class: routine }
+    - { paths: ["rust/**", "scripts/**", "Makefile"], class: standard }
+    - { paths: [".github/**", "knope.toml", "rust/crates/garita-io/src/hooks.rs", "scripts/install.sh"], class: guarded }
