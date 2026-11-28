@@ -35,7 +35,7 @@ jobs:
           persist-credentials: true
           fetch-depth: 0
           ref: ${{ github.event.pull_request.merge_commit_sha }}
-      - uses: urzuahq/platform/ci/actions/install-knope@ca5f32b64440d25e461701b78794ac16c652ae4b # v0.3.0
+      - uses: urzuahq/platform/ci/actions/install-knope@897021aff606c9d377b99ff203e528449ba7b9f4 # v0.5.0
       - name: configure git identity for the release tag
         run: |
           git config user.name "garita-release-bot"
