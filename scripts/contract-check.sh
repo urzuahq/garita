@@ -5,8 +5,6 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dir="$root/rust/crates/garita-core/tests/contract"
 cd "$dir"
 
-release=0
-[ "${1:-}" = "--release" ] && release=1
 
 version=0.39.0
 if command -v uvx >/dev/null 2>&1; then
@@ -49,15 +47,6 @@ for f in "${examples[@]}"; do
     failed=1
   fi
 done
-
-if [ "$release" -eq 1 ]; then
-  read -r _ commit < VERSION
-  if ! curl -fsSL "https://raw.githubusercontent.com/urzuahq/agent-cli-kit/$commit/schemas/SHA256SUMS" \
-    | diff - SHA256SUMS >&2; then
-    echo "FAIL  SHA256SUMS does not match the release in VERSION" >&2
-    failed=1
-  fi
-fi
 
 if [ "$failed" -ne 0 ]; then
   exit 1

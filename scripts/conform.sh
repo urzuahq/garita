@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # usage: scripts/conform.sh [GARITA] [KIT]
-# Runs the agent CLI kit's conformance runner against a garita binary (default: the debug build)
-# in a throwaway repository with a valid config and garita's hooks installed. KIT is a checkout of
-# agent-cli-kit at the commit in tests/contract/VERSION; without it the script clones one.
+# Runs the agent CLI kit's conformance runner locally against a garita binary (default: the debug
+# build) in the repository scripts/conform-fixture.sh builds; CI runs the same through the shared
+# agent-cli-contract action. KIT is a checkout of agent-cli-kit at the commit in
+# tests/contract/VERSION; without it the script clones one.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -31,19 +32,8 @@ if [ "$head" != "$commit" ]; then
   exit 2
 fi
 
-repo="$work/repo"
-mkdir -p "$repo/.garita" "$work/bin"
-ln -s "$garita" "$work/bin/garita"
+"$root/scripts/conform-fixture.sh" "$garita" "$work"
 export PATH="$work/bin:$PATH"
-git -C "$repo" init -q -b main
-printf '.garita/receipts/\n' > "$repo/.gitignore"
-printf 'schema_version: 1\nrisk:\n  classes: [{ name: routine }]\nchecks:\n  noop:\n    run: "true"\n    parser: exit-code\n    on: [commit, push, ci]\n' \
-  > "$repo/.garita/config.yaml"
-(cd "$repo" && garita hooks install > /dev/null)
-if ! (cd "$repo" && garita doctor) | grep -q '"status":"pass"'; then
-  echo "conform.sh: garita doctor does not pass in the fixture repository, so the runner would test a not-run" >&2
-  exit 2
-fi
 
-cd "$repo"
+cd "$work/repo"
 python3 -I "$kit/scripts/conform.py" "$work/bin/garita" --schemas "$contract" --require-run
