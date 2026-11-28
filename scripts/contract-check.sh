@@ -5,7 +5,6 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dir="$root/rust/crates/garita-core/tests/contract"
 cd "$dir"
 
-
 version=0.39.0
 if command -v uvx >/dev/null 2>&1; then
   run=(uvx "check-jsonschema==$version")
