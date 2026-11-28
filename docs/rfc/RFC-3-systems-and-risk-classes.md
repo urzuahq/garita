@@ -232,6 +232,7 @@ proposed to agent-cli-kit.
   "risk": { "class": "guarded", "source": "matched", "enforced": true,
             "requires": 2, "reached": 1, "met": false,
             "approvals": 1, "author_counts": false, "needs_person": true,
+            "approved": null,
             "matched_by": [ { "path": "crates/signing/key.rs", "pattern": "crates/signing/**",
                               "class": "guarded" } ],
             "required": [ { "check": "lint", "system": 0, "status": "pass" },
@@ -257,8 +258,14 @@ proposed to agent-cli-kit.
   `default`.
 - `needs_person` is `true` when `approvals` is 1 or more. A consumer that finds no `needs_person`
   assumes a person is needed.
+- `approved` is `null` in this release: garita does not read who approved a change, so approvals are
+  not checked. It is `null` also when `class` is `null`. A consumer must not read a missing approval
+  or a `met` of `true` as one.
 - `required` lists the checks the class requires at this trigger and their status.
 - `reached` is the highest system for which every required check passed, counting up from 0.
+- `met` is `true` when every system the class requires was reached, `false` when one was not, and
+  `null` while a required check has no status. It says nothing about approvals: a class that
+  requires only system 0 has `met` of `true` beside `approvals: 1`.
 - `enforced` is `false` when `enforce: false` (§3).
 
 **Reading the class alone.** `garita risk [--base <ref>]` matches the change against the merge
@@ -339,6 +346,7 @@ Decided by the maintainer on 2026-11-26, answering this record's proposed amendm
 - Judging whether a model's verdict is right. garita checks that it exists, what gave it and what
   it pins.
 - Verifying who approved a change on the forge. The report states the policy; the forge enforces it.
+  RFC-5 is to decide how garita reads approvals as evidence; until then `approved` is null.
 - Model-judged blocking outside a declared risk class.
 
 ## References

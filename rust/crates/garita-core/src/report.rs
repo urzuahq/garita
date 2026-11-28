@@ -413,6 +413,8 @@ pub struct Risk {
     pub approvals: Option<u64>,
     pub author_counts: Option<bool>,
     pub needs_person: bool,
+    /// Always null: garita does not read who approved a change.
+    pub approved: Option<bool>,
     pub matched_by: Vec<MatchedBy>,
     pub required: Vec<RequiredCheck>,
 }
@@ -430,6 +432,7 @@ impl Risk {
             approvals: None,
             author_counts: None,
             needs_person: true,
+            approved: None,
             matched_by: Vec::new(),
             required: Vec::new(),
         }

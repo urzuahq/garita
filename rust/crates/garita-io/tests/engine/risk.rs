@@ -85,6 +85,7 @@ fn a_matched_class_reports_its_properties_and_required_checks() {
     assert_eq!((risk.reached, risk.met), (Some(0), Some(true)));
     assert_eq!((risk.approvals, risk.author_counts), (Some(1), Some(false)));
     assert!(risk.needs_person);
+    assert_eq!(risk.approved, None);
     assert_eq!(
         risk.matched_by,
         [by("crates/core/a.rs", "crates/core/**", "core")]
@@ -114,6 +115,7 @@ fn an_unmatched_change_gets_the_default() {
     let risk = push(&repo).1.unwrap();
     assert_eq!(risk.class.as_deref(), Some("core"));
     assert_eq!(risk.source, RiskSource::Default);
+    assert_eq!(risk.approved, None);
     assert!(risk.matched_by.is_empty());
 }
 
@@ -186,6 +188,7 @@ fn an_invalid_base_policy_is_unreadable_and_the_run_goes_on() {
     assert_eq!(risk.class, None);
     assert_eq!(risk.source, RiskSource::BaseUnreadable);
     assert!(risk.needs_person);
+    assert_eq!(risk.approved, None);
     assert_eq!((risk.reached, risk.met), (Some(0), Some(true)));
     let f = finding(&out.report, "risk-unreadable");
     assert_eq!(f.severity, Severity::Info);
