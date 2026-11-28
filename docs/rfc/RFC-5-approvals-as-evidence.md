@@ -1,0 +1,177 @@
+---
+Stable-Id: 01M8J4QYRWYJ4P9DAG72J4PF6V
+Status: Draft
+Date: 2026-11-28
+Author: beauwilliams
+---
+# 5 — Approvals as evidence
+
+## Summary
+
+A risk class says how many people must approve a change of that class (RFC-3 §3), and garita
+reports the number. It never checks it: `approved` is null in every report. This RFC lets garita
+count the approvals a change has, from a file the CI workflow writes, and block a change whose
+class needs a person until enough qualifying people have approved its latest commit.
+
+garita reads the file and nothing else. It never calls the forge, holds a token or reads reviews
+itself. The file's shape is agent-cli-kit's (its approvals-file record), so garita and urzua read
+the same file the same way. This record states which approvals garita counts, what it reports,
+and where it blocks.
+
+## Motivation
+
+**A declared approval nobody checks is advice.** A repository whose agents act through a bot
+account declares `approvals: 1` for the classes that need a person. Today the forge's branch
+protection is the only thing that enforces it, and a repository without code owners has no rule
+that says which people count. garita already knows the change's class from the merge base's
+policy; it is the one place that can say "this class needs one person, and none has approved".
+
+**The forge's own count is the wrong count.** A forge counts an approval from the account that
+opened the pull request when settings allow it, an approval given before the latest push when
+stale approvals are kept, and an approval from a bot or an app. An agent that pushes as a bot and
+keeps a person as the commit author makes each of these easy to get wrong. The rules for who fills
+a seat belong in the policy beside the seat count, read from the merge base, where a change
+cannot alter them.
+
+**Structured in, structured out.** Reading reviews needs the forge's API, a token and a network,
+none of which a gate run on a developer's machine has, and all of which make a run depend on
+state garita cannot pin. A file written by the workflow at a known commit is an input like any
+other: declared, versioned, and the same on every machine that reads it.
+
+## Proposal
+
+### 1. The input
+
+`garita run` and `garita risk` take `--approvals <path>`, a file in agent-cli-kit's approvals-file
+shape. The kit's record defines the fields; garita uses these:
+
+- the head commit the file describes;
+- the account that opened the pull request, and the account that pushed the head commit;
+- each approval: the reviewer's account, the account's type as the forge reports it, and the
+  commit the approval was given on.
+
+Accounts are compared by their stable id, never by their name, since a name can change and be
+reused.
+
+`describe` declares the option on both commands (agent-cli-kit RFC-4 §6). A file that cannot be
+read or fails the kit's schema makes the run `not-run` with `error_kinds: ["usage"]`. A file whose
+head commit is not the commit garita judges makes it `not-run` with `error_kinds: ["environment"]`:
+an approval count for another commit is not evidence for this one.
+
+### 2. Who fills a seat
+
+An approval fills one seat when all of these hold:
+
+- it was given on the head commit garita judges. An approval given before the latest push does
+  not count, whatever the forge keeps;
+- the reviewer's account type is a person's (`User` on GitHub). A bot or an app never fills a
+  seat, and garita never decides that from an account's name;
+- with `author_counts: false`, the reviewer is neither the account that opened the pull request
+  nor the account that pushed the head commit;
+- with `requester_counts: false` (§3), the reviewer is not the person a `Requested-by` trailer
+  names;
+- the reviewer has not already filled a seat.
+
+`approved` is the number of seats filled. `approvals` stays the number the class needs.
+
+### 3. `Requested-by`
+
+A commit may carry a `Requested-by: Name <email>` trailer naming the person who directed the agent
+that wrote it. garita reads trailers from the commits between the merge base and the head with
+git, not from the file.
+
+A class may set `requester_counts: false`, so a person who asked for a change cannot also approve
+it. The trailer is written by the agent and garita cannot verify it, so it can only take a person
+out of the seats, never put one in. A forged or wrong trailer makes the gate stricter, never
+weaker.
+
+Matching a trailer's person to a reviewer's account needs a mapping from email to account, which
+the approvals file carries for each reviewer when the workflow can read it. A trailer garita
+cannot match to any reviewer removes nobody.
+
+### 4. What garita reports
+
+The `risk` key (RFC-3 §6, garita's extended contract) gains:
+
+| Key | Value |
+|---|---|
+| `approved` | Seats filled, or `null` when no approvals file was given |
+| `approvals_met` | `approved >= approvals`, or `null` when `approved` is `null` |
+| `seats` | Each counted approval's account and the commit, and each approval that did not count with the rule it failed (`stale`, `not-a-person`, `author`, `pusher`, `requester`, `duplicate`) |
+
+`met` keeps its meaning: every system the class requires was reached. A change is cleared for its
+class when both `met` and `approvals_met` are true.
+
+### 5. Where it blocks
+
+- **At `ci` and `merge`:** a change whose class needs a person, with `enforce: true`, and with
+  `approvals_met` false, gets a `risk` finding at `error` naming how many seats are filled and
+  how many are needed. The run fails. With `enforce: false` the same finding is at `info`.
+- **With no approvals file at `ci` or `merge`:** a class that needs a person gets the same finding
+  at `error`, since nothing shows a person approved. A repository that does not want garita to
+  enforce approvals leaves `enforce: false` or sets `approvals: 0`.
+- **At `commit` and `push`, and in an agent's session:** garita reports the class and
+  `needs_person` as information and never blocks on approvals. A local run has no approvals file,
+  and an approval cannot exist before a pull request does.
+
+The policy that decides the seats, `approvals`, `author_counts` and `requester_counts`, is read
+from the merge base like the rest of the `risk` section (RFC-3 §3), so a change cannot change who
+must approve it.
+
+This is the one part of RFC-3's Phase 2 enforcement brought forward: the `risk` finding at `error`
+for a missed approval. Enforcement of Systems 1 and 2 stays where RFC-3 puts it.
+
+### 6. The workflow that writes the file
+
+The file is written by a CI workflow that reads the forge, at the head commit, and re-run when a
+review is submitted or dismissed. That workflow is shared CI code and is not garita's. garita
+needs only that:
+
+- it writes the file for the commit the run judges;
+- under an event that runs with the target branch's permissions, it runs `garita risk`, which runs
+  no checks, with a released garita and the merge base's policy, and never a command the pull
+  request supplies.
+
+## Phases
+
+- **Phase 1 of this RFC:** `--approvals`, §2's seat rules without `Requested-by`, §4's keys, and
+  §5's finding at `ci` and `merge`.
+- **Phase 2:** `Requested-by` and `requester_counts`, once the approvals file carries an email
+  for each reviewer.
+
+## Decided so far
+
+Decided by the maintainer on 2026-11-28:
+
+- **Approvals are counted in a new record,** this one, which RFC-3 cites, rather than an
+  amendment to RFC-3.
+- **The approvals file's shape belongs to agent-cli-kit,** so garita and urzua read one shape.
+  This record cites it and does not define it.
+
+## Open questions
+
+1. **A dismissed approval.** Whether the file lists only approvals that stand, or every review with
+   its state, is the kit's choice; garita needs only the approvals that stand.
+2. **A person with two accounts.** Ids tell accounts apart, not people. Whether a repository can
+   declare that two accounts are one person, so an author's second account fills no seat.
+3. **Approvals from a team.** Whether a class can require that a seat be filled by a member of a
+   named team, which needs the file to carry membership.
+4. **Merge queues.** A queue tests a merged result whose commit no reviewer saw. Whether garita
+   accepts the approvals of the pull request's head commit for the queue's commit, and how the file
+   says which head it came from.
+
+## Non-goals
+
+- Reading reviews from the forge, or holding a token. The workflow writes a file; garita reads it.
+- Deciding from an account's name that it is a bot.
+- Letting a commit trailer add an approver.
+- Replacing the forge's branch protection. garita's check is required by the forge; the forge
+  still decides who may press merge.
+
+## References
+
+- RFC-3: risk classes, `approvals`, `author_counts`, the policy read from the merge base, and the
+  `risk` key.
+- RFC-1 §7: `garita merge`, which leaves a change whose class needs a person to a person.
+- agent-cli-kit RFC-4 §6: declaring a command's inputs in `describe`.
+- agent-cli-kit's approvals-file record: the file's shape (being drafted).
