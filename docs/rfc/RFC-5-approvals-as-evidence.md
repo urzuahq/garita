@@ -43,7 +43,8 @@ other: declared, versioned, and the same on every machine that reads it.
 ### 1. The input
 
 `garita run` and `garita risk` take `--approvals <path>`, a file in agent-cli-kit's approvals-file
-shape. The kit's record defines the fields; garita uses these:
+shape (its RFC-5 and `schemas/approvals.schema.json`). The kit's record defines the fields; garita
+uses these:
 
 - the head commit the file describes;
 - the account that opened the pull request, and the account that pushed the head commit;
@@ -51,7 +52,8 @@ shape. The kit's record defines the fields; garita uses these:
   commit the approval was given on.
 
 Accounts are compared by their stable id, never by their name, since a name can change and be
-reused.
+reused. garita reads the per-approval entries, which carry the account type and the commit; the
+plain list of approver names carries neither, so garita counts no seat from it alone.
 
 The file lists the approvals that stand when the workflow writes it. A dismissed or withdrawn
 approval is a review event, so the workflow runs again and writes a file without it; garita counts
@@ -64,7 +66,9 @@ branch, for a check the forge requires. garita records the file's sha256 in the 
 receipt names exactly the approvals it judged.
 
 `describe` declares the option on both commands (agent-cli-kit RFC-4 §6). A file that cannot be
-read or fails the kit's schema makes the run `not-run` with `error_kinds: ["usage"]`. A file whose
+read, fails the kit's schema, or breaks one of the kit's rules for a writer (the plain list of
+approver names disagrees with the approvals on the head commit, or an account is listed twice)
+makes the run `not-run` with `error_kinds: ["usage"]`. A file whose
 head commit is not the commit garita judges makes it `not-run` with `error_kinds: ["environment"]`:
 an approval count for another commit is not evidence for this one.
 
@@ -82,6 +86,12 @@ An approval fills one seat when all of these hold:
   names;
 - the reviewer has not already filled a seat.
 
+garita fails closed when the file leaves out what a rule needs. With `author_counts: false`, an
+approval fills no seat while the file does not name the account that opened the pull request, or
+does not name the account that pushed the head commit: garita cannot show the reviewer is neither.
+A file without per-approval entries fills no seat. Each such approval is reported with the rule it
+could not be judged by.
+
 `approved` is the number of seats filled. `approvals` stays the number the class needs.
 
 ### 3. `Requested-by`
@@ -95,8 +105,8 @@ it. The trailer is written by the agent and garita cannot verify it, so it can o
 out of the seats, never put one in. A forged or wrong trailer makes the gate stricter, never
 weaker.
 
-Matching a trailer's person to a reviewer's account needs a mapping from email to account, which
-the approvals file carries for each reviewer when the workflow can read it. A trailer garita
+Matching a trailer's person to a reviewer's account needs a mapping from email to account. The
+kit's file does not carry one today, so Phase 2 waits on the kit adding it. A trailer garita
 cannot match to any reviewer removes nobody.
 
 ### 4. What garita reports
@@ -107,7 +117,7 @@ The `risk` key (RFC-3 §6, garita's extended contract) gains:
 |---|---|
 | `approved` | Seats filled, or `null` when no approvals file was given |
 | `approvals_met` | `approved >= approvals`, or `null` when `approved` is `null` |
-| `seats` | Each counted approval's account and the commit, and each approval that did not count with the rule it failed (`stale`, `not-a-person`, `author`, `pusher`, `requester`, `duplicate`) |
+| `seats` | Each counted approval's account and the commit, and each approval that did not count with the rule it failed (`stale`, `not-a-person`, `author`, `pusher`, `requester`, `duplicate`) or could not be judged by (`author-unknown`, `pusher-unknown`) |
 
 `met` keeps its meaning: every system the class requires was reached. A change is cleared for its
 class when both `met` and `approvals_met` are true.
@@ -182,4 +192,5 @@ Decided by the maintainer on 2026-11-28:
   `risk` key.
 - RFC-1 §7: `garita merge`, which leaves a change whose class needs a person to a person.
 - agent-cli-kit RFC-4 §6: declaring a command's inputs in `describe`.
-- agent-cli-kit's approvals-file record: the file's shape (being drafted).
+- agent-cli-kit RFC-5, the approvals file, and its draft `schemas/approvals.schema.json`: the
+  file's shape and the rules for a writer (https://github.com/urzuahq/agent-cli-kit/pull/30).
