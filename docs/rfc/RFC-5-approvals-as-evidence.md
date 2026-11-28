@@ -209,4 +209,4 @@ Decided by the maintainer on 2026-11-28:
 - RFC-1 §7: `garita merge`, which leaves a change whose class needs a person to a person.
 - agent-cli-kit RFC-4 §6: declaring a command's inputs in `describe`.
 - agent-cli-kit RFC-5, the approvals file, and its draft `schemas/approvals.schema.json`: the
-  file's shape and the rules for a writer (https://github.com/urzuahq/agent-cli-kit/pull/30).
+  file's shape and the rules for a writer (https://github.com/urzuahq/agent-cli-kit/blob/ab3fc805/docs/rfc/RFC-5-the-approvals-file.md).
