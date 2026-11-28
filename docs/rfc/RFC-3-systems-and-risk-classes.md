@@ -263,9 +263,11 @@ proposed to agent-cli-kit.
   is `null`. A consumer must not read a `null` here, or a `met` of `true`, as an approval.
 - `required` lists the checks the class requires at this trigger and their status.
 - `reached` is the highest system for which every required check passed, counting up from 0.
-- `met` is `true` when every system the class requires was reached, `false` when one was not, and
-  `null` while a required check has no status. It says nothing about approvals: a class that
-  requires only system 0 has `met` of `true` beside `approvals: 1`.
+- `met` is `true` when every check in `required` passed or warned, `false` when one did not, and
+  `null` while one has no status, as under `garita risk`, which runs none. It is computed from
+  those checks alone and says nothing about approvals or about the class: a class that requires
+  only system 0 has `met` of `true` beside `approvals: 1`, and so does a change whose class is
+  `null` because the merge base's policy could not be read.
 - `enforced` is `false` when `enforce: false` (§3).
 
 **Reading the class alone.** `garita risk [--base <ref>]` matches the change against the merge
