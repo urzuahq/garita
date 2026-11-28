@@ -52,52 +52,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: does this PR touch a release path?
-        id: scope
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: |
-          set -euo pipefail
-          git fetch origin "$BASE_REF"
-          changed=$(git diff --name-only "origin/$BASE_REF"...HEAD)
-          while IFS= read -r prefix; do
-            case "$prefix" in ''|\#*) continue ;; esac
-            if printf '%s\n' "$changed" | grep -q "^$(printf '%s' "$prefix" | sed 's/[][\.*^$/]/\\&/g')"; then
-              echo "touches $prefix -- a changelog entry may be needed"
-              echo "affects=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done < .github/release-paths
-          echo "no release path changed -- no changeset needed"
-      # Read live: the event payload is a snapshot from when the event fired.
-      - name: check for the no-changeset opt-out
-        if: steps.scope.outputs.affects == 'true'
-        id: optout
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          if gh pr view "$PR_NUMBER" --repo "${{ github.repository }}" --json labels \
-               --jq '.labels[].name' | grep -qx 'no-changeset'; then
-            echo "no-changeset label present"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
-      # A skipped step leaves its output empty, which is not 'true', so both
-      # conditions are needed.
-      - name: verify this PR adds a .changeset fragment
-        if: steps.scope.outputs.affects == 'true' && steps.optout.outputs.skip != 'true'
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: |
-          set -euo pipefail
-          git fetch origin "$BASE_REF"
-          added=$(git diff --name-only --diff-filter=A "origin/$BASE_REF"...HEAD -- '.changeset/*.md' || true)
-          if [ -z "$added" ]; then
-            echo "no .changeset/*.md fragment added -- run 'knope document-change', or label this PR 'no-changeset' if there is nothing to release"
-            exit 1
-          fi
-          echo "found: $added"
+      - uses: urzuahq/platform/ci/actions/changeset@21886db0427ea52c580734377df87e3ee8f5cb36 # v0.6.0
 
   release-invariants:
     name: release invariants
