@@ -53,6 +53,16 @@ shape. The kit's record defines the fields; garita uses these:
 Accounts are compared by their stable id, never by their name, since a name can change and be
 reused.
 
+The file lists the approvals that stand when the workflow writes it. A dismissed or withdrawn
+approval is a review event, so the workflow runs again and writes a file without it; garita counts
+what the file lists and needs no field for revocation.
+
+garita refuses an approvals file whose path is inside the repository's working tree, since a pull
+request could commit one there. Only a file the workflow writes outside the checkout counts. The
+file is not signed: it is written and read in one CI run, by a workflow defined on the target
+branch, for a check the forge requires. garita records the file's sha256 in the receipt, so a
+receipt names exactly the approvals it judged.
+
 `describe` declares the option on both commands (agent-cli-kit RFC-4 §6). A file that cannot be
 read or fails the kit's schema makes the run `not-run` with `error_kinds: ["usage"]`. A file whose
 head commit is not the commit garita judges makes it `not-run` with `error_kinds: ["environment"]`:
@@ -150,13 +160,11 @@ Decided by the maintainer on 2026-11-28:
 
 ## Open questions
 
-1. **A dismissed approval.** Whether the file lists only approvals that stand, or every review with
-   its state, is the kit's choice; garita needs only the approvals that stand.
-2. **A person with two accounts.** Ids tell accounts apart, not people. Whether a repository can
+1. **A person with two accounts.** Ids tell accounts apart, not people. Whether a repository can
    declare that two accounts are one person, so an author's second account fills no seat.
-3. **Approvals from a team.** Whether a class can require that a seat be filled by a member of a
+2. **Approvals from a team.** Whether a class can require that a seat be filled by a member of a
    named team, which needs the file to carry membership.
-4. **Merge queues.** A queue tests a merged result whose commit no reviewer saw. Whether garita
+3. **Merge queues.** A queue tests a merged result whose commit no reviewer saw. Whether garita
    accepts the approvals of the pull request's head commit for the queue's commit, and how the file
    says which head it came from.
 
