@@ -94,6 +94,18 @@ could not be judged by.
 
 `approved` is the number of seats filled. `approvals` stays the number the class needs.
 
+**When agents act under a person's account.** If agents open and push pull requests with a
+person's own account and token, that person is the author and the pusher of every change. The
+forge does not let the author of a pull request approve it, so the approvals file never lists
+them, whatever `author_counts` says. Setting `author_counts: true` changes nothing in that case,
+and a class that needs a person can be met only by a second person.
+
+garita does not special-case an account to work around this. The seat rules mean what they say
+only when agents act through an identity of their own, such as a bot account or an app, so that
+the person who reviews is not the author. Until a repository's agents have one, it keeps
+`enforce: false`: garita reports `approved` and `approvals_met` as information, and the forge's
+own rules decide who may merge. A `Requested-by` trailer cannot help, since it only removes seats.
+
 ### 3. `Requested-by`
 
 A commit may carry a `Requested-by: Name <email>` trailer naming the person who directed the agent
