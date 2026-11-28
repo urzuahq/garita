@@ -413,8 +413,8 @@ pub struct Risk {
     pub approvals: Option<u64>,
     pub author_counts: Option<bool>,
     pub needs_person: bool,
-    /// Always null: garita does not read who approved a change.
-    pub approved: Option<bool>,
+    /// The seats filled by qualifying approvals; null while garita does not read approvals.
+    pub approved: Option<u64>,
     pub matched_by: Vec<MatchedBy>,
     pub required: Vec<RequiredCheck>,
 }

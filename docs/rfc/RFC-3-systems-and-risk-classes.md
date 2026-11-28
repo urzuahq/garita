@@ -258,9 +258,9 @@ proposed to agent-cli-kit.
   `default`.
 - `needs_person` is `true` when `approvals` is 1 or more. A consumer that finds no `needs_person`
   assumes a person is needed.
-- `approved` is `null` in this release: garita does not read who approved a change, so approvals are
-  not checked. It is `null` also when `class` is `null`. A consumer must not read a missing approval
-  or a `met` of `true` as one.
+- `approved` is `null`: garita does not read who approved a change, so approvals are not checked.
+  RFC-5 is to make it the number of seats qualifying approvals fill. It is `null` also when `class`
+  is `null`. A consumer must not read a `null` here, or a `met` of `true`, as an approval.
 - `required` lists the checks the class requires at this trigger and their status.
 - `reached` is the highest system for which every required check passed, counting up from 0.
 - `met` is `true` when every system the class requires was reached, `false` when one was not, and
