@@ -117,20 +117,7 @@ jobs:
         run: .github/scripts/ci-tests.sh
 
   contract:
-    name: contract
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.ref }}
-      - run: scripts/contract-check.sh --release
-
-  conform:
-    name: conform (the kit's conformance runner)
+    name: contract (vendored schemas and the kit's conformance runner)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -140,6 +127,8 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref }}
+      - name: the examples validate against the vendored schemas
+        run: scripts/contract-check.sh
       - name: install the pinned toolchain (rustup auto-detects rust-toolchain.toml)
         working-directory: rust
         run: rustup show
@@ -151,12 +140,20 @@ jobs:
       - name: cargo build
         working-directory: rust
         run: cargo build -p garita-cli --locked
-      - name: run the runner at the kit commit in tests/contract/VERSION
-        run: scripts/conform.sh rust/target/debug/garita
+      - name: a repository where garita doctor passes, with garita on PATH
+        run: |
+          scripts/conform-fixture.sh rust/target/debug/garita "$RUNNER_TEMP/garita-fixture"
+          echo "$RUNNER_TEMP/garita-fixture/bin" >> "$GITHUB_PATH"
+      - uses: urzuahq/platform/ci/actions/agent-cli-contract@aebbb1ea572930ca46c586779aac0765b5c85389 # v0.4.0
+        with:
+          binary: rust/target/debug/garita
+          schemas-dir: rust/crates/garita-core/tests/contract
+          version-file: rust/crates/garita-core/tests/contract/VERSION
+          working-directory: ${{ runner.temp }}/garita-fixture/repo
 
   result:
     name: result
-    needs: [lint, build, test, contract, conform]
+    needs: [lint, build, test, contract]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
