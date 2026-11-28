@@ -189,6 +189,10 @@ Decided by the maintainer on 2026-11-28:
 3. **Merge queues.** A queue tests a merged result whose commit no reviewer saw. Whether garita
    accepts the approvals of the pull request's head commit for the queue's commit, and how the file
    says which head it came from.
+4. **A switch for approvals alone.** `enforce` is class-wide (RFC-3 §3), so a repository that turns
+   it off because its agents share a person's account stops enforcing the systems its classes
+   require as well. Whether approvals get their own switch, so a repository can report approvals
+   and still enforce the rest.
 
 ## Non-goals
 
