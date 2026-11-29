@@ -216,6 +216,7 @@ impl<'a> Session<'a> {
                         };
                         *slot = match pick {
                             Pick::Run(owned) => Some(self.stage_skip(owned.check, stop)),
+                            Pick::NotRun { check, .. } => Some(self.stage_skip(check, stop)),
                             other => match self.prepare(other, scope) {
                                 Prepared::Done(result) => Some(*result),
                                 Prepared::Plan(_) | Prepared::Nothing => None,
@@ -242,16 +243,15 @@ impl<'a> Session<'a> {
         self.staged(picks, &group, slots, &skipped)
     }
 
-    /// The stop that skips `stage` when the run opts in and the trigger's budget is spent.
+    /// The stop that skips `stage` when the policy opts in and the trigger's budget is spent.
     fn budget_stop(&self, stage: usize) -> Option<Stop> {
-        let config = &self.loaded.config;
-        if config.budgets.stages != StageBudget::Skip {
+        if self.policy().budgets.stages != StageBudget::Skip {
             return None;
         }
         let trigger = self.request.trigger;
         let budget = self.policy().trigger(trigger).budget.map(|b| b.duration);
         stages::past_budget(
-            config.stages.get(stage)?,
+            self.loaded.config.stages.get(stage)?,
             self.timer.elapsed(),
             budget,
             trigger,

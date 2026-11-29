@@ -30,6 +30,7 @@
       "examined": {},
       "kind": "test",
       "name": "test",
+      "output": ".garita/receipts/01M7XM3Q4T8Z6R2K9V5B1N0HCW/test.log",
       "rerun": "garita run test",
       "stage": "test",
       "status": "skipped"
@@ -73,6 +74,7 @@
   "next_action_inputs": [],
   "next_action_reason": "1 error in 1 check",
   "receipt": ".garita/receipts/20261121T031502Z-push-01M7XM3Q4T8Z6R2K9V5B1N0HCW.json",
+  "risk": null,
   "schema_version": 1,
   "scope": {
     "files": [
@@ -90,7 +92,7 @@
         "format",
         "lint"
       ],
-      "duration_ms": 1180,
+      "duration_ms": 420,
       "name": "static",
       "status": "fail"
     },

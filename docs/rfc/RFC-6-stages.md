@@ -143,19 +143,24 @@ must not turn that into exit 0. An advisory check cannot block when it runs, so 
 block either: when every skipped check is advisory the finding is a `warning`. The trigger's own
 `budget` finding is still reported as well.
 
-**`next_action` after a budget skip** is `garita run --trigger <trigger> <skipped checks>`, which
-runs the skipped checks by name. Their stages then start at the beginning of that run, so they fit
-a budget the full trigger did not. `next_action_reason` is a count, such as `2 checks skipped past
-the trigger's budget`, and the finding's message says that raising the trigger's budget is the
-other way out. When a stage also failed, `next_action` names the failing checks first, as below. garita never cuts a stage short: a check that has started runs to its own timeout (RFC-1 §4),
-whatever the trigger has left. A trigger with no budget never skips a stage for time.
-`budgets.stages` is valid only with `stages` declared.
+**`next_action` after a budget skip that fails the run** is `garita run --trigger <trigger> <skipped
+checks>`, which runs the skipped checks by name. Their stages then start at the beginning of that
+run, so they fit a budget the full trigger did not. `next_action_reason` is a count, such as `2
+checks skipped past the trigger's budget`, and the finding's message says that raising the trigger's
+budget is the other way out. When a stage also failed, `next_action` names the failing checks first,
+as below. When every skipped check is advisory the run warns, and `next_action` is `null`, as RFC-1
+§5 says for `warn`. garita never cuts a stage short: a check that has started runs to its own
+timeout (RFC-1 §4), whatever the trigger has left. A trigger with no budget never skips a stage for
+time. `budgets.stages` is valid only with `stages` declared.
 
 **Named checks.** `garita run <check>...` runs the named checks in their stages' order, and the
 rules above apply among them: a named check in a later stage is skipped when a named check in an
 earlier stage failed.
 
-**Risk classes.** A check that a risk class requires and that was skipped for either reason has not
+**Risk classes.** A required check keeps the merge base's `stage`, as it keeps the rest of its entry
+(RFC-3 §3), and `budgets.stages` is read from the merge base as the trigger's budget is, so a
+change that introduces or moves stages cannot place a required check, or opt out of a budget skip,
+until it merges. A check that a risk class requires and that was skipped for either reason has not
 passed, so the class's `met` is `false` and its `reached` stops below that check's system (RFC-3
 §6). Skipping never satisfies a requirement.
 

@@ -266,7 +266,6 @@ fn staged_report() -> Report {
     let test = CheckEntry {
         duration_ms: 0,
         examined: [].into(),
-        output: None,
         ..entry("test", CheckKind::Test, CheckStatus::Skipped, 0)
     };
     let checks = vec![
@@ -296,7 +295,7 @@ fn staged_report() -> Report {
             name: "static".into(),
             status: StageStatus::Fail,
             skipped_by: None,
-            duration_ms: Some(1180),
+            duration_ms: Some(420),
             checks: vec!["format".into(), "lint".into()],
         },
         StageEntry {
@@ -307,6 +306,7 @@ fn staged_report() -> Report {
             checks: vec!["test".into()],
         },
     ]);
+    report.risk = Some(None);
     report
 }
 

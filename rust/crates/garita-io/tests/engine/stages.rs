@@ -361,3 +361,87 @@ fn a_required_check_skipped_by_a_stage_has_not_passed() {
     let test = risk.required.iter().find(|r| r.check == "test").unwrap();
     assert_eq!(test.status, Some(CheckStatus::Skipped));
 }
+
+#[test]
+fn an_unsupported_check_in_a_blocked_stage_is_skipped() {
+    let repo = Repo::new();
+    staged(
+        &repo,
+        "",
+        "  lint:\n    run: \"{fail}\"\n    stage: static\n  records:\n    native: some-tool\n    stage: test\n",
+    );
+    let out = repo.run();
+    assert_eq!(check(&out.report, "records").status, CheckStatus::Skipped);
+    assert_eq!(rules(&out.report, "records"), ["stage-blocked"]);
+    assert_eq!(out.report.status, RunStatus::Fail);
+    assert_eq!(out.report.next_action.as_deref(), Some("garita run lint"));
+}
+
+/// `main` declares `base_top` above the staged checks and the class; `feature` swaps in
+/// `head_top` and touches a file.
+fn branched_staged(base_top: &str, head_top: &str, checks: &str) -> Repo {
+    let repo = Repo::new();
+    let policy = "risk:\n  classes: [{ name: core, approvals: 0 }]\n";
+    staged(&repo, &format!("{policy}{base_top}"), checks);
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    staged(&repo, &format!("{policy}{head_top}"), checks);
+    repo.write("b.txt", "b\n");
+    repo.commit_all("change");
+    repo
+}
+
+#[test]
+fn a_head_cannot_turn_off_the_merge_base_budget_skip() {
+    let budget = "triggers:\n  push: { budget: { duration: 150ms } }\n";
+    let repo = branched_staged(
+        &format!("{budget}budgets: {{ stages: skip }}\n"),
+        &format!("{budget}budgets: {{ stages: run }}\n"),
+        SLOW_THEN_RECORD,
+    );
+    let out = repo.run_at(Trigger::Push);
+    assert!(repo.log("rec").is_empty(), "the test stage did not start");
+    assert_eq!(rules(&out.report, "test"), ["stage-budget-skipped"]);
+    assert_eq!(out.report.status, RunStatus::Fail);
+}
+
+#[test]
+fn a_head_cannot_turn_on_a_budget_skip_the_merge_base_lacks() {
+    let budget = "triggers:\n  push: { budget: { duration: 150ms } }\n";
+    let repo = branched_staged(
+        budget,
+        &format!("{budget}budgets: {{ stages: skip }}\n"),
+        SLOW_THEN_RECORD,
+    );
+    let out = repo.run_at(Trigger::Push);
+    assert_eq!(repo.log("rec").len(), 1, "the test stage ran");
+    assert_eq!(check(&out.report, "test").status, CheckStatus::Pass);
+}
+
+#[test]
+fn a_required_check_that_examined_nothing_blocks_the_stages_after_it() {
+    let repo = Repo::new();
+    let oxlint = repo.tool(
+        "oxlint",
+        &crate::support::replay_body("oxlint@1.94.0/no-files-matched-allowed-json"),
+    );
+    let rec = repo.recorder("rec");
+    repo.config(&format!(
+        "schema_version: 1\nrisk:\n  classes: [{{ name: core, approvals: 0 }}]\n\
+         stages: [static, test]\nchecks:\n  gate:\n    run: {oxlint} src\n    parser: oxlint\n    \
+         stage: static\n  test:\n    run: {rec}\n    stage: test\n"
+    ));
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("b.txt", "b\n");
+    repo.commit_all("change");
+    let out = repo.run_at(Trigger::Push);
+    assert_eq!(check(&out.report, "gate").status, CheckStatus::Fail);
+    assert_eq!(finding(&out.report, "no-op").severity, Severity::Error);
+    assert!(repo.log("rec").is_empty());
+    assert_eq!(rules(&out.report, "test"), ["stage-blocked"]);
+    assert_eq!(
+        finding(&out.report, "stage-blocked").message,
+        "not run: stage static failed (gate)"
+    );
+}
