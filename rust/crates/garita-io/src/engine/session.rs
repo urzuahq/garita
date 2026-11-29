@@ -5,11 +5,11 @@ use std::time::{Instant, SystemTime};
 
 use garita_core::ObjectId;
 use garita_core::argv::Placeholder;
-use garita_core::config::{Check, CheckForm, Config, OnExceed, satisfies};
+use garita_core::config::{Check, CheckForm, Config, OnExceed, StageBudget, satisfies};
 use garita_core::receipt::file_name;
 use garita_core::report::{
-    CheckEntry, CheckKind, CheckStatus, Finding, MetBy, Report, RequiredCheck, Risk, RunContext,
-    RunError, Severity, Trigger,
+    CheckEntry, CheckKind, CheckStatus, Finding, MetBy, NextAction, Report, RequiredCheck, Risk,
+    RunContext, RunError, RunStatus, Severity, StageEntry, Trigger, rerun_argv,
 };
 
 use super::checks::{self, Checks};
@@ -21,6 +21,7 @@ use super::record::{self, RunFacts};
 use super::risk;
 use super::scope::{self, Resolved};
 use super::select::{self, Pick};
+use super::stages::{self, Stop};
 use super::{Clock, Outcome, Request};
 use crate::config_file::{self, Loaded};
 use crate::git;
@@ -124,11 +125,11 @@ impl<'a> Session<'a> {
         self.risk_findings.extend(judged.finding);
         self.base = judged.base;
         if let Some(error) = requires_error(&self.loaded.config, &self.request.version) {
-            return self.finish(None, Vec::new(), Some(RunError::config(error)));
+            return self.finish(None, Ran::default(), Some(RunError::config(error)));
         }
         let mut scope = match scope::resolve(&self.root, self.policy(), self.request) {
             Ok(scope) => scope,
-            Err(error) => return self.finish(None, Vec::new(), Some(error)),
+            Err(error) => return self.finish(None, Ran::default(), Some(error)),
         };
         let history = receipts::list(&self.root).unwrap_or_else(|e| {
             let message = format!("could not read past receipts, so nothing is demoted: {e}");
@@ -154,8 +155,8 @@ impl<'a> Session<'a> {
                 .push(run_finding(Severity::Warning, "no-checks", message));
         }
         let unknown = unknown_error(&picks);
-        let results = self.results(&picks, &scope);
-        self.finish(Some(&scope), results, unknown)
+        let ran = self.results(&picks, &scope);
+        self.finish(Some(&scope), ran, unknown)
     }
 
     /// The config whose trigger settings the run uses: the merge base's when its policy is
@@ -185,69 +186,165 @@ impl<'a> Session<'a> {
         )
     }
 
-    fn results(&self, picks: &[Pick<'_>], scope: &Resolved) -> Vec<CheckResult> {
-        let mut slots: Vec<Option<CheckResult>> = Vec::new();
-        let mut plans = Vec::new();
-        let mut plan_slots = Vec::new();
-        for pick in picks {
-            let result = match pick {
-                Pick::Run(owned) => {
-                    let trigger = self.request.trigger;
-                    let required = self.requires(owned.check);
-                    match plan::plan(
-                        &self.root,
-                        owned.config,
-                        trigger,
-                        owned.check,
-                        scope,
-                        required,
-                    ) {
-                        Planned::Run(plan) => {
-                            plan_slots.push(slots.len());
-                            plans.push(plan);
-                            None
-                        }
-                        Planned::Skip {
-                            check,
-                            files,
-                            findings,
-                        } => Some(self.unrun(
-                            &check.name,
-                            Some(check),
-                            CheckStatus::Skipped,
-                            findings,
-                            None,
-                            files,
-                        )),
-                        Planned::NotRun { check, reason } => Some(self.unrun(
-                            &check.name,
-                            Some(check),
-                            CheckStatus::NotRun,
-                            Vec::new(),
-                            Some(reason),
-                            Vec::new(),
-                        )),
+    /// Runs the picks stage by stage; without `stages` they all form one stage.
+    fn results(&self, picks: &[Pick<'_>], scope: &Resolved) -> Ran {
+        let config = &self.loaded.config;
+        let group: Vec<Option<usize>> = picks
+            .iter()
+            .map(|p| match (picked(p), config.stages.is_empty()) {
+                (None, _) => None,
+                (Some(_), true) => Some(0),
+                (Some(check), false) => config.stage_of(check),
+            })
+            .collect();
+        let mut slots: Vec<Option<CheckResult>> = picks.iter().map(|_| None).collect();
+        let mut skipped: Vec<Option<Stop>> = Vec::new();
+        let mut stop: Option<Stop> = None;
+        for stage in 0..config.stages.len().max(1) {
+            let members: Vec<usize> = (0..picks.len())
+                .filter(|&i| group.get(i).copied().flatten() == Some(stage))
+                .collect();
+            if stop.is_none() && !members.is_empty() {
+                stop = self.budget_stop(stage);
+            }
+            skipped.push(stop.clone().filter(|_| !members.is_empty()));
+            match &stop {
+                Some(stop) => {
+                    for &i in &members {
+                        let (Some(pick), Some(slot)) = (picks.get(i), slots.get_mut(i)) else {
+                            continue;
+                        };
+                        *slot = match pick {
+                            Pick::Run(owned) => Some(self.stage_skip(owned.check, stop)),
+                            Pick::NotRun { check, .. } => Some(self.stage_skip(check, stop)),
+                            other => match self.prepare(other, scope) {
+                                Prepared::Done(result) => Some(*result),
+                                Prepared::Plan(_) | Prepared::Nothing => None,
+                            },
+                        };
                     }
                 }
-                Pick::Skip(check, f) => Some(self.unrun(
-                    &check.name,
-                    Some(check),
-                    CheckStatus::Skipped,
-                    vec![f.clone()],
-                    None,
-                    Vec::new(),
-                )),
-                Pick::NotRun { check, reason } => Some(self.unrun(
-                    &check.name,
-                    Some(check),
-                    CheckStatus::NotRun,
-                    Vec::new(),
-                    Some(reason.clone()),
-                    Vec::new(),
-                )),
-                Pick::Unknown(_) => None,
-            };
-            slots.push(result);
+                None => {
+                    self.run_group(picks, &members, scope, &mut slots);
+                    let done: Vec<&CheckResult> = members
+                        .iter()
+                        .filter_map(|&i| slots.get(i)?.as_ref())
+                        .collect();
+                    let failed = stages::failed(&done);
+                    if let (Some(name), false) = (config.stages.get(stage), failed.is_empty()) {
+                        stop = Some(Stop::Blocked {
+                            stage: name.clone(),
+                            failed,
+                        });
+                    }
+                }
+            }
+        }
+        self.staged(picks, &group, slots, &skipped)
+    }
+
+    /// The stop that skips `stage` when the policy opts in and the trigger's budget is spent.
+    fn budget_stop(&self, stage: usize) -> Option<Stop> {
+        if self.policy().budgets.stages != StageBudget::Skip {
+            return None;
+        }
+        let trigger = self.request.trigger;
+        let budget = self.policy().trigger(trigger).budget.map(|b| b.duration);
+        stages::past_budget(
+            self.loaded.config.stages.get(stage)?,
+            self.timer.elapsed(),
+            budget,
+            trigger,
+        )
+    }
+
+    fn stage_skip(&self, check: &Check, stop: &Stop) -> CheckResult {
+        let findings = vec![stop.finding(&check.name)];
+        self.unrun(
+            &check.name,
+            Some(check),
+            CheckStatus::Skipped,
+            findings,
+            None,
+            Vec::new(),
+        )
+    }
+
+    /// The results with their stages, each stage's entry, and the run's `stage-budget` finding.
+    fn staged(
+        &self,
+        picks: &[Pick<'_>],
+        group: &[Option<usize>],
+        slots: Vec<Option<CheckResult>>,
+        skipped: &[Option<Stop>],
+    ) -> Ran {
+        let names = &self.loaded.config.stages;
+        let mut results: Vec<(usize, CheckResult)> = Vec::new();
+        for (i, slot) in slots.into_iter().enumerate() {
+            let Some(mut result) = slot else { continue };
+            let stage = group.get(i).copied().flatten().unwrap_or(0);
+            result.entry.stage = names.get(stage).cloned();
+            results.push((stage, result));
+        }
+        let mut ran = Ran::default();
+        if !names.is_empty() {
+            let entries = names.iter().enumerate().map(|(stage, name)| {
+                let members: Vec<&CheckResult> = results
+                    .iter()
+                    .filter(|(s, _)| *s == stage)
+                    .map(|(_, r)| r)
+                    .collect();
+                stages::entry(name, &members, skipped.get(stage).and_then(Option::as_ref))
+            });
+            ran.stages = Some(entries.collect());
+        }
+        let budget_stop = skipped
+            .iter()
+            .flatten()
+            .find(|s| matches!(s, Stop::Budget { .. }));
+        if let Some(stop) = budget_stop {
+            let by_budget: Vec<(String, bool)> = results
+                .iter()
+                .filter(|(_, r)| r.findings.iter().any(|f| f.rule == stages::BUDGET_SKIPPED))
+                .map(|(_, r)| {
+                    let advisory = picks
+                        .iter()
+                        .filter_map(picked)
+                        .any(|c| c.name == r.entry.name && c.advisory);
+                    (r.entry.name.clone(), advisory)
+                })
+                .collect();
+            ran.finding = Some(stages::budget_finding(stop, &by_budget));
+            ran.budget_skipped = by_budget.into_iter().map(|(n, _)| n).collect();
+        }
+        ran.results = results.into_iter().map(|(_, r)| r).collect();
+        ran
+    }
+
+    /// Plans and runs the picks at `members` together, filling their slots.
+    fn run_group(
+        &self,
+        picks: &[Pick<'_>],
+        members: &[usize],
+        scope: &Resolved,
+        slots: &mut [Option<CheckResult>],
+    ) {
+        let mut plans = Vec::new();
+        let mut plan_slots = Vec::new();
+        for &i in members {
+            let Some(pick) = picks.get(i) else { continue };
+            match self.prepare(pick, scope) {
+                Prepared::Plan(plan) => {
+                    plan_slots.push(i);
+                    plans.push(plan);
+                }
+                Prepared::Nothing => {}
+                Prepared::Done(result) => {
+                    if let Some(slot) = slots.get_mut(i) {
+                        *slot = Some(*result);
+                    }
+                }
+            }
         }
         let executed = exec::run_all(&self.root, &self.run_id, &plans);
         for ((plan, done), slot) in plans.iter().zip(executed).zip(plan_slots) {
@@ -255,7 +352,55 @@ impl<'a> Session<'a> {
                 *entry = Some(judge::judge(plan, done));
             }
         }
-        slots.into_iter().flatten().collect()
+    }
+
+    fn prepare<'p>(&'p self, pick: &Pick<'p>, scope: &Resolved) -> Prepared<'p> {
+        let unrun = |check: &Check, status, findings, reason, files| {
+            Box::new(self.unrun(&check.name, Some(check), status, findings, reason, files))
+        };
+        match pick {
+            Pick::Run(owned) => {
+                let required = self.requires(owned.check);
+                let trigger = self.request.trigger;
+                match plan::plan(
+                    &self.root,
+                    owned.config,
+                    trigger,
+                    owned.check,
+                    scope,
+                    required,
+                ) {
+                    Planned::Run(plan) => Prepared::Plan(plan),
+                    Planned::Skip {
+                        check,
+                        files,
+                        findings,
+                    } => Prepared::Done(unrun(check, CheckStatus::Skipped, findings, None, files)),
+                    Planned::NotRun { check, reason } => Prepared::Done(unrun(
+                        check,
+                        CheckStatus::NotRun,
+                        Vec::new(),
+                        Some(reason),
+                        Vec::new(),
+                    )),
+                }
+            }
+            Pick::Skip(check, f) => Prepared::Done(unrun(
+                check,
+                CheckStatus::Skipped,
+                vec![f.clone()],
+                None,
+                Vec::new(),
+            )),
+            Pick::NotRun { check, reason } => Prepared::Done(unrun(
+                check,
+                CheckStatus::NotRun,
+                Vec::new(),
+                Some(reason.clone()),
+                Vec::new(),
+            )),
+            Pick::Unknown(_) => Prepared::Nothing,
+        }
     }
 
     /// A check whose tool never ran; its output file says why.
@@ -299,12 +444,13 @@ impl<'a> Session<'a> {
         )
     }
 
-    fn finish(
-        self,
-        scope: Option<&Resolved>,
-        mut results: Vec<CheckResult>,
-        error: Option<RunError>,
-    ) -> Outcome {
+    fn finish(self, scope: Option<&Resolved>, ran: Ran, error: Option<RunError>) -> Outcome {
+        let Ran {
+            mut results,
+            stages,
+            finding: stage_budget,
+            budget_skipped,
+        } = ran;
         record::attach_output(&self.root, &mut results);
         let mut findings: Vec<Finding> = self.risk_findings.clone();
         if let Some(base) = &self.base {
@@ -314,6 +460,7 @@ impl<'a> Session<'a> {
         }
         findings.extend(scope.map(|s| s.findings.clone()).unwrap_or_default());
         findings.extend(results.iter().flat_map(|r| r.findings.iter().cloned()));
+        findings.extend(stage_budget);
         findings.extend(self.trigger_budget());
         let reasons: Vec<&RunError> = error
             .iter()
@@ -335,6 +482,10 @@ impl<'a> Session<'a> {
         };
         let entries = results.iter().map(|r| r.entry.clone()).collect();
         let mut report = Report::from_run(context, entries, findings, error);
+        report.stages = stages;
+        if report.status == RunStatus::Fail && !budget_skipped.is_empty() {
+            report.set_next(budget_next(trigger, &report.checks, &budget_skipped));
+        }
         let required = required(&self.checks(), scope, &report.checks, &report.findings);
         let risk = self.risk.clone().map(|risk| risk.with_required(required));
         report.findings.extend(risk.as_ref().and_then(missed));
@@ -392,6 +543,48 @@ impl<'a> Session<'a> {
             run_finding(severity, "budget", message)
         })
     }
+}
+
+/// What a pick comes to before anything runs.
+enum Prepared<'a> {
+    Plan(plan::Plan<'a>),
+    /// The result of a check that will not run.
+    Done(Box<CheckResult>),
+    /// A name that is not a check.
+    Nothing,
+}
+
+/// What running the picks produced.
+#[derive(Default)]
+struct Ran {
+    results: Vec<CheckResult>,
+    /// One entry per declared stage; `None` when the config declares none.
+    stages: Option<Vec<StageEntry>>,
+    /// The run's `stage-budget` finding.
+    finding: Option<Finding>,
+    /// The checks skipped past the trigger's budget.
+    budget_skipped: Vec<String>,
+}
+
+/// The check a pick names, when it names one in the config.
+fn picked<'a>(pick: &Pick<'a>) -> Option<&'a Check> {
+    match pick {
+        Pick::Run(owned) => Some(owned.check),
+        Pick::Skip(check, _) | Pick::NotRun { check, .. } => Some(check),
+        Pick::Unknown(_) => None,
+    }
+}
+
+/// After a budget skip: the failing checks, then the skipped ones, by name at the same trigger.
+fn budget_next(trigger: Trigger, checks: &[CheckEntry], skipped: &[String]) -> NextAction {
+    let names: Vec<&str> = checks
+        .iter()
+        .filter(|c| c.status == CheckStatus::Fail)
+        .map(|c| c.name.as_str())
+        .chain(skipped.iter().map(String::as_str))
+        .collect();
+    let argv = rerun_argv(Some(trigger), &names, &[]);
+    NextAction::run(argv, stages::budget_reason(skipped.len()))
 }
 
 /// One usage error naming every name that is not a check, or `None` when all are.

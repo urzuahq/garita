@@ -9,5 +9,6 @@ mod required_no_input;
 mod required_noop;
 mod risk;
 mod scopes;
+mod stages;
 mod support;
 mod turbo;

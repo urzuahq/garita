@@ -273,3 +273,22 @@ fn files_only_in_a_directory_the_base_excludes_meet_the_class() {
     });
     assert_counted(&repo, &repo.run_at(Trigger::Ci).report);
 }
+
+#[test]
+fn a_stage_blocked_files_check_that_would_have_no_input_stays_unmet() {
+    let both = |r: &Repo| {
+        let fail = r.tool("fail", "exit 1");
+        let lint = format!("  lint:\n    run: {fail}\n    on: [ci]\n    stage: static\n");
+        let rust = rust_check(r, "['src/**']", "    stage: test\n");
+        config(
+            &format!("{ENFORCED}stages: [static, test]\n"),
+            &format!("{lint}{rust}"),
+        )
+    };
+    let repo = branched(both, both, "docs/a.md");
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(check(r, "rust").status, CheckStatus::Skipped, "{r:#?}");
+    assert_eq!(rules(r, "rust"), ["stage-blocked"]);
+    assert_not_counted(&repo, r);
+}

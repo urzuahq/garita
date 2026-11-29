@@ -7,7 +7,7 @@ use garita_core::describe::{CONTRACT_VERSION, describe};
 use garita_core::receipt::{RECEIPT_VERSION, Receipt, ReceiptCheck, ResultWord, Tool};
 use garita_core::report::{
     CheckEntry, CheckKind, CheckStatus, Finding, Report, RequiredCheck, Risk, RunContext, RunError,
-    Scope, ScopeKind, Severity, Trigger,
+    Scope, ScopeKind, Severity, StageEntry, StageStatus, Trigger,
 };
 use garita_core::risk::Touched;
 
@@ -259,6 +259,59 @@ fn fail_output_report() -> Report {
     Report::from_run(context(true), vec![records, format], findings, None)
 }
 
+/// A staged run: the static stage fails, so the test stage is skipped.
+fn staged_report() -> Report {
+    let staged = |entry: CheckEntry, stage: &str| CheckEntry {
+        stage: Some(stage.into()),
+        ..entry
+    };
+    let test = CheckEntry {
+        duration_ms: 0,
+        examined: [].into(),
+        ..entry("test", CheckKind::Test, CheckStatus::Skipped, 0)
+    };
+    let checks = vec![
+        staged(
+            entry("format", CheckKind::Format, CheckStatus::Pass, 38),
+            "static",
+        ),
+        staged(
+            entry("lint", CheckKind::Lint, CheckStatus::Fail, 38),
+            "static",
+        ),
+        staged(test, "test"),
+    ];
+    let blocked = Finding {
+        rule: "stage-blocked".into(),
+        message: "not run: stage static failed (lint)".into(),
+        fingerprint: None,
+        ..finding("test", Severity::Info, None, None)
+    };
+    let findings = vec![
+        finding("lint", Severity::Error, Some("src/app.ts"), Some(1302)),
+        blocked,
+    ];
+    let mut report = Report::from_run(context(true), checks, findings, None);
+    report.stages = Some(vec![
+        StageEntry {
+            name: "static".into(),
+            status: StageStatus::Fail,
+            skipped_by: None,
+            duration_ms: Some(420),
+            checks: vec!["format".into(), "lint".into()],
+        },
+        StageEntry {
+            name: "test".into(),
+            status: StageStatus::Skipped,
+            skipped_by: Some("stage-blocked".into()),
+            duration_ms: None,
+            checks: vec!["test".into()],
+        },
+    ]);
+    report.risk = Some(None);
+    report
+}
+
 fn receipt_check(
     name: &str,
     kind: CheckKind,
@@ -360,6 +413,7 @@ fn cases() -> Vec<(&'static str, serde_json::Value)> {
         ("run-report.not-run-mixed", json(mixed_not_run_report())),
         ("run-report.finding-no-location", json(no_location_report())),
         ("run-report.fail-output", json(fail_output_report())),
+        ("run-report.staged", json(staged_report())),
         ("describe.garita", json(describe("0.0.0"))),
         ("receipt.fail", json(fail_receipt)),
         ("receipt.not-run-mixed", json(mixed_receipt)),
