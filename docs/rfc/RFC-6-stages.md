@@ -1,10 +1,14 @@
 ---
 Stable-Id: 01M8M0TWNXWR2AA46D3RH2HCV4
-Status: Draft
+Status: Accepted
 Date: 2026-11-29
+Accepted-on: 2026-11-29
 Author: beauwilliams
 ---
 # 6 — Stages
+
+> **Accepted, 2026-11-29.** The maintainer accepted this record, in answer to "Mark garita's
+> RFCs 6-10 Accepted?": "accept all five now" (decision 388).
 
 ## Summary
 
