@@ -22,9 +22,6 @@ const BASE_CANDIDATES: [&str; 5] = [
 pub struct Resolved {
     pub kind: ScopeKind,
     pub files: Vec<String>,
-    /// Every path git named for the scope, before the ones missing from the working tree were
-    /// dropped; `files` when they came from `--files`.
-    pub changed: Vec<String>,
     /// The base ref the change was measured against, when there is one.
     pub base: Option<String>,
     /// The files came from `--files`, not from git.
@@ -54,17 +51,13 @@ pub fn resolve(root: &Path, config: &Config, request: &Request) -> Result<Resolv
     };
     let kind = config.trigger(request.trigger).scope;
     let mut resolved = match &request.files {
-        Some(files) => {
-            let files = explicit_files(files).map_err(scope_error(RunError::usage))?;
-            Resolved {
-                kind,
-                changed: files.clone(),
-                files,
-                base: None,
-                explicit: true,
-                findings: Vec::new(),
-            }
-        }
+        Some(files) => Resolved {
+            kind,
+            files: explicit_files(files).map_err(scope_error(RunError::usage))?,
+            base: None,
+            explicit: true,
+            findings: Vec::new(),
+        },
         None => from_git(root, kind, request.base.as_deref())
             .map_err(|e| scope_error(RunError::environment)(e.to_string()))?,
     };
@@ -101,8 +94,7 @@ fn explicit_files(files: &[String]) -> Result<Vec<String>, String> {
 fn from_git(root: &Path, kind: ScopeKind, base: Option<&str>) -> Result<Resolved, GitError> {
     let resolved = |kind, files: Vec<PathBuf>, base| Resolved {
         kind,
-        files: existing(root, &files),
-        changed: files.iter().map(|f| normal(f)).collect(),
+        files: existing(root, files),
         base,
         explicit: false,
         findings: Vec::new(),
@@ -208,16 +200,12 @@ fn equals_head(root: &Path, rev: &str) -> Result<bool, GitError> {
 }
 
 /// Files present in the working tree; a staged or committed file deleted since is not checked.
-fn existing(root: &Path, files: &[PathBuf]) -> Vec<String> {
+fn existing(root: &Path, files: Vec<PathBuf>) -> Vec<String> {
     files
-        .iter()
+        .into_iter()
         .filter(|f| root.join(f).is_file())
-        .map(|f| normal(f))
+        .map(|f| f.to_string_lossy().replace('\\', "/"))
         .collect()
-}
-
-fn normal(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
 }
 
 fn partly_staged(path: &Path) -> Finding {

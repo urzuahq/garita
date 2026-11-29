@@ -75,6 +75,8 @@ struct Session<'a> {
     risk_findings: Vec<Finding>,
     /// The merge base's config, whose definitions the required checks use.
     base: Option<Config>,
+    /// Every path the class was matched on; a counted no-input skip selects none of them.
+    touched: Vec<String>,
 }
 
 impl<'a> Session<'a> {
@@ -111,6 +113,7 @@ impl<'a> Session<'a> {
             risk: None,
             risk_findings: Vec::new(),
             base: None,
+            touched: Vec::new(),
         })
     }
 
@@ -124,6 +127,7 @@ impl<'a> Session<'a> {
         self.risk = judged.risk;
         self.risk_findings.extend(judged.finding);
         self.base = judged.base;
+        self.touched = judged.touched;
         if let Some(error) = requires_error(&self.loaded.config, &self.request.version) {
             return self.finish(None, Ran::default(), Some(RunError::config(error)));
         }
@@ -486,7 +490,13 @@ impl<'a> Session<'a> {
         if report.status == RunStatus::Fail && !budget_skipped.is_empty() {
             report.set_next(budget_next(trigger, &report.checks, &budget_skipped));
         }
-        let required = required(&self.checks(), scope, &report.checks, &report.findings);
+        let required = required(
+            &self.checks(),
+            scope,
+            &self.touched,
+            &report.checks,
+            &report.findings,
+        );
         let risk = self.risk.clone().map(|risk| risk.with_required(required));
         report.findings.extend(risk.as_ref().and_then(missed));
         report.risk = Some(risk);
@@ -608,11 +618,12 @@ fn unknown_error(picks: &[Pick<'_>]) -> Option<RunError> {
 /// requires, else every check that ran and is not advisory. One that crashed, timed out or
 /// examined nothing has failed, even while the class is observed and its `crash` or `no-op`
 /// finding keeps its own severity. One the merge base's `{files}` definition skipped for no
-/// input is met (RFC-3 §3), unless `--files` set the scope or git names a path that definition
-/// selects. Every one is System 0 until a check can declare a system.
+/// input is met (RFC-3 §3), unless `--files` set the scope or the definition selects a path the
+/// class was matched on. Every one is System 0 until a check can declare a system.
 fn required(
     checks: &Checks<'_>,
     scope: Option<&Resolved>,
+    touched: &[String],
     entries: &[CheckEntry],
     findings: &[Finding],
 ) -> Vec<RequiredCheck> {
@@ -627,7 +638,8 @@ fn required(
             && checks.required_names().is_some()
             && checks.find(&entry.name).is_some_and(|o| {
                 takes_files(o.check)
-                    && scope.is_some_and(|s| !s.explicit && !plan::selects(o.check, &s.changed))
+                    && scope.is_some_and(|s| !s.explicit)
+                    && !plan::selects(o.check, touched)
             })
             && has(&entry.name, &["no-input"])
     };

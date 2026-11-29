@@ -380,7 +380,6 @@ mod tests {
         Resolved {
             kind: garita_core::report::ScopeKind::All,
             files: Vec::new(),
-            changed: Vec::new(),
             base: None,
             explicit: true,
             findings: Vec::new(),
