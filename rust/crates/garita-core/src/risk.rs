@@ -313,6 +313,23 @@ mod tests {
     }
 
     #[test]
+    fn tla_and_quint_specs_are_built_in_protected() {
+        let mut p = policy(Some(0));
+        p.rules.push(rule(&["**/*.tla", "**/*.qnt"], 0));
+        for (path, pattern) in [
+            ("Gate.tla", "**/*.tla"),
+            ("docs/model/Gate.tla", "**/*.tla"),
+            ("specs/gate.qnt", "**/*.qnt"),
+        ] {
+            let m = p.match_change(&paths(&[path]));
+            assert_eq!(m.class, 2, "{path}");
+            assert_eq!(m.matched_by, [by(path, pattern, "guarded")]);
+        }
+        let m = p.match_change(&paths(&["docs/Gate.tla.md", "docs/gate.qnt.txt"]));
+        assert_eq!(m.class, 0);
+    }
+
+    #[test]
     fn protected_entries_add_to_the_built_in_set() {
         let m = policy(Some(0)).match_change(&paths(&["deploy/prod.sh"]));
         assert_eq!(m.class, 2);

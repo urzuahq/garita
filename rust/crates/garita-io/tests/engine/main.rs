@@ -8,4 +8,5 @@ mod receipts;
 mod risk;
 mod scopes;
 mod support;
+mod template;
 mod turbo;
