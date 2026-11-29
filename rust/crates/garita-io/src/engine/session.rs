@@ -335,7 +335,7 @@ impl<'a> Session<'a> {
         };
         let entries = results.iter().map(|r| r.entry.clone()).collect();
         let mut report = Report::from_run(context, entries, findings, error);
-        let required = required(&self.checks(), &report.checks, &report.findings);
+        let required = required(&self.checks(), scope, &report.checks, &report.findings);
         let risk = self.risk.clone().map(|risk| risk.with_required(required));
         report.findings.extend(risk.as_ref().and_then(missed));
         report.risk = Some(risk);
@@ -415,9 +415,11 @@ fn unknown_error(picks: &[Pick<'_>]) -> Option<RunError> {
 /// requires, else every check that ran and is not advisory. One that crashed, timed out or
 /// examined nothing has failed, even while the class is observed and its `crash` or `no-op`
 /// finding keeps its own severity. One the merge base's `{files}` definition skipped for no
-/// input is met (RFC-3 §3). Every one is System 0 until a check can declare a system.
+/// input is met (RFC-3 §3), unless `--files` set the scope or git names a path that definition
+/// selects. Every one is System 0 until a check can declare a system.
 fn required(
     checks: &Checks<'_>,
+    scope: Option<&Resolved>,
     entries: &[CheckEntry],
     findings: &[Finding],
 ) -> Vec<RequiredCheck> {
@@ -430,9 +432,10 @@ fn required(
     let no_input = |entry: &CheckEntry| {
         entry.status == CheckStatus::Skipped
             && checks.required_names().is_some()
-            && checks
-                .find(&entry.name)
-                .is_some_and(|o| takes_files(o.check))
+            && checks.find(&entry.name).is_some_and(|o| {
+                takes_files(o.check)
+                    && scope.is_some_and(|s| !s.explicit && !plan::selects(o.check, &s.changed))
+            })
             && has(&entry.name, &["no-input"])
     };
     let names: Vec<&str> = match checks.required_names() {

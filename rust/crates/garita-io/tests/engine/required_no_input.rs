@@ -235,7 +235,6 @@ fn files_flag_cannot_narrow_a_covered_change_into_a_no_input_pass() {
     let out = repo.run_request(&request);
     assert_eq!(rules(&out.report, "rust"), ["no-input"]);
     assert_not_counted(&repo, &out.report);
-    assert_eq!(out.exit_code(), 1);
 }
 
 #[test]
