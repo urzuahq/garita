@@ -5,6 +5,7 @@ mod hooks;
 mod observed;
 mod outcomes;
 mod receipts;
+mod required_noop;
 mod risk;
 mod scopes;
 mod support;
