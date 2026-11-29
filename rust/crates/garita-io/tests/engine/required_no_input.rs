@@ -1,0 +1,194 @@
+use garita_core::report::{CheckStatus, Report, RequiredCheck, RunStatus, Trigger};
+
+use crate::support::{Repo, assert_contract, check, rules, run_rules};
+
+const ENFORCED: &str = "risk:\n  classes:\n    - { name: core }\n";
+const OBSERVED: &str = "risk:\n  enforce: false\n  classes:\n    - { name: core }\n";
+const BROKEN: &str = "risk:\n  classes: [{ name: core, requires: 1 }]\n";
+
+/// A `rust` check at `ci` that fails whenever it runs, given the `.rs` files under `globs`.
+fn rust_check(repo: &Repo, globs: &str, extra: &str) -> String {
+    let fail = repo.tool("fail", "exit 1");
+    format!("  rust:\n    run: {fail} {{files}}\n    globs: {globs}\n    on: [ci]\n{extra}")
+}
+
+/// A config whose `ci` trigger sees only the change's files.
+fn config(top: &str, checks: &str) -> String {
+    format!("schema_version: 1\n{top}triggers:\n  ci: {{ scope: changed }}\nchecks:\n{checks}")
+}
+
+/// `main` holds `src/a.rs` and `base`; the `feature` branch commits `head` and edits `edit`.
+fn branched(base: impl Fn(&Repo) -> String, head: impl Fn(&Repo) -> String, edit: &str) -> Repo {
+    let repo = Repo::new();
+    repo.config(&base(&repo));
+    repo.write("src/a.rs", "a\n");
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.config(&head(&repo));
+    repo.write(edit, "edited\n");
+    repo.commit_all("head");
+    repo
+}
+
+/// A docs-only change under `policy`, which requires the base's `rust` check over `src/**`.
+fn docs_only(policy: &str) -> Repo {
+    let both = |r: &Repo| config(policy, &rust_check(r, "['src/**']", ""));
+    branched(both, both, "docs/a.md")
+}
+
+fn risk(report: &Report) -> garita_core::report::Risk {
+    report.risk.clone().unwrap().unwrap()
+}
+
+fn required<'a>(risk: &'a garita_core::report::Risk, name: &str) -> &'a RequiredCheck {
+    risk.required.iter().find(|r| r.check == name).unwrap()
+}
+
+fn assert_receipt_agrees(repo: &Repo, report: &Report) {
+    assert_contract(report);
+    assert_eq!(repo.receipt_of(report).report, *report);
+}
+
+/// `rust` was skipped for no input and still meets the class, without a `risk` finding.
+fn assert_counted(repo: &Repo, report: &Report) {
+    assert_eq!(
+        check(report, "rust").status,
+        CheckStatus::Skipped,
+        "{report:#?}"
+    );
+    assert_eq!(rules(report, "rust"), ["no-input"]);
+    let risk = risk(report);
+    assert_eq!(required(&risk, "rust").status, Some(CheckStatus::Skipped));
+    assert_eq!((risk.met, risk.reached), (Some(true), Some(0)), "{risk:#?}");
+    assert!(
+        !run_rules(report).contains(&"risk"),
+        "{:#?}",
+        report.findings
+    );
+    assert_eq!(report.status, RunStatus::Pass);
+    assert_eq!(report.exit_code(), 0);
+    assert_receipt_agrees(repo, report);
+}
+
+#[test]
+fn an_enforced_docs_only_change_meets_a_class_whose_base_rust_check_has_no_input() {
+    let repo = docs_only(ENFORCED);
+    assert_counted(&repo, &repo.run_at(Trigger::Ci).report);
+}
+
+#[test]
+fn an_observed_docs_only_change_meets_a_class_whose_base_rust_check_has_no_input() {
+    let repo = docs_only(OBSERVED);
+    assert_counted(&repo, &repo.run_at(Trigger::Ci).report);
+}
+
+#[test]
+fn a_partitioned_base_check_with_no_input_in_any_root_meets_the_class() {
+    let both = |r: &Repo| {
+        let extra = "    partition: { by: dir, roots: ['crates/*'] }\n";
+        config(ENFORCED, &rust_check(r, "['**/*.rs']", extra))
+    };
+    let repo = branched(both, both, "docs/a.md");
+    assert_counted(&repo, &repo.run_at(Trigger::Ci).report);
+}
+
+#[test]
+fn a_head_that_edits_the_check_to_skip_it_still_runs_the_base_definition() {
+    for head_globs in ["['none/**']", "['src/**']\n    cwd: docs"] {
+        let repo = branched(
+            |r| config(ENFORCED, &rust_check(r, "['src/**']", "")),
+            |r| {
+                let ok = r.tool("ok", "exit 0");
+                let edited = format!(
+                    "  rust:\n    run: {ok} {{files}}\n    globs: {head_globs}\n    on: [ci]\n"
+                );
+                config(ENFORCED, &edited)
+            },
+            "src/a.rs",
+        );
+        let out = repo.run_at(Trigger::Ci);
+        let r = &out.report;
+        assert_eq!(check(r, "rust").status, CheckStatus::Fail, "{r:#?}");
+        assert_eq!(risk(r).met, Some(false));
+        assert!(run_rules(r).contains(&"risk/check-from-base"));
+        assert_eq!(out.exit_code(), 1);
+        assert_receipt_agrees(&repo, r);
+    }
+}
+
+#[test]
+fn a_no_input_skip_with_an_unreadable_base_policy_leaves_the_class_unmet() {
+    let repo = branched(
+        |r| config(BROKEN, &rust_check(r, "['src/**']", "")),
+        |r| config(ENFORCED, &rust_check(r, "['src/**']", "")),
+        "docs/a.md",
+    );
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(check(r, "rust").status, CheckStatus::Skipped, "{r:#?}");
+    assert_eq!(rules(r, "rust"), ["no-input"]);
+    let risk = risk(r);
+    assert_eq!(required(&risk, "rust").status, Some(CheckStatus::Skipped));
+    assert_eq!((risk.met, risk.reached), (Some(false), None));
+    assert_receipt_agrees(&repo, r);
+}
+
+#[test]
+fn a_demoted_required_check_leaves_the_class_unmet() {
+    let both = |r: &Repo| {
+        let slow = r.tool("slow", "sleep 0.4");
+        config(
+            &format!("{ENFORCED}budgets: {{ on_exceed: demote }}\n"),
+            &format!(
+                "  slow:\n    run: {slow}\n    budget: {{ duration: 150ms }}\n    on: [ci, merge]\n"
+            ),
+        )
+    };
+    let repo = branched(both, both, "docs/a.md");
+    repo.run_at(Trigger::Ci);
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(check(r, "slow").status, CheckStatus::Skipped, "{r:#?}");
+    assert_eq!(rules(r, "slow"), ["demoted"]);
+    let risk = risk(r);
+    assert_eq!(required(&risk, "slow").status, Some(CheckStatus::Skipped));
+    assert_eq!((risk.met, risk.reached), (Some(false), None));
+    assert_receipt_agrees(&repo, r);
+}
+
+#[test]
+fn a_no_input_skip_in_a_check_the_class_does_not_require_changes_nothing() {
+    let both = |r: &Repo| {
+        let ok = r.tool("ok", "exit 0");
+        let rust = rust_check(r, "['src/**']", "    advisory: true\n");
+        config(
+            ENFORCED,
+            &format!("  ok:\n    run: {ok}\n    on: [ci]\n{rust}"),
+        )
+    };
+    let repo = branched(both, both, "docs/a.md");
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(check(r, "rust").status, CheckStatus::Skipped, "{r:#?}");
+    let risk = risk(r);
+    let names: Vec<&str> = risk.required.iter().map(|c| c.check.as_str()).collect();
+    assert_eq!(names, ["ok"]);
+    assert_eq!(required(&risk, "ok").status, Some(CheckStatus::Pass));
+    assert_eq!((risk.met, risk.reached), (Some(true), Some(0)));
+    assert_receipt_agrees(&repo, r);
+}
+
+#[test]
+fn a_no_input_skip_without_a_policy_changes_nothing() {
+    let both = |r: &Repo| config("", &rust_check(r, "['src/**']", ""));
+    let repo = branched(both, both, "docs/a.md");
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(r.risk, Some(None));
+    assert_eq!(check(r, "rust").status, CheckStatus::Skipped, "{r:#?}");
+    assert_eq!(rules(r, "rust"), ["no-input"]);
+    assert!(!run_rules(r).contains(&"risk"));
+    assert_eq!(r.status, RunStatus::Pass);
+    assert_receipt_agrees(&repo, r);
+}
