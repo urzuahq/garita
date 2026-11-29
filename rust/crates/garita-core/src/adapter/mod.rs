@@ -114,6 +114,7 @@ impl ToolFinding {
             message: self.message,
             fix: self.fix.as_deref().map(join),
             fix_argv: self.fix,
+            repro_argv: None,
             fingerprint,
         }
     }

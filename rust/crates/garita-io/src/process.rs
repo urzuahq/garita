@@ -32,6 +32,8 @@ pub struct Invocation {
     pub memory_limit: usize,
     /// The repository root; a path inside it is named relative to it in an error.
     pub root: Option<PathBuf>,
+    /// The tool gets only `env`, not garita's environment.
+    pub clear_env: bool,
 }
 
 impl Invocation {
@@ -44,6 +46,7 @@ impl Invocation {
             output: output.to_path_buf(),
             memory_limit: DEFAULT_MEMORY_LIMIT,
             root: None,
+            clear_env: false,
         }
     }
 
@@ -110,6 +113,9 @@ pub fn run(inv: &Invocation) -> Result<Outcome, ProcessError> {
     };
     let file = Arc::new(Mutex::new(File::create(&inv.output).map_err(output_err)?));
     let mut command = Command::new(program);
+    if inv.clear_env {
+        command.env_clear();
+    }
     command
         .args(inv.argv.iter().skip(1))
         .current_dir(&inv.cwd)

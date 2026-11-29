@@ -60,6 +60,7 @@ fn finding(check: &str, severity: Severity, file: Option<&str>, line: Option<u64
         message: "Unexpected `debugger` statement".into(),
         fix: None,
         fix_argv: None,
+        repro_argv: None,
         fingerprint: Some("5d1c0e9a".into()),
     }
 }
@@ -382,6 +383,46 @@ fn staged_report() -> Report {
     report
 }
 
+/// A `regenerated` check that found a hand-edited generated file (RFC-8 §4).
+fn regenerated_report() -> Report {
+    let generate: Vec<String> = [
+        "sh",
+        "-c",
+        "cd rust/crates/garita-core/tests/contract && sha256sum -- *.schema.json > SHA256SUMS",
+    ]
+    .map(String::from)
+    .to_vec();
+    let file = "rust/crates/garita-core/tests/contract/SHA256SUMS";
+    let checks = vec![CheckEntry {
+        examined: [("files".to_string(), 1)].into(),
+        rerun: Some("garita run --trigger push contract-sums".into()),
+        output: Some(format!(".garita/receipts/{RUN_ID}/contract-sums.log")),
+        ..CheckEntry::new("contract-sums", CheckKind::Other, CheckStatus::Fail)
+    }];
+    let findings = vec![Finding {
+        check: Some("contract-sums".into()),
+        severity: Severity::Error,
+        rule: "regenerated/differs".into(),
+        file: Some(file.into()),
+        line: None,
+        column: None,
+        message: "differs from what the generator writes at 9c1e4f2: 1 line changed".into(),
+        fix: Some(garita_core::argv::join(&generate)),
+        fix_argv: Some(generate),
+        repro_argv: Some(garita_core::report::rerun_argv(
+            Some(Trigger::Push),
+            &["contract-sums"],
+            &[],
+        )),
+        fingerprint: Some(garita_core::adapter::fingerprint(
+            "regenerated/differs",
+            Some(file),
+            "",
+        )),
+    }];
+    Report::from_run(context(true), checks, findings, None)
+}
+
 fn receipt_check(
     name: &str,
     kind: CheckKind,
@@ -493,6 +534,7 @@ fn cases() -> Vec<(&'static str, serde_json::Value)> {
         ("run-report.finding-no-location", json(no_location_report())),
         ("run-report.fail-output", json(fail_output_report())),
         ("run-report.staged", json(staged_report())),
+        ("run-report.regenerated-differs", json(regenerated_report())),
         ("describe.garita", json(describe("0.0.0"))),
         ("receipt.fail", json(fail_receipt)),
         ("receipt.not-run-mixed", json(mixed_receipt)),

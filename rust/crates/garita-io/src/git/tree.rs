@@ -1,0 +1,240 @@
+//! A tree's entries and blobs read from git objects, as stored, with no attribute applied.
+
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use garita_core::ObjectId;
+
+use super::{GitError, command, describe, run_until};
+
+/// Takes each blob's index in the request and its bytes; an `Err` stops the read.
+pub type BlobSink<'a> = dyn FnMut(usize, &[u8]) -> Result<(), String> + 'a;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    File {
+        executable: bool,
+    },
+    Symlink,
+    /// A submodule's commit.
+    Gitlink,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeEntry {
+    pub kind: EntryKind,
+    pub oid: String,
+    /// Repository-relative, as git stores it.
+    pub path: Vec<u8>,
+}
+
+/// Every entry of `tree`, recursively, with a mode garita does not know refused.
+pub fn ls_tree(
+    root: &Path,
+    tree: &ObjectId,
+    deadline: Instant,
+) -> Result<Vec<TreeEntry>, GitError> {
+    let mut cmd = command(root);
+    cmd.args(["ls-tree", "-r", "-z", "--full-tree", tree.as_str()]);
+    let out = run_until(cmd, deadline)?;
+    out.split(|b| *b == 0)
+        .filter(|line| !line.is_empty())
+        .map(entry)
+        .collect()
+}
+
+fn entry(line: &[u8]) -> Result<TreeEntry, GitError> {
+    let unexpected = || GitError::Unexpected {
+        args: "ls-tree".to_string(),
+        output: String::from_utf8_lossy(line).into_owned(),
+    };
+    let tab = line
+        .iter()
+        .position(|b| *b == b'\t')
+        .ok_or_else(unexpected)?;
+    let (head, path) = line.split_at(tab);
+    let path = path.get(1..).unwrap_or_default();
+    let head = std::str::from_utf8(head).map_err(|_| unexpected())?;
+    let mut words = head.split(' ');
+    let (Some(mode), Some(_), Some(oid), None) =
+        (words.next(), words.next(), words.next(), words.next())
+    else {
+        return Err(unexpected());
+    };
+    let kind = match mode {
+        "100644" => EntryKind::File { executable: false },
+        "100755" => EntryKind::File { executable: true },
+        "120000" => EntryKind::Symlink,
+        "160000" => EntryKind::Gitlink,
+        _ => return Err(unexpected()),
+    };
+    if path.is_empty() || oid.parse::<ObjectId>().is_err() {
+        return Err(unexpected());
+    }
+    Ok(TreeEntry {
+        kind,
+        oid: oid.to_string(),
+        path: path.to_vec(),
+    })
+}
+
+/// Streams each blob in `oids` to `sink` in order, killing git once `deadline` passes.
+pub fn cat_blobs(
+    root: &Path,
+    oids: &[&str],
+    deadline: Instant,
+    sink: &mut BlobSink<'_>,
+) -> Result<(), GitError> {
+    let mut cmd = command(root);
+    cmd.args(["cat-file", "--batch"]);
+    let desc = describe(&cmd);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cmd.spawn().map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => GitError::GitMissing,
+        _ => GitError::Spawn(e),
+    })?;
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let child = Arc::new(Mutex::new(child));
+    let done = Arc::new(AtomicBool::new(false));
+    let killed = Arc::new(AtomicBool::new(false));
+    let watchdog = watch(&child, &done, &killed, deadline);
+    let list: Vec<u8> = oids
+        .iter()
+        .flat_map(|o| format!("{o}\n").into_bytes())
+        .collect();
+    let writer = thread::spawn(move || {
+        if let Some(mut stdin) = stdin {
+            let _ = stdin.write_all(&list);
+        }
+    });
+    let read = match stdout {
+        Some(stdout) => read_batch(BufReader::new(stdout), oids, sink),
+        None => Err(Batch::Io(io::Error::other("no stdout"))),
+    };
+    done.store(true, Ordering::Relaxed);
+    let _ = watchdog.join();
+    let _ = writer.join();
+    let status = lock(&child).wait();
+    if killed.load(Ordering::Relaxed) {
+        return Err(GitError::TimedOut(desc));
+    }
+    match read {
+        Err(Batch::Sink(message)) => Err(GitError::Sink(message)),
+        Err(Batch::Io(e)) => Err(GitError::Unexpected {
+            args: desc,
+            output: e.to_string(),
+        }),
+        Ok(()) => match status {
+            Ok(s) if s.success() => Ok(()),
+            Ok(s) => Err(GitError::Failed {
+                args: desc,
+                status: s.to_string(),
+                stderr: String::new(),
+            }),
+            Err(e) => Err(GitError::Spawn(e)),
+        },
+    }
+}
+
+fn lock(child: &Mutex<Child>) -> std::sync::MutexGuard<'_, Child> {
+    child
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn watch(
+    child: &Arc<Mutex<Child>>,
+    done: &Arc<AtomicBool>,
+    killed: &Arc<AtomicBool>,
+    deadline: Instant,
+) -> thread::JoinHandle<()> {
+    let (child, done, killed) = (Arc::clone(child), Arc::clone(done), Arc::clone(killed));
+    thread::spawn(move || {
+        while !done.load(Ordering::Relaxed) {
+            if Instant::now() >= deadline {
+                killed.store(true, Ordering::Relaxed);
+                let _ = lock(&child).kill();
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    })
+}
+
+enum Batch {
+    Io(io::Error),
+    Sink(String),
+}
+
+fn read_batch(mut out: impl BufRead, oids: &[&str], sink: &mut BlobSink<'_>) -> Result<(), Batch> {
+    let bad = |what: String| Batch::Io(io::Error::new(io::ErrorKind::InvalidData, what));
+    for (i, oid) in oids.iter().enumerate() {
+        let mut header = Vec::new();
+        out.read_until(b'\n', &mut header).map_err(Batch::Io)?;
+        let header = String::from_utf8_lossy(&header);
+        let mut words = header.trim_end().split(' ');
+        let size = match (words.next(), words.next(), words.next()) {
+            (Some(got), Some("blob"), Some(size)) if got == *oid => size.parse::<usize>(),
+            _ => return Err(bad(format!("`{oid}` is not a blob: {}", header.trim_end()))),
+        }
+        .map_err(|e| bad(e.to_string()))?;
+        let mut body = vec![0; size];
+        out.read_exact(&mut body).map_err(Batch::Io)?;
+        let mut newline = [0u8; 1];
+        out.read_exact(&mut newline).map_err(Batch::Io)?;
+        sink(i, &body).map_err(Batch::Sink)?;
+    }
+    Ok(())
+}
+
+/// The unified diff of two files outside any repository, and the most lines either side
+/// changed; no user, system or repository configuration, attribute or driver is read.
+pub fn diff_files(
+    dir: &Path,
+    ceiling: &Path,
+    a: &str,
+    b: &str,
+    deadline: Instant,
+) -> Result<(u64, String), GitError> {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
+        .args([
+            "--no-pager",
+            "-c",
+            "core.quotepath=off",
+            "diff",
+            "--no-index",
+        ])
+        .args(["--no-color", "--no-ext-diff", "--no-textconv", "--text"])
+        .args(["--numstat", "--patch", "--", a, b])
+        .env_clear()
+        .envs(std::env::var_os("PATH").map(|p| ("PATH", p)))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", super::NULL_DEVICE)
+        .env("GIT_CEILING_DIRECTORIES", ceiling)
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null());
+    let out = super::run_until_codes(cmd, deadline, &[0, 1])?;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let changed = text
+        .lines()
+        .next()
+        .map(|line| {
+            line.split('\t')
+                .take(2)
+                .filter_map(|n| n.parse::<u64>().ok())
+                .max()
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
+    let patch = text.split_once("\n\n").map_or(text.as_str(), |(_, p)| p);
+    Ok((changed, patch.to_string()))
+}

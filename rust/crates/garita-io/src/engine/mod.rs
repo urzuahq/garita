@@ -6,6 +6,7 @@ pub(crate) mod finding;
 mod judge;
 mod plan;
 mod record;
+mod regenerate;
 mod risk;
 pub(crate) mod scope;
 mod select;

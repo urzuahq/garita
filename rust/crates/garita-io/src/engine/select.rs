@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use garita_core::config::{Check, CheckForm, Config, OnExceed};
+use garita_core::config::{Builtin, Check, CheckForm, Config, OnExceed};
 use garita_core::report::{CheckStatus, Finding, RunError, Severity, Trigger};
 
 use super::checks::{Checks, Owned};
@@ -57,7 +57,11 @@ pub fn select<'a>(
 fn supported(owned: Owned<'_>) -> Pick<'_> {
     let check = owned.check;
     let form = match &check.form {
-        CheckForm::Run { .. } => return Pick::Run(owned),
+        CheckForm::Run { .. }
+        | CheckForm::Builtin {
+            builtin: Builtin::Regenerated,
+            ..
+        } => return Pick::Run(owned),
         CheckForm::Native { tool } => format!("`native: {tool}`"),
         CheckForm::Builtin { builtin, .. } => format!("`builtin: {}`", builtin.as_str()),
     };

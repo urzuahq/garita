@@ -9,3 +9,9 @@ risk:
     - { paths: ["docs/**", "**/*.md", ".changeset/**", "scripts/*-test.sh"], class: routine }
     - { paths: ["rust/**", "scripts/**", "Makefile"], class: standard }
     - { paths: [".github/**", "knope.toml", "rust/crates/garita-io/src/hooks.rs", "scripts/install.sh"], class: guarded }
+checks:
+  contract-sums:
+    builtin: regenerated
+    generate: [sh, -c, "cd rust/crates/garita-core/tests/contract && sha256sum -- *.schema.json > SHA256SUMS"]
+    paths: ["rust/crates/garita-core/tests/contract/SHA256SUMS"]
+    on: [push, ci]

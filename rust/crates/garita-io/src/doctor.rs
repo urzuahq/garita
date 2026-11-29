@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use garita_core::adapter::Adapter;
 use garita_core::argv::Arg;
-use garita_core::config::{Check, CheckForm, Config};
+use garita_core::config::{Builtin, Check, CheckForm, Config};
 use garita_core::glob;
 use garita_core::report::{Examined, Finding, NextAction, RunError, ScopeKind, Severity};
 
@@ -219,6 +219,10 @@ fn check_findings(root: &Path, check: &Check, path: Option<&OsStr>) -> Vec<Findi
                 }
             }
         }
+        CheckForm::Builtin {
+            builtin: Builtin::Regenerated,
+            ..
+        } => {}
         CheckForm::Native { .. } | CheckForm::Builtin { .. } => push(
             "doctor/form-unsupported",
             "this version of garita does not run a `native` or `builtin` check, so a run that selects it is not-run".to_string(),

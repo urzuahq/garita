@@ -104,6 +104,7 @@ fn rfc1_example_parses_as_written() {
         CheckForm::Builtin {
             builtin: Builtin::CleanTree,
             settings: None,
+            regenerate: None,
         }
     );
     assert_eq!(clean.on, [Trigger::Push, Trigger::Ci, Trigger::Merge]);
@@ -565,6 +566,7 @@ fn a_builtin_check_parses() {
         CheckForm::Builtin {
             builtin: Builtin::CleanTree,
             settings: None,
+            regenerate: None,
         }
     );
     assert_eq!(c.checks[0].kind, Some(CheckKind::Other));
@@ -1165,6 +1167,7 @@ fn a_test_weakening_check_takes_the_escalation_keys_but_timeout() {
     let CheckForm::Builtin {
         builtin,
         settings: Some(settings),
+        ..
     } = &check.form
     else {
         panic!("{:?}", check.form);
@@ -1252,10 +1255,15 @@ fn a_regenerated_check_needs_a_generator_and_paths() {
         )),
         ["checks.c.paths"]
     );
+    assert_eq!(
+        paths(&with_check(
+            "    builtin: regenerated\n    generate: ['']\n    paths: [out]\n"
+        )),
+        ["checks.c.generate[0]"]
+    );
     for generate in [
         "[]",
         "\"\"",
-        "['']",
         "\"x 'y\"",
         "[x, \"{files}\"]",
         "\"x {affected}\"",
@@ -1272,7 +1280,11 @@ fn a_regenerated_check_needs_a_generator_and_paths() {
 
 #[test]
 fn a_regenerated_check_rejects_an_env_entry_that_is_not_a_variable_name() {
-    for env in ["[\"A=B\"]", "[\"\"]", "A"] {
+    assert_eq!(
+        paths(&with_check(&format!("{REGENERATED}    env: [\"\"]\n"))),
+        ["checks.c.env[0]"]
+    );
+    for env in ["[\"A=B\"]", "[\"A\\0\"]", "A"] {
         assert_eq!(
             paths(&with_check(&format!("{REGENERATED}    env: {env}\n"))),
             ["checks.c.env"],
@@ -1318,12 +1330,14 @@ fn a_regenerated_check_rejects_input_keys_and_the_test_weakening_keys() {
 #[test]
 fn a_regenerated_check_cannot_escalate() {
     let found = errs(&with_escalate("{ rule: regenerated, class: high }"));
-    assert_eq!(found.len(), 1, "{found:?}");
+    let rule = found
+        .iter()
+        .find(|e| e.path() == "risk.escalate[0].rule")
+        .unwrap_or_else(|| panic!("{found:?}"));
     assert!(
-        found[0].to_string().contains("reads the working tree")
-            || found[0].to_string().contains("only a pure builtin"),
-        "{}",
-        found[0]
+        rule.to_string()
+            .contains("only a pure builtin may escalate, and `regenerated` runs a program"),
+        "{rule}"
     );
 }
 

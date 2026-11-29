@@ -17,9 +17,12 @@ fn source_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
+/// The working files, the index's bytes, `git status` and `git ls-files -s`.
+type State = (Vec<(PathBuf, Vec<u8>)>, Vec<u8>, Vec<u8>, Vec<u8>);
+
 /// Every working file's bytes (a symlink's target), the index and git's own view, without
 /// letting git refresh the index.
-fn state(repo: &Repo) -> (Vec<(PathBuf, Vec<u8>)>, Vec<u8>, Vec<u8>, Vec<u8>) {
+fn state(repo: &Repo) -> State {
     fn walk(dir: &Path, rel: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
         let mut entries: Vec<_> = fs::read_dir(dir).unwrap().flatten().collect();
         entries.sort_by_key(fs::DirEntry::file_name);

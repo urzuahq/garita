@@ -13,6 +13,12 @@ use garita_core::ObjectId;
 use garita_core::risk::Touched;
 use thiserror::Error;
 
+mod tree;
+
+pub use tree::{EntryKind, TreeEntry, cat_blobs, diff_files, ls_tree};
+
+const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
 #[derive(Debug, Error)]
 pub enum GitError {
     #[error("`git` is not installed or not on PATH")]
@@ -37,6 +43,8 @@ pub enum GitError {
     Unexpected { args: String, output: String },
     #[error("`git {0}` ran past its deadline and was killed")]
     TimedOut(String),
+    #[error("{0}")]
+    Sink(String),
     #[error("could not use the temporary index {path}: {source}")]
     TempIndex { path: String, source: io::Error },
 }
@@ -419,7 +427,12 @@ pub fn patch(
 }
 
 /// Runs git like [`run_cmd`], killing it once `deadline` passes.
-fn run_until(mut cmd: Command, deadline: Instant) -> Result<Vec<u8>, GitError> {
+fn run_until(cmd: Command, deadline: Instant) -> Result<Vec<u8>, GitError> {
+    run_until_codes(cmd, deadline, &[0])
+}
+
+/// [`run_until`], taking any exit code in `ok` as success.
+fn run_until_codes(mut cmd: Command, deadline: Instant, ok: &[i32]) -> Result<Vec<u8>, GitError> {
     let desc = describe(&cmd);
     let root = cmd.get_args().nth(1).map(PathBuf::from);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -461,7 +474,7 @@ fn run_until(mut cmd: Command, deadline: Instant) -> Result<Vec<u8>, GitError> {
     };
     let stdout = stdout.join().unwrap_or_default();
     let stderr = stderr.join().unwrap_or_default();
-    if status.success() {
+    if status.code().is_some_and(|c| ok.contains(&c)) {
         return Ok(stdout);
     }
     let stderr = String::from_utf8_lossy(&stderr);
