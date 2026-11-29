@@ -8,7 +8,8 @@ Author: beauwilliams
 # 3 — Systems and risk classes
 
 > **Accepted, 2026-11-26.** The maintainer accepted this record as amended, in answer to "Accept
-> RFC-3 as amended, in full or in part": "Accept". Amended 2026-11-29; see Decided so far.
+> RFC-3 as amended, in full or in part": "Accept". Amended 2026-11-29 (decision 353), and decided
+> further that day (decisions 349, 350, 403, 411); see Decided so far.
 
 ## Summary
 
@@ -159,13 +160,26 @@ checks:
   requirement?": "yes, fail it" (decision 349). A check examined nothing when it carries a `no-op`
   finding, because its tool reported examining none of its inputs (RFC-1, "No silent no-ops"). An
   empty `examined` from an adapter that reports no count, such as the exit-code adapter for a plain
-  command, is not a no-op.
+  command, is not a no-op. The whole check counts: it fails only when its `examined`, summed across
+  its units, is 0, and one empty unit among several does not fail it. Decided 2026-11-29, in answer
+  to "garita: should one empty package fail a required check that covers several packages?": "fail
+  only when the whole check examined nothing" (decision 403). RFC-1 §3 makes the no-op an `error`
+  when the class enforces it (decision 404).
 - **A `no-input` skip counts as met only when the merge base selects no files.** A required check
   that was skipped with a `no-input` finding counts as met only when the merge base's own definition
   of the check, with the trigger's scope it inherits (above), selected no files for the change. A
   skip caused by the head's edits to the check never counts. Decided 2026-11-29, in answer to "garita:
   should a required check skipped for having no input count as met?": "yes, with the base-definition
-  condition" (decision 350).
+  condition" (decision 350). Three edge cases follow, decided 2026-11-29, in answer to "garita: six
+  edge cases of the class rules (RFC-3 questions 7-12)": "accept all six recommendations"
+  (decision 411):
+  - A change that only deletes, renames away or changes the file type of files a class covers does
+    not count as met: `{files}` lists added and modified files only, so such a change gives a check
+    no input, and when the class's touched set holds such a path that the base definition would
+    select, the skip leaves the requirement unmet.
+  - With an unreadable base policy there is no base definition, so no `no-input` skip counts as
+    met. This fails closed.
+  - A check without `{files}` has no counted `no-input` skip.
 - **Observe before enforcing.** With `enforce: false` the class is matched and reported in full, and
   its requirements decide nothing: a missed requirement is a `risk` finding at `info`, and the report
   says the class was observed. Every receipt records the class matched, so a repository can measure
@@ -276,10 +290,16 @@ proposed to agent-cli-kit.
 - `approved` is `null`: garita does not read who approved a change, so approvals are not checked.
   RFC-5 is to make it the number of seats qualifying approvals fill. It is `null` also when `class`
   is `null`. A consumer must not read a `null` here, or a `met` of `true`, as an approval.
-- `required` lists the checks the class requires at this trigger and their status.
-- `reached` is the highest system for which every required check passed, counting up from 0.
-  Whether it is `null` when the class requires no check at the trigger, as the code reports, is open
-  question 7.
+- `required` lists the checks the class requires at this trigger and their status. Each entry's
+  `met_by` is `"no-input"` when a skipped required check counts as met under §3, and is left out
+  otherwise; `status` stays `skipped`. Decided 2026-11-29, in answer to "garita: six edge cases of
+  the class rules (RFC-3 questions 7-12)": "accept all six recommendations" (decision 411).
+- `reached` is the highest system for which every required check is met, counting up from 0, by the
+  same test as `met` below: passed or warned without a `no-op` finding, or skipped with a `no-input`
+  finding that §3 counts as met. A required check whose skip §3 counts as met therefore counts as
+  reached for its system. `reached` is `null` when the class requires no check at the trigger, as
+  the code reports. Decided 2026-11-29, in answer to "garita: six edge cases of the class rules
+  (RFC-3 questions 7-12)": "accept all six recommendations" (decision 411).
 - `met` is `true` when every check in `required` passed or warned, in either case without a `no-op`
   finding, or was skipped with a `no-input` finding that §3 counts as met; `false` when one did not;
   and `null` while one has no status, as under `garita risk`, which runs none. It is also `null`
@@ -359,6 +379,25 @@ Decided by the maintainer on 2026-11-29, answering three questions on the requir
   required check skipped for having no input count as met?": "yes, with the base-definition
   condition" (decision 350).
 
+Decided by the maintainer on 2026-11-29, answering a question on a check that covers several units:
+
+- **Only the whole check examining nothing fails a required check** (§3), in answer to "garita:
+  should one empty package fail a required check that covers several packages?": "fail only when
+  the whole check examined nothing" (decision 403).
+
+Decided by the maintainer on 2026-11-29, in answer to "garita: six edge cases of the class rules
+(RFC-3 questions 7-12)": "accept all six recommendations" (decision 411):
+
+- **`reached` is `null` when the class requires no check at the trigger** (§6), as the code reports.
+- **A counted `no-input` skip also counts as reached** (§6): `reached` uses the same test as `met`.
+- **A change that only deletes, renames away or changes the file type of covered files does not
+  count as met** (§3).
+- **An unreadable base policy counts no `no-input` skip** (§3). This fails closed.
+- **`risk.required[].met_by` is `"no-input"` for a counted skip** (§6), and left out otherwise;
+  `status` stays `skipped`.
+- **Only a check with `{files}` can have a counted `no-input` skip** (§3). A check without `{files}`
+  skipped because the change moved or deleted its directories stays unmet.
+
 ## Open questions
 
 1. **What the task is.** System 1 asks whether a test matches the task. Where does garita get the
@@ -374,21 +413,6 @@ Decided by the maintainer on 2026-11-29, answering three questions on the requir
    so a local run cannot see it; is that acceptable for a class that is judged only in CI?
 6. **Systems in urzua.** Should urzua's `embodiment.tiers` record the system that verified a claim,
    or does that stay a garita-only axis?
-7. **`reached` when nothing is required.** Should the record state that `reached` is `null` when the
-   class requires no check at the trigger, as the code does?
-8. **`reached` beside a counted skip.** What is `reached` when a counted `no-input` skip makes `met`
-   `true`?
-9. **A change that only deletes files.** `{files}` does not include deleted paths: the changed and
-   staged scopes run with `--no-renames --diff-filter=ACMR`, so they list only added and modified
-   files, and a renamed file only on its new path (`rust/crates/garita-io/src/git.rs`), and the scope
-   code keeps only paths that exist in the working tree (`rust/crates/garita-io/src/engine/scope.rs`,
-   `existing`). A change that only deletes files a class covers still matches that class on the
-   deleted paths (§3), but at a trigger whose scope is `staged`, `changed` or `affected` a required
-   check with `{files}` gets no input, and under the base definition that `no-input` skip counts as met. Should
-   it?
-10. **An unreadable base policy.** With no readable base policy there is no base definition, so §3's
-    condition cannot hold. Should a `no-input` skip of a check then count as met, or leave the
-    requirement unmet?
 
 ## Non-goals
 
