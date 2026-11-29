@@ -336,7 +336,9 @@ impl<'a> Session<'a> {
         let entries = results.iter().map(|r| r.entry.clone()).collect();
         let mut report = Report::from_run(context, entries, findings, error);
         let required = required(&self.checks(), &report.checks, &report.findings);
-        report.risk = Some(self.risk.clone().map(|risk| risk.with_required(required)));
+        let risk = self.risk.clone().map(|risk| risk.with_required(required));
+        report.findings.extend(risk.as_ref().and_then(missed));
+        report.risk = Some(risk);
         let finished_at = crate::clock::rfc3339(self.clock.now());
         let facts = RunFacts {
             run_id: &self.run_id,
@@ -442,6 +444,39 @@ fn required(
             },
         })
         .collect()
+}
+
+/// The `risk` finding for a class that is only observed and whose requirements were not met.
+fn missed(risk: &Risk) -> Option<Finding> {
+    if risk.enforced != Some(false) || risk.met != Some(false) {
+        return None;
+    }
+    let listed: Vec<String> = risk
+        .required
+        .iter()
+        .filter_map(|r| {
+            let status = r
+                .status
+                .filter(|s| !matches!(s, CheckStatus::Pass | CheckStatus::Warn))?;
+            Some(format!("`{}` ({})", r.check, status_word(status)))
+        })
+        .collect();
+    let message = format!(
+        "the `{}` class is observed, not enforced, and its required checks were not met: {}",
+        risk.class.as_deref()?,
+        listed.join(", ")
+    );
+    Some(run_finding(Severity::Info, "risk", message))
+}
+
+fn status_word(status: CheckStatus) -> &'static str {
+    match status {
+        CheckStatus::Pass => "pass",
+        CheckStatus::Warn => "warn",
+        CheckStatus::Fail => "fail",
+        CheckStatus::Skipped => "skipped",
+        CheckStatus::NotRun => "not-run",
+    }
 }
 
 /// The `run` checks whose command has no `{files}`.
