@@ -12,6 +12,7 @@ use super::checks;
 use super::finding::run_finding;
 use super::scope;
 use super::session::requires_error;
+use super::weakening;
 use crate::config_file;
 use crate::git;
 
@@ -40,7 +41,7 @@ pub(crate) fn read(dir: &Path, version: &str, base: Option<&str>) -> Report {
         return Report::not_run(context, RunError::config(error));
     }
     let judged = judge(&root, base, false, loaded.config.risk.is_some());
-    let mut findings: Vec<Finding> = judged.finding.into_iter().collect();
+    let mut findings = judged.findings;
     if let Some(base) = &judged.base {
         findings.extend(checks::from_base(&loaded.config, base, Trigger::Ci, |_| {
             true
@@ -64,10 +65,11 @@ fn required_at_ci(config: &Config) -> Vec<RequiredCheck> {
         .collect()
 }
 
-/// The report's `risk`, and a finding saying why the class could not be read when it could not.
+/// The report's `risk`, and its findings: why the class could not be read, or what the
+/// escalation pass found.
 pub(crate) struct Judged {
     pub risk: Option<Risk>,
-    pub finding: Option<Finding>,
+    pub findings: Vec<Finding>,
     /// The merge base's config, when it declares a readable policy; its required checks are used.
     pub base: Option<Config>,
     /// Every path the class was matched on, both sides of a rename and deleted paths among them.
@@ -79,7 +81,7 @@ impl Judged {
         let message = format!("the change has no risk class, so a person must approve it: {why}");
         Self {
             risk: Some(Risk::base_unreadable()),
-            finding: Some(run_finding(Severity::Info, "risk-unreadable", message)),
+            findings: vec![run_finding(Severity::Info, "risk-unreadable", message)],
             base: None,
             touched: Vec::new(),
         }
@@ -87,14 +89,15 @@ impl Judged {
 
     const NO_POLICY: Judged = Judged {
         risk: None,
-        finding: None,
+        findings: Vec::new(),
         base: None,
         touched: Vec::new(),
     };
 }
 
 /// Matches the change against the policy at its merge base with `base` (chosen as the `changed`
-/// scope chooses it). `staged` judges the index rather than HEAD, against the merge base, or HEAD
+/// scope chooses it), then raises the class by that policy's `escalate` entries, so nothing in
+/// the head's config reaches either. `staged` judges the index rather than HEAD, against the merge base, or HEAD
 /// when there is no base ref, since a staged change cannot alter HEAD's policy. Without a merge base the class is
 /// unreadable when the head declares a policy, and there is no policy when it does not.
 pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool, head_declares: bool) -> Judged {
@@ -115,9 +118,14 @@ pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool, head_declares
         _ => return Judged::NO_POLICY,
     };
     match at_merge_base(root, &merge_base, staged) {
-        Ok(Some((risk, base, touched))) => Judged {
+        Ok(Some(AtBase {
+            risk,
+            base,
+            findings,
+            touched,
+        })) => Judged {
             risk: Some(risk),
-            finding: None,
+            findings,
             base: Some(base),
             touched,
         },
@@ -126,11 +134,20 @@ pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool, head_declares
     }
 }
 
+/// The class judged by the merge base's policy, the policy's config, the escalation pass's
+/// findings, and every path the class was matched on.
+struct AtBase {
+    risk: Risk,
+    base: Config,
+    findings: Vec<Finding>,
+    touched: Vec<String>,
+}
+
 fn at_merge_base(
     root: &Path,
     merge_base: &ObjectId,
     staged: bool,
-) -> Result<Option<(Risk, Config, Vec<String>)>, String> {
+) -> Result<Option<AtBase>, String> {
     let path = config_file::PATH;
     let at = format!("{path} at the merge base {}", short(merge_base));
     let text = match git::show_file(root, merge_base.as_str(), path) {
@@ -147,13 +164,25 @@ fn at_merge_base(
     };
     let touched = git::touched_since(root, merge_base, staged)
         .map_err(|e| format!("could not list the paths the change touches: {e}"))?;
-    let risk = policy.report(policy.match_change(&touched));
+    let found = weakening::escalations(root, merge_base, staged, &touched, policy);
+    let matched = policy.escalate(policy.match_change(&touched), &found);
+    let mut findings: Vec<Finding> = Vec::new();
+    for finding in found.iter().map(|f| f.weakening.finding()) {
+        if !findings.contains(&finding) {
+            findings.push(finding);
+        }
+    }
     let paths = touched
         .into_iter()
         .flat_map(|t| [Some(t.path), t.from])
         .flatten()
         .collect();
-    Ok(Some((risk, config, paths)))
+    Ok(Some(AtBase {
+        risk: policy.report(matched),
+        base: config,
+        findings,
+        touched: paths,
+    }))
 }
 
 fn short(id: &ObjectId) -> &str {

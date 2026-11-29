@@ -46,7 +46,9 @@ fn push(repo: &Repo) -> (RunStatus, Option<Risk>) {
 
 fn by(path: &str, pattern: &str, class: &str) -> MatchedBy {
     MatchedBy {
+        rule: None,
         path: path.into(),
+        line: None,
         pattern: pattern.into(),
         class: class.into(),
     }

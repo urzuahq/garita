@@ -13,3 +13,4 @@ mod stages;
 mod support;
 mod template;
 mod turbo;
+mod weakening;
