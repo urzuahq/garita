@@ -335,3 +335,69 @@ fn a_partitioned_check_whose_covered_file_moves_out_of_every_root_leaves_the_cla
     assert_eq!(rules(&out.report, "rust"), ["outside-root", "no-input"]);
     assert_not_counted(&repo, &out.report);
 }
+
+/// Replaces `link` with a symlink to `target`, which git records as a typechange.
+fn symlink(repo: &Repo, target: &str, link: &str) {
+    let path = repo.root().join(link);
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(target, &path).unwrap();
+}
+
+#[test]
+fn a_covered_file_turned_into_a_symlink_leaves_the_class_unmet_at_ci() {
+    let repo = feature("ci", "", |r| {
+        r.write("docs/evil.md", "x\n");
+        symlink(r, "../docs/evil.md", "src/a.rs");
+    });
+    assert_not_counted(&repo, &repo.run_at(Trigger::Ci).report);
+}
+
+#[test]
+fn a_staged_typechange_of_a_covered_file_leaves_the_class_unmet_at_commit() {
+    let repo = feature("commit", "", |r| r.write("docs/b.md", "b\n"));
+    repo.write("docs/evil.md", "x\n");
+    symlink(&repo, "../docs/evil.md", "src/a.rs");
+    repo.stage(&["src/a.rs", "docs/evil.md"]);
+    assert_not_counted(&repo, &repo.run_at(Trigger::Commit).report);
+}
+
+#[test]
+fn a_staged_covered_edit_under_a_changed_commit_scope_leaves_the_class_unmet() {
+    let repo = Repo::new();
+    let fail = repo.tool("fail", "exit 1");
+    repo.config(&format!(
+        "schema_version: 1\n{ENFORCED}triggers:\n  commit: {{ scope: changed }}\nchecks:\n  \
+         rust:\n    run: {fail} {{files}}\n    globs: ['src/**']\n    on: [commit]\n"
+    ));
+    repo.write("src/a.rs", "a\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("docs/b.md", "b\n");
+    repo.commit_all("head");
+    repo.write("src/a.rs", "staged\n");
+    repo.stage(&["src/a.rs"]);
+    let out = repo.run_at(Trigger::Commit);
+    assert_eq!(rules(&out.report, "rust"), ["no-input"]);
+    assert_not_counted(&repo, &out.report);
+}
+
+#[test]
+fn a_staged_deletion_of_the_only_covered_file_leaves_the_class_unmet_at_commit() {
+    let repo = feature("commit", "", |r| r.write("docs/b.md", "b\n"));
+    repo.git(&["rm", "-q", "src/a.rs"]);
+    assert_not_counted(&repo, &repo.run_at(Trigger::Commit).report);
+}
+
+#[test]
+fn a_staged_rename_out_of_the_glob_leaves_the_class_unmet_at_commit() {
+    let repo = feature("commit", "", |r| r.write("docs/b.md", "b\n"));
+    fs::create_dir_all(repo.root().join("lib")).unwrap();
+    repo.git(&["mv", "src/a.rs", "lib/a.rs"]);
+    assert_not_counted(&repo, &repo.run_at(Trigger::Commit).report);
+}
+
+#[test]
+fn a_cwd_check_meets_for_an_edit_outside_its_cwd() {
+    let repo = feature("ci", "    cwd: src\n", |r| r.write("docs/a.md", "e\n"));
+    assert_counted(&repo, &repo.run_at(Trigger::Ci).report);
+}
