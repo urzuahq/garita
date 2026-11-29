@@ -2,6 +2,7 @@ mod base_checks;
 mod budgets;
 mod doctor;
 mod hooks;
+mod observed;
 mod outcomes;
 mod receipts;
 mod risk;
