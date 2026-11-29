@@ -105,7 +105,8 @@ at `warning` under `on_crash: warn` do not fail a stage. A check skipped inside 
 `no-input` or `demoted`, does not fail it.
 
 **After a failed stage**, garita starts no later stage. Every check of every later stage that the
-trigger selected gets an entry with status `skipped` and one finding:
+trigger selected, including a check whose form this garita does not support, gets an entry with
+status `skipped` and one finding:
 
 | Field | Value |
 |---|---|

@@ -6,12 +6,13 @@ use serde_json::{Value, json};
 use crate::support::{Repo, check, finding, rules, run_rules};
 
 /// `stages: [static, test]` with the given checks; `{fail}`, `{ok}`, `{rec}` and `{slow}` in
-/// `checks` are replaced by tools that fail, pass, record their call, and sleep 0.4s and pass.
+/// `checks` are replaced by tools that fail, pass, record their call, and pass after sleeping
+/// past the 2s trigger budget the budget tests set, which every other stub stays far below.
 fn staged(repo: &Repo, top: &str, checks: &str) {
     let fail = repo.tool("fail", "echo broken; exit 1");
     let ok = repo.tool("ok", "exit 0");
     let rec = repo.recorder("rec");
-    let slow = repo.tool("slow", "sleep 0.4");
+    let slow = repo.tool("slow", "sleep 2.5");
     let checks = checks
         .replace("{fail}", &fail)
         .replace("{ok}", &ok)
@@ -217,7 +218,7 @@ fn by_default_every_stage_starts_past_the_budget() {
     let repo = Repo::new();
     staged(
         &repo,
-        "triggers:\n  commit: { budget: { duration: 150ms } }\n",
+        "triggers:\n  commit: { budget: { duration: 2s } }\n",
         SLOW_THEN_RECORD,
     );
     let out = repo.run();
@@ -231,7 +232,7 @@ fn budgets_stages_skip_skips_a_stage_that_would_start_past_the_budget() {
     let repo = Repo::new();
     staged(
         &repo,
-        "triggers:\n  commit: { budget: { duration: 150ms } }\nbudgets: { stages: skip }\n",
+        "triggers:\n  commit: { budget: { duration: 2s } }\nbudgets: { stages: skip }\n",
         SLOW_THEN_RECORD,
     );
     let out = repo.run();
@@ -253,7 +254,7 @@ fn budgets_stages_skip_skips_a_stage_that_would_start_past_the_budget() {
     );
     assert!(
         f.message
-            .contains("past the commit trigger's budget of 150ms: test"),
+            .contains("past the commit trigger's budget of 2.000s: test"),
         "{}",
         f.message
     );
@@ -276,7 +277,7 @@ fn a_budget_skip_of_advisory_checks_only_warns() {
     let repo = Repo::new();
     staged(
         &repo,
-        "triggers:\n  commit: { budget: { duration: 150ms } }\nbudgets: { stages: skip }\n",
+        "triggers:\n  commit: { budget: { duration: 2s } }\nbudgets: { stages: skip }\n",
         "  slow:\n    run: \"{slow}\"\n    stage: static\n  test:\n    run: \"{rec}\"\n    stage: test\n    advisory: true\n",
     );
     let out = repo.run();
@@ -293,7 +294,7 @@ fn a_named_rerun_starts_its_stages_afresh() {
     let repo = Repo::new();
     staged(
         &repo,
-        "triggers:\n  commit: { budget: { duration: 150ms } }\nbudgets: { stages: skip }\n",
+        "triggers:\n  commit: { budget: { duration: 2s } }\nbudgets: { stages: skip }\n",
         SLOW_THEN_RECORD,
     );
     repo.run();
@@ -393,7 +394,7 @@ fn branched_staged(base_top: &str, head_top: &str, checks: &str) -> Repo {
 
 #[test]
 fn a_head_cannot_turn_off_the_merge_base_budget_skip() {
-    let budget = "triggers:\n  push: { budget: { duration: 150ms } }\n";
+    let budget = "triggers:\n  push: { budget: { duration: 2s } }\n";
     let repo = branched_staged(
         &format!("{budget}budgets: {{ stages: skip }}\n"),
         &format!("{budget}budgets: {{ stages: run }}\n"),
@@ -407,7 +408,7 @@ fn a_head_cannot_turn_off_the_merge_base_budget_skip() {
 
 #[test]
 fn a_head_cannot_turn_on_a_budget_skip_the_merge_base_lacks() {
-    let budget = "triggers:\n  push: { budget: { duration: 150ms } }\n";
+    let budget = "triggers:\n  push: { budget: { duration: 2s } }\n";
     let repo = branched_staged(
         budget,
         &format!("{budget}budgets: {{ stages: skip }}\n"),
