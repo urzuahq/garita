@@ -205,6 +205,7 @@ pub fn staged_files(root: &Path) -> Result<Vec<PathBuf>, GitError> {
             "-z",
             "--no-renames",
             "--no-ext-diff",
+            "--ignore-submodules=none",
             "--diff-filter=ACMR",
         ],
     )
@@ -216,7 +217,14 @@ pub fn partly_staged(root: &Path) -> Result<Vec<PathBuf>, GitError> {
     let staged = staged_files(root)?;
     let unstaged = paths(&run(
         root,
-        ["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff"],
+        [
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--no-ext-diff",
+            "--ignore-submodules=none",
+        ],
     )?);
     Ok(staged
         .into_iter()
@@ -240,6 +248,7 @@ pub fn files_since(root: &Path, merge_base: &ObjectId) -> Result<Vec<PathBuf>, G
             "-z",
             "--no-renames",
             "--no-ext-diff",
+            "--ignore-submodules=none",
             "--diff-filter=ACMR",
             merge_base.as_str(),
             "HEAD",
@@ -257,7 +266,14 @@ pub fn touched_since(
     staged: bool,
 ) -> Result<Vec<Touched>, GitError> {
     let mut cmd = command(root);
-    cmd.args(["diff", "--name-status", "-z", "-M", "--no-ext-diff"]);
+    cmd.args([
+        "diff",
+        "--name-status",
+        "-z",
+        "-M",
+        "--no-ext-diff",
+        "--ignore-submodules=none",
+    ]);
     if staged {
         cmd.arg("--cached");
     }
