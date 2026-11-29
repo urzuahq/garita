@@ -616,7 +616,7 @@ fn unknown_error(picks: &[Pick<'_>]) -> Option<RunError> {
 
 /// The checks the class counts, each with its status when it ran: every one the merge base
 /// requires, else every check that ran and is not advisory. One that crashed, timed out or
-/// examined nothing has failed, even while the class is observed and its `crash` or `no-op`
+/// examined nothing across all its units has failed, even while the class is observed and its `crash` or `no-op`
 /// finding keeps its own severity. One the merge base's `{files}` definition skipped for no
 /// input is met (RFC-3 §3), unless `--files` set the scope or the definition selects a path the
 /// class was matched on. Every one is System 0 until a check can declare a system.
@@ -632,7 +632,10 @@ fn required(
             .iter()
             .any(|f| rules.contains(&f.rule.as_str()) && f.check.as_deref() == Some(name))
     };
-    let failed = |name: &str| has(name, &["crash", "no-op"]);
+    let failed = |e: &CheckEntry| {
+        has(&e.name, &["crash"])
+            || (has(&e.name, &["no-op"]) && e.examined.values().all(|n| *n == 0))
+    };
     let no_input = |entry: &CheckEntry| {
         entry.status == CheckStatus::Skipped
             && checks.required_names().is_some()
@@ -659,7 +662,7 @@ fn required(
                 check: name.to_string(),
                 system: 0,
                 status: match entry {
-                    Some(_) if failed(name) => Some(CheckStatus::Fail),
+                    Some(e) if failed(e) => Some(CheckStatus::Fail),
                     entry => entry.map(|e| e.status),
                 },
                 met_by: entry.filter(|e| no_input(e)).map(|_| MetBy::NoInput),
