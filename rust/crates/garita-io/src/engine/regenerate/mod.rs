@@ -5,7 +5,7 @@
 mod compare;
 mod workspace;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -125,6 +125,7 @@ fn regenerate(
         return Err(Stop::environment(why));
     }
     let committed = extract(job, ws, &entries, deadline)?;
+    kept_as_named(ws, &entries)?;
     for e in entries.iter().filter(|e| e.kind == EntryKind::Gitlink) {
         let message = "a submodule is not written into the extracted tree, so the generator does not see its files".to_string();
         found
@@ -186,7 +187,7 @@ fn extract(
         .collect();
     let oids: Vec<&str> = blobs.iter().map(|e| e.oid.as_str()).collect();
     let mut committed = BTreeMap::new();
-    let mut links: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut links: Vec<(&[u8], PathBuf, Vec<u8>)> = Vec::new();
     let mut sink = |i: usize, body: &[u8]| -> Result<(), String> {
         let Some(e) = blobs.get(i) else {
             return Err("git returned more blobs than asked for".to_string());
@@ -204,23 +205,61 @@ fn extract(
         let written = match e.kind {
             EntryKind::File { executable } => write_file(&path, body, executable),
             EntryKind::Symlink => {
-                links.push((path, body.to_vec()));
+                links.push((&e.path, path, body.to_vec()));
                 Ok(())
             }
             EntryKind::Gitlink => Ok(()),
         };
-        written.map_err(|err| format!("could not write `{}`: {err}", shown(&e.path)))
+        written.map_err(|err| refused(&e.path, &err.to_string()))
     };
     git::cat_blobs(job.root, &oids, deadline, &mut sink)
         .map_err(|e| Stop::git(e, "extract the tree"))?;
-    for (path, target) in links {
-        write_link(&path, &target).map_err(|e| {
-            Stop::environment(format!(
-                "could not write a symlink in the extracted tree: {e}"
-            ))
-        })?;
+    for (rel, path, target) in links {
+        write_link(&path, &target).map_err(|e| Stop::environment(refused(rel, &e.to_string())))?;
     }
     Ok(committed)
+}
+
+fn refused(path: &[u8], why: &str) -> String {
+    format!(
+        "the filesystem would not hold `{}` as the tree names it, so the tree cannot be extracted faithfully: {why}",
+        shown(path)
+    )
+}
+
+/// Fails unless every blob of the tree is on disk under exactly its own name, so a
+/// filesystem that folds case or Unicode normalization cannot merge two paths unnoticed.
+fn kept_as_named(ws: &Workspace, entries: &[TreeEntry]) -> Result<(), Stop> {
+    let expected: BTreeSet<&[u8]> = entries
+        .iter()
+        .filter(|e| e.kind != EntryKind::Gitlink)
+        .map(|e| e.path.as_slice())
+        .collect();
+    let written = workspace::walk(&ws.tree())?;
+    match unkept(&expected, &written) {
+        Some(path) => Err(Stop::environment(refused(
+            path,
+            "another path of the tree landed on the same name, or the name was changed",
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The first path that is in the tree and not on disk, else on disk and not in the tree.
+fn unkept<'a, V>(
+    expected: &BTreeSet<&'a [u8]>,
+    written: &'a BTreeMap<Vec<u8>, V>,
+) -> Option<&'a [u8]> {
+    expected
+        .iter()
+        .copied()
+        .find(|p| !written.contains_key(*p))
+        .or_else(|| {
+            written
+                .keys()
+                .map(Vec::as_slice)
+                .find(|p| !expected.contains(p))
+        })
 }
 
 fn timed_out(job: &Job<'_>) -> String {
@@ -375,5 +414,28 @@ fn finish(
         findings,
         not_run,
         record,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tree_path_folded_onto_another_is_named() {
+        let expected: BTreeSet<&[u8]> = [&b"D/x.txt"[..], b"d/y.txt"].into_iter().collect();
+        let folded: BTreeMap<Vec<u8>, ()> =
+            [(b"D/x.txt".to_vec(), ()), (b"D/y.txt".to_vec(), ())].into();
+        assert_eq!(unkept(&expected, &folded), Some(&b"d/y.txt"[..]));
+        let kept: BTreeMap<Vec<u8>, ()> =
+            [(b"D/x.txt".to_vec(), ()), (b"d/y.txt".to_vec(), ())].into();
+        assert_eq!(unkept(&expected, &kept), None);
+        let renamed: BTreeMap<Vec<u8>, ()> = [
+            (b"D/x.txt".to_vec(), ()),
+            (b"d/y.txt".to_vec(), ()),
+            (b"e\xcc\x81".to_vec(), ()),
+        ]
+        .into();
+        assert_eq!(unkept(&expected, &renamed), Some(&b"e\xcc\x81"[..]));
     }
 }

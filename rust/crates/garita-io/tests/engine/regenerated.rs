@@ -411,6 +411,93 @@ fn a_submodule_entry_is_not_written_and_is_named() {
     );
 }
 
+/// Runs git with `input` on stdin and returns its stdout.
+fn git_with_input(repo: &Repo, args: &[&str], input: &[u8]) -> Vec<u8> {
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(repo.root())
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "git {args:?}");
+    out.stdout
+}
+
+/// Commits `files` through the index alone, so a name the filesystem would refuse still
+/// reaches the tree; the working tree is left without them.
+fn commit_entries(repo: &Repo, files: &[(&[u8], &[u8])], message: &str) {
+    let mut info = Vec::new();
+    for (path, content) in files {
+        let oid = git_with_input(repo, &["hash-object", "-w", "--stdin"], content);
+        info.extend(format!("100644 {}\t", String::from_utf8(oid).unwrap().trim()).bytes());
+        info.extend_from_slice(path);
+        info.push(0);
+    }
+    git_with_input(
+        repo,
+        &["update-index", "--add", "-z", "--index-info"],
+        &info,
+    );
+    repo.git(&["commit", "-q", "-m", message]);
+}
+
+/// A fresh directory where the extracted tree would go.
+fn probe_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("garita-probe-{}", ulid::Ulid::generate()));
+    fs::create_dir(&dir).unwrap();
+    dir
+}
+
+/// Whether the filesystem the tree is extracted to takes `name` as a file name.
+fn takes_name(name: &[u8]) -> bool {
+    let dir = probe_dir();
+    let ok = fs::write(dir.join(OsStr::from_bytes(name)), b"").is_ok();
+    fs::remove_dir_all(&dir).unwrap();
+    ok
+}
+
+/// Whether the filesystem the tree is extracted to treats `a` and `b` as one name.
+fn folds(a: &[u8], b: &[u8]) -> bool {
+    let dir = probe_dir();
+    fs::write(dir.join(OsStr::from_bytes(a)), b"").unwrap();
+    let same = fs::symlink_metadata(dir.join(OsStr::from_bytes(b))).is_ok();
+    fs::remove_dir_all(&dir).unwrap();
+    same
+}
+
+/// The check could not extract the tree faithfully and says which path.
+fn assert_refused(report: &Report, names: &[&str]) {
+    assert_eq!(
+        check(report, "gen").status,
+        CheckStatus::NotRun,
+        "{report:#?}"
+    );
+    assert_eq!(report.status, RunStatus::NotRun);
+    let error = report.error.as_deref().unwrap_or_default();
+    assert!(
+        error.contains("the filesystem would not hold") && names.iter().any(|n| error.contains(n)),
+        "{error}"
+    );
+}
+
+/// The check compared every path of the tree and found nothing outside `paths` changed.
+fn assert_compared(report: &Report) {
+    assert_eq!(
+        check(report, "gen").status,
+        CheckStatus::Pass,
+        "{report:#?}"
+    );
+    assert!(
+        of(report, "regenerated/outside-paths").is_empty(),
+        "{report:#?}"
+    );
+}
+
 #[test]
 fn non_utf8_paths_are_written_and_compared_as_bytes() {
     let repo = Repo::new();
@@ -421,26 +508,61 @@ fn non_utf8_paths_are_written_and_compared_as_bytes() {
     repo.config(&regen(&format!("[\"{tool}\"]"), ""));
     repo.write("input.txt", "one\ntwo\n");
     repo.write("gen/out.txt", "one\ntwo\n");
-    let odd = repo.root().join(OsStr::from_bytes(b"data\xff.bin"));
-    fs::write(&odd, b"\x00\xff").unwrap();
-    let generated = repo.root().join(OsStr::from_bytes(b"gen/\xfe.txt"));
-    fs::write(&generated, "one\ntwo\n").unwrap();
-    repo.commit_all("odd names");
+    repo.commit_all("base");
+    let odd: &[(&[u8], &[u8])] = &[
+        (b"data\xff.bin", b"\x00\xff"),
+        (b"gen/\xfe.txt", b"one\ntwo\n"),
+    ];
+    commit_entries(&repo, odd, "odd names");
     let report = run(&repo, Trigger::Ci, &["gen"]);
-    assert_eq!(
-        check(&report, "gen").status,
-        CheckStatus::Pass,
-        "{report:#?}"
-    );
-    assert!(
-        of(&report, "regenerated/outside-paths").is_empty(),
-        "{report:#?}"
-    );
-    fs::write(&generated, "edited\n").unwrap();
-    repo.commit_all("edit");
+    if !takes_name(b"probe-\xff") {
+        return assert_refused(&report, &["data\u{fffd}.bin"]);
+    }
+    assert_compared(&report);
+    commit_entries(&repo, &[(b"gen/\xfe.txt", b"edited\n")], "edit");
     let report = run(&repo, Trigger::Ci, &["gen"]);
     let f = one(&report, "regenerated/differs");
-    assert!(f.file.as_deref().unwrap().starts_with("gen/"), "{f:?}");
+    assert_eq!(f.file.as_deref(), Some("gen/\u{fffd}.txt"));
+}
+
+#[test]
+fn file_names_that_differ_only_in_case_fail_closed_where_the_filesystem_folds_case() {
+    let repo = generated(&regen(COPY, ""));
+    let pair: &[(&[u8], &[u8])] = &[(b"A.json", b"{}\n"), (b"a.json", b"[]\n")];
+    commit_entries(&repo, pair, "case pair");
+    let report = run(&repo, Trigger::Ci, &["gen"]);
+    if folds(b"Probe.json", b"probe.json") {
+        assert_refused(&report, &["A.json", "a.json"]);
+    } else {
+        assert_compared(&report);
+    }
+}
+
+#[test]
+fn directories_that_differ_only_in_case_fail_closed_where_the_filesystem_folds_case() {
+    let repo = generated(&regen(COPY, ""));
+    let pair: &[(&[u8], &[u8])] = &[(b"D/x.txt", b"x\n"), (b"d/y.txt", b"y\n")];
+    commit_entries(&repo, pair, "case directories");
+    let report = run(&repo, Trigger::Ci, &["gen"]);
+    if folds(b"Probe", b"probe") {
+        assert_refused(&report, &["D/y.txt", "d/y.txt"]);
+    } else {
+        assert_compared(&report);
+    }
+}
+
+#[test]
+fn names_that_differ_only_in_unicode_normalization_fail_closed_where_the_filesystem_folds_them() {
+    let repo = generated(&regen(COPY, ""));
+    let nfc = "\u{e9}.txt".as_bytes();
+    let nfd = "e\u{301}.txt".as_bytes();
+    commit_entries(&repo, &[(nfc, b"nfc\n"), (nfd, b"nfd\n")], "two forms");
+    let report = run(&repo, Trigger::Ci, &["gen"]);
+    if folds("probe-\u{e9}".as_bytes(), "probe-e\u{301}".as_bytes()) {
+        assert_refused(&report, &["\u{e9}.txt", "e\u{301}.txt"]);
+    } else {
+        assert_compared(&report);
+    }
 }
 
 #[test]
