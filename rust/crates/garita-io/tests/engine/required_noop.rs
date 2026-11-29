@@ -412,3 +412,38 @@ fn a_turbo_check_whose_every_task_examined_nothing_fails_its_class() {
     assert_eq!(out.exit_code(), 1);
     assert_receipt_agrees(&repo, r);
 }
+
+#[test]
+fn a_silent_partition_beside_an_empty_one_is_a_check_that_examined_nothing() {
+    for silent in ["exit 0", "echo hello"] {
+        let repo = partitioned_gate(ENFORCED, silent, &replay_body(NO_FILES));
+        let out = repo.run_at(Trigger::Ci);
+        let r = &out.report;
+        assert_eq!(examined_sum(r, "gate"), 0, "{r:#?}");
+        assert_eq!(finding(r, "no-op").severity, Severity::Error, "{r:#?}");
+        assert!(rules(r, "empty-unit").is_empty());
+        assert_eq!(check(r, "gate").status, CheckStatus::Fail);
+        assert_eq!(status_of(r, "gate"), Some(CheckStatus::Fail));
+        assert_eq!(met(r), Some(false));
+        assert_eq!(reached(r), None);
+        assert_eq!(out.exit_code(), 1);
+        assert_receipt_agrees(&repo, r);
+    }
+}
+
+#[test]
+fn an_empty_oxlint_log_beside_a_task_with_no_execution_record_fails_its_class() {
+    let repo = turbo_two_tasks(ENFORCED, "oxlint", None);
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    let f = finding(r, "no-op");
+    assert!(f.message.contains("has no execution record"), "{r:#?}");
+    assert_eq!(f.severity, Severity::Error);
+    assert!(rules(r, "empty-unit").is_empty());
+    assert_eq!(check(r, "lint").status, CheckStatus::Fail);
+    assert_eq!(status_of(r, "lint"), Some(CheckStatus::Fail));
+    assert_eq!(met(r), Some(false));
+    assert_eq!(reached(r), None);
+    assert_eq!(out.exit_code(), 1);
+    assert_receipt_agrees(&repo, r);
+}
