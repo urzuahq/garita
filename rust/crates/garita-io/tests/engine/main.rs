@@ -11,4 +11,5 @@ mod risk;
 mod scopes;
 mod stages;
 mod support;
+mod template;
 mod turbo;
