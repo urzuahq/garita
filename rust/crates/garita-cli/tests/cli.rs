@@ -545,3 +545,58 @@ fn a_git_failure_does_not_name_the_repository_path() {
     assert_eq!(report.status, RunStatus::NotRun);
     assert!(report.error.unwrap().contains(" .git/garita-index-"));
 }
+
+#[test]
+fn a_failing_fast_stage_skips_the_slow_stage() {
+    let t = Temp::new();
+    git(&t.repo(), &["init", "-q", "-b", "main"]);
+    let marker = t.0.join("slow-ran");
+    let lint = t.tool("lint", "echo 'a.ts:1:1 bad'; exit 1");
+    let slow = t.tool("slow", &format!("touch '{}'; sleep 1", marker.display()));
+    t.write(".gitignore", ".garita/receipts/\n");
+    t.write(
+        ".garita/config.yaml",
+        &format!(
+            "schema_version: 1\nstages: [fast, slow]\nchecks:\n  lint:\n    run: {lint}\n    \
+             stage: fast\n  test:\n    run: {slow}\n    stage: slow\n"
+        ),
+    );
+    t.write("a.ts", "x\n");
+    git(&t.repo(), &["add", "a.ts"]);
+    let out = garita(&t.repo(), &["run"]);
+    let report = report_of(&out);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(report.status, RunStatus::Fail);
+    assert!(!marker.exists(), "the slow stage did not start");
+    assert_eq!(report.next_action.as_deref(), Some("garita run lint"));
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        value["stages"],
+        serde_json::json!([
+            { "name": "fast", "status": "fail", "duration_ms": value["stages"][0]["duration_ms"],
+              "checks": ["lint"] },
+            { "name": "slow", "status": "skipped", "skipped_by": "stage-blocked",
+              "checks": ["test"] }
+        ])
+    );
+    assert!(value["stages"][0]["duration_ms"].is_u64());
+    let test = value["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "test")
+        .unwrap();
+    assert_eq!(
+        (&test["stage"], &test["status"]),
+        (&serde_json::json!("slow"), &serde_json::json!("skipped"))
+    );
+    let blocked: Vec<&serde_json::Value> = value["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["rule"] == "stage-blocked")
+        .collect();
+    assert_eq!(blocked.len(), 1);
+    assert_eq!(blocked[0]["check"], "test");
+    assert_eq!(blocked[0]["message"], "not run: stage fast failed (lint)");
+}

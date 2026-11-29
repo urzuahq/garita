@@ -257,6 +257,41 @@ fn fail_output_report() -> Report {
     Report::from_run(context(true), vec![records, format], findings, None)
 }
 
+/// A staged run: the static stage fails, so the test stage is skipped.
+fn staged_report() -> Report {
+    let test = CheckEntry {
+        duration_ms: 0,
+        examined: [].into(),
+        output: None,
+        ..entry("test", CheckKind::Test, CheckStatus::Skipped, 0)
+    };
+    let checks = vec![
+        entry("format", CheckKind::Format, CheckStatus::Pass, 38),
+        entry("lint", CheckKind::Lint, CheckStatus::Fail, 38),
+        test,
+    ];
+    let blocked = Finding {
+        rule: "stage-blocked".into(),
+        message: "not run: stage static failed (lint)".into(),
+        fingerprint: None,
+        ..finding("test", Severity::Info, None, None)
+    };
+    let findings = vec![
+        finding("lint", Severity::Error, Some("src/app.ts"), Some(1302)),
+        blocked,
+    ];
+    let report = Report::from_run(context(true), checks, findings, None);
+    let mut value = json(report);
+    value["stages"] = serde_json::json!([
+        { "name": "static", "status": "fail", "duration_ms": 1180, "checks": ["format", "lint"] },
+        { "name": "test", "status": "skipped", "skipped_by": "stage-blocked", "checks": ["test"] }
+    ]);
+    for (i, stage) in ["static", "static", "test"].into_iter().enumerate() {
+        value["checks"][i]["stage"] = stage.into();
+    }
+    serde_json::from_value(value).unwrap()
+}
+
 fn receipt_check(
     name: &str,
     kind: CheckKind,
@@ -358,6 +393,7 @@ fn cases() -> Vec<(&'static str, serde_json::Value)> {
         ("run-report.not-run-mixed", json(mixed_not_run_report())),
         ("run-report.finding-no-location", json(no_location_report())),
         ("run-report.fail-output", json(fail_output_report())),
+        ("run-report.staged", json(staged_report())),
         ("describe.garita", json(describe("0.0.0"))),
         ("receipt.fail", json(fail_receipt)),
         ("receipt.not-run-mixed", json(mixed_receipt)),

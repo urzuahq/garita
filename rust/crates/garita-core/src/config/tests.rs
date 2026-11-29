@@ -915,3 +915,90 @@ fn a_config_may_declare_risk_unless_it_is_a_mapping_without_the_key() {
     assert!(Config::may_declare_risk(": not yaml: ["));
     assert!(Config::may_declare_risk("- a\n"));
 }
+
+const STAGED: &str = "schema_version: 1
+stages: [static, test]
+budgets: { stages: skip }
+checks:
+  format:
+    run: oxfmt --check {files}
+    stage: static
+  test:
+    run: cargo test
+    stage: test
+  unplaced:
+    run: x
+";
+
+fn invalid_at(yaml: &str) -> Vec<String> {
+    errs(yaml)
+        .into_iter()
+        .map(|e| match e {
+            ConfigError::Invalid { path, .. } => format!("invalid {path}"),
+            ConfigError::Type { path, .. } => format!("type {path}"),
+            other => format!("other {}", other.path()),
+        })
+        .collect()
+}
+
+#[test]
+fn stages_stage_and_budgets_stages_parse() {
+    let c = ok(STAGED);
+    let json = format!("{c:?}");
+    assert!(json.contains("static"), "{json}");
+}
+
+#[test]
+fn stages_is_a_non_empty_list_of_unique_non_blank_names() {
+    assert_eq!(
+        invalid_at("schema_version: 1\nstages: static\n"),
+        ["type stages"]
+    );
+    assert_eq!(
+        invalid_at("schema_version: 1\nstages: []\n"),
+        ["invalid stages"]
+    );
+    assert_eq!(
+        invalid_at("schema_version: 1\nstages: [a, b, a]\n"),
+        ["invalid stages[2]"]
+    );
+    assert_eq!(
+        invalid_at("schema_version: 1\nstages: [a, \" \"]\n"),
+        ["invalid stages[1]"]
+    );
+    assert_eq!(
+        invalid_at("schema_version: 1\nstages: [a, 3]\n"),
+        ["type stages[1]"]
+    );
+}
+
+#[test]
+fn a_check_stage_names_a_declared_stage() {
+    let yaml = "schema_version: 1\nstages: [static]\nchecks:\n  c:\n    run: x\n    stage: test\n";
+    assert_eq!(invalid_at(yaml), ["invalid checks.c.stage"]);
+    let message = errs(yaml)[0].to_string();
+    assert!(message.contains("`static`"), "{message}");
+    let yaml = "schema_version: 1\nstages: [static]\nchecks:\n  c:\n    run: x\n    stage: 3\n";
+    assert_eq!(invalid_at(yaml), ["type checks.c.stage"]);
+}
+
+#[test]
+fn a_stage_without_stages_is_an_error() {
+    assert_eq!(
+        invalid_at(&with_check("    run: x\n    stage: static\n")),
+        ["invalid checks.c.stage"]
+    );
+}
+
+#[test]
+fn budgets_stages_is_run_or_skip_and_needs_stages() {
+    assert_eq!(
+        invalid_at("schema_version: 1\nbudgets: { stages: skip }\n"),
+        ["invalid budgets.stages"]
+    );
+    assert_eq!(
+        invalid_at("schema_version: 1\nstages: [a]\nbudgets: { stages: sometimes }\n"),
+        ["type budgets.stages"]
+    );
+    ok("schema_version: 1\nstages: [a]\nbudgets: { stages: run }\n");
+}
