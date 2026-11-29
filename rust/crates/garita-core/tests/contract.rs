@@ -140,10 +140,14 @@ fn risk_matched_report() -> Report {
 fn risk_protected_builtin_report() -> Report {
     let policy = Config::parse(RISK_POLICY).unwrap().risk.unwrap();
     let touched = [
-        Touched::path("docs/model/Gate.tla"),
+        Touched::path("docs/model/Gate.TLA"),
         Touched::path("docs/a.md"),
     ];
     let mut report = pass_report();
+    report.scope = Some(Scope {
+        files: Some(touched.iter().map(|t| t.path.clone()).collect()),
+        ..scope()
+    });
     let risk = policy.report(policy.match_change(&touched));
     report.risk = Some(Some(risk.with_required(required(&report))));
     report

@@ -43,8 +43,8 @@
     "matched_by": [
       {
         "class": "guarded",
-        "path": "docs/model/Gate.tla",
-        "pattern": "**/*.tla"
+        "path": "docs/model/Gate.TLA",
+        "pattern": "**/*.[tT][lL][aA]"
       }
     ],
     "met": true,
@@ -68,8 +68,8 @@
   "schema_version": 1,
   "scope": {
     "files": [
-      "src/app.ts",
-      "src/util.ts"
+      "docs/model/Gate.TLA",
+      "docs/a.md"
     ],
     "kind": "affected",
     "packages": [

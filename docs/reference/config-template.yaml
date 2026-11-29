@@ -7,16 +7,16 @@ risk:
   default: standard
   enforce: false
   protected:
-    - "specs/**"
-    - "**/*.tla"
-    - "**/*.qnt"
-    - "verification/**"
+    - "**/specs/**"
+    - "**/*.[tT][lL][aA]"
+    - "**/*.[qQ][nN][tT]"
+    - "**/verification/**"
     - "**/proofs/**"
     - "**/verification.lock"
     - "**/acceptance.lock"
-    - ".gitattributes"
     - "**/.gitattributes"
     - "**/vitest.config.*"
+    - "**/vitest.workspace.*"
     - "**/jest.config.*"
     - "**/playwright.config.*"
     - "**/pytest.ini"

@@ -25,6 +25,16 @@ fn class_of(policy: &RiskPolicy, path: &str) -> String {
 }
 
 #[test]
+fn rfc_9_shows_the_template_as_it_is() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+        "../../../docs/rfc/RFC-9-protected-by-default-specs-locks-and-test-infrastructure.md",
+    );
+    let rfc = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let block = format!("```yaml\n{}```\n", template());
+    assert!(rfc.contains(&block), "RFC-9 §1 differs from the template");
+}
+
+#[test]
 fn the_template_parses_as_an_observed_policy_of_three_classes() {
     let policy = policy();
     let names: Vec<&str> = policy.classes.iter().map(|c| c.name.as_str()).collect();
@@ -39,7 +49,11 @@ fn the_template_protects_specs_locks_and_test_infrastructure() {
     for path in [
         "specs/gate.md",
         "model/Gate.tla",
+        "model/Gate.TLA",
         "model/gate.qnt",
+        "crates/core/specs/gate.md",
+        "crates/core/verification/harness.rs",
+        "web/vitest.workspace.ts",
         "verification/harness.rs",
         "crates/core/proofs/bound.rs",
         "crates/core/verification.lock",

@@ -6,8 +6,12 @@ use crate::report::{MatchedBy, Risk, RiskSource};
 
 /// Paths that match the highest class whatever the policy says, since a change to them can
 /// change the gate itself or the spec its checks are held to.
-pub const BUILTIN_PROTECTED: [&str; 4] =
-    [".garita/**", ".github/workflows/**", "**/*.tla", "**/*.qnt"];
+pub const BUILTIN_PROTECTED: [&str; 4] = [
+    ".garita/**",
+    ".github/workflows/**",
+    "**/*.[tT][lL][aA]",
+    "**/*.[qQ][nN][tT]",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RiskClass {
@@ -315,18 +319,26 @@ mod tests {
 
     #[test]
     fn tla_and_quint_specs_are_built_in_protected() {
+        const TLA: &str = "**/*.[tT][lL][aA]";
+        const QNT: &str = "**/*.[qQ][nN][tT]";
         let mut p = policy(Some(0));
         p.rules.push(rule(&["**/*.tla", "**/*.qnt"], 0));
         for (path, pattern) in [
-            ("Gate.tla", "**/*.tla"),
-            ("docs/model/Gate.tla", "**/*.tla"),
-            ("specs/gate.qnt", "**/*.qnt"),
+            ("Gate.tla", TLA),
+            ("docs/model/Gate.tla", TLA),
+            ("model/Gate.TLA", TLA),
+            ("specs/gate.qnt", QNT),
+            ("specs/Gate.Qnt", QNT),
         ] {
             let m = p.match_change(&paths(&[path]));
             assert_eq!(m.class, 2, "{path}");
             assert_eq!(m.matched_by, [by(path, pattern, "guarded")]);
         }
-        let m = p.match_change(&paths(&["docs/Gate.tla.md", "docs/gate.qnt.txt"]));
+        let m = p.match_change(&paths(&[
+            "docs/Gate.tla.md",
+            "docs/gate.qnt.txt",
+            "docs/tla",
+        ]));
         assert_eq!(m.class, 0);
     }
 
