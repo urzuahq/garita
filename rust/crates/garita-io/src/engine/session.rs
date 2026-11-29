@@ -8,8 +8,8 @@ use garita_core::argv::Placeholder;
 use garita_core::config::{Check, CheckForm, Config, OnExceed, satisfies};
 use garita_core::receipt::file_name;
 use garita_core::report::{
-    CheckEntry, CheckKind, CheckStatus, Finding, Report, RequiredCheck, Risk, RunContext, RunError,
-    Severity, Trigger,
+    CheckEntry, CheckKind, CheckStatus, Finding, MetBy, Report, RequiredCheck, Risk, RunContext,
+    RunError, Severity, Trigger,
 };
 
 use super::checks::{self, Checks};
@@ -414,16 +414,26 @@ fn unknown_error(picks: &[Pick<'_>]) -> Option<RunError> {
 /// The checks the class counts, each with its status when it ran: every one the merge base
 /// requires, else every check that ran and is not advisory. One that crashed, timed out or
 /// examined nothing has failed, even while the class is observed and its `crash` or `no-op`
-/// finding keeps its own severity. Every one is System 0 until a check can declare a system.
+/// finding keeps its own severity. One the merge base's `{files}` definition skipped for no
+/// input is met (RFC-3 §3). Every one is System 0 until a check can declare a system.
 fn required(
     checks: &Checks<'_>,
     entries: &[CheckEntry],
     findings: &[Finding],
 ) -> Vec<RequiredCheck> {
-    let failed = |name: &str| {
-        findings.iter().any(|f| {
-            matches!(f.rule.as_str(), "crash" | "no-op") && f.check.as_deref() == Some(name)
-        })
+    let has = |name: &str, rules: &[&str]| {
+        findings
+            .iter()
+            .any(|f| rules.contains(&f.rule.as_str()) && f.check.as_deref() == Some(name))
+    };
+    let failed = |name: &str| has(name, &["crash", "no-op"]);
+    let no_input = |entry: &CheckEntry| {
+        entry.status == CheckStatus::Skipped
+            && checks.required_names().is_some()
+            && checks
+                .find(&entry.name)
+                .is_some_and(|o| takes_files(o.check))
+            && has(&entry.name, &["no-input"])
     };
     let names: Vec<&str> = match checks.required_names() {
         Some(names) => names.to_vec(),
@@ -435,13 +445,17 @@ fn required(
     };
     names
         .into_iter()
-        .map(|name| RequiredCheck {
-            check: name.to_string(),
-            system: 0,
-            status: match entries.iter().find(|e| e.name == name) {
-                Some(_) if failed(name) => Some(CheckStatus::Fail),
-                entry => entry.map(|e| e.status),
-            },
+        .map(|name| {
+            let entry = entries.iter().find(|e| e.name == name);
+            RequiredCheck {
+                check: name.to_string(),
+                system: 0,
+                status: match entry {
+                    Some(_) if failed(name) => Some(CheckStatus::Fail),
+                    entry => entry.map(|e| e.status),
+                },
+                met_by: entry.filter(|e| no_input(e)).map(|_| MetBy::NoInput),
+            }
         })
         .collect()
 }
@@ -454,12 +468,8 @@ fn missed(risk: &Risk) -> Option<Finding> {
     let listed: Vec<String> = risk
         .required
         .iter()
-        .filter_map(|r| {
-            let status = r
-                .status
-                .filter(|s| !matches!(s, CheckStatus::Pass | CheckStatus::Warn))?;
-            Some(format!("`{}` ({})", r.check, status_word(status)))
-        })
+        .filter(|r| !r.meets())
+        .filter_map(|r| Some(format!("`{}` ({})", r.check, status_word(r.status?))))
         .collect();
     let message = format!(
         "the `{}` class is observed, not enforced, and its required checks were not met: {}",
@@ -483,12 +493,16 @@ fn status_word(status: CheckStatus) -> &'static str {
 fn without_files(checks: &Checks<'_>) -> BTreeSet<String> {
     checks
         .iter()
-        .filter(|o| match &o.check.form {
-            CheckForm::Run { command, .. } => !command.placeholders().contains(&Placeholder::Files),
-            _ => false,
-        })
+        .filter(|o| matches!(o.check.form, CheckForm::Run { .. }) && !takes_files(o.check))
         .map(|o| o.check.name.clone())
         .collect()
+}
+
+fn takes_files(check: &Check) -> bool {
+    match &check.form {
+        CheckForm::Run { command, .. } => command.placeholders().contains(&Placeholder::Files),
+        _ => false,
+    }
 }
 
 /// Why the config's `requires` rules out this garita, when it does.

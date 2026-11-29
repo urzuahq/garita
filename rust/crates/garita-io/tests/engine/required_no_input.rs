@@ -1,4 +1,4 @@
-use garita_core::report::{CheckStatus, Report, RequiredCheck, RunStatus, Trigger};
+use garita_core::report::{CheckStatus, MetBy, Report, RequiredCheck, RunStatus, Trigger};
 
 use crate::support::{Repo, assert_contract, check, rules, run_rules};
 
@@ -60,6 +60,7 @@ fn assert_counted(repo: &Repo, report: &Report) {
     assert_eq!(rules(report, "rust"), ["no-input"]);
     let risk = risk(report);
     assert_eq!(required(&risk, "rust").status, Some(CheckStatus::Skipped));
+    assert_eq!(required(&risk, "rust").met_by, Some(MetBy::NoInput));
     assert_eq!((risk.met, risk.reached), (Some(true), Some(0)), "{risk:#?}");
     assert!(
         !run_rules(report).contains(&"risk"),
@@ -131,6 +132,7 @@ fn a_no_input_skip_with_an_unreadable_base_policy_leaves_the_class_unmet() {
     let risk = risk(r);
     assert_eq!(required(&risk, "rust").status, Some(CheckStatus::Skipped));
     assert_eq!((risk.met, risk.reached), (Some(false), None));
+    assert!(risk.required.iter().all(|c| c.met_by.is_none()));
     assert_receipt_agrees(&repo, r);
 }
 
@@ -154,6 +156,7 @@ fn a_demoted_required_check_leaves_the_class_unmet() {
     let risk = risk(r);
     assert_eq!(required(&risk, "slow").status, Some(CheckStatus::Skipped));
     assert_eq!((risk.met, risk.reached), (Some(false), None));
+    assert!(risk.required.iter().all(|c| c.met_by.is_none()));
     assert_receipt_agrees(&repo, r);
 }
 

@@ -59,6 +59,7 @@ fn required_at_ci(config: &Config) -> Vec<RequiredCheck> {
             check: c.name.clone(),
             system: 0,
             status: None,
+            met_by: None,
         })
         .collect()
 }
