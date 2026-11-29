@@ -151,6 +151,18 @@ checks:
 - **A required check that gives no answer fails.** A check that a class requires and that crashed
   or was killed at its timeout is a failure for that class, as if its `on_crash` were `fail`
   (RFC-1 §1). An error or a timeout never leaves a requirement met.
+- **A required check that examined nothing fails.** A check that a class requires and that ran but
+  examined nothing is a failure for that class, not a pass. A check examined nothing when it carries
+  a `no-op` finding, because its tool reported examining none of its inputs (RFC-1, "No silent
+  no-ops"). An empty `examined` from an adapter that reports no count, such as the exit-code adapter
+  for a plain command, is not a no-op. Amended 2026-11-29, decision 349: the maintainer's answer
+  "yes, fail it".
+- **A `no-input` skip counts as met only when the merge base selects no files.** A required check
+  that was skipped with a `no-input` finding counts as met when the merge base's own definition of
+  the check, the one the class requires, selected no files for the change. A skip caused by the
+  head's edits to the check, such as a changed command or input selection, never counts, and the
+  requirement stays unmet. Amended 2026-11-29, decision 350: the maintainer's answer "yes, with the
+  base-definition condition".
 - **Observe before enforcing.** With `enforce: false` the class is matched and reported in full, and
   its requirements decide nothing: a missed requirement is a `risk` finding at `info`, and the report
   says the class was observed. Every receipt records the class matched, so a repository can measure
@@ -262,9 +274,13 @@ proposed to agent-cli-kit.
   RFC-5 is to make it the number of seats qualifying approvals fill. It is `null` also when `class`
   is `null`. A consumer must not read a `null` here, or a `met` of `true`, as an approval.
 - `required` lists the checks the class requires at this trigger and their status.
-- `reached` is the highest system for which every required check passed, counting up from 0.
-- `met` is `true` when every check in `required` passed or warned, `false` when one did not, and
-  `null` while one has no status, as under `garita risk`, which runs none. It is computed from
+- `reached` is the highest system for which every required check passed, counting up from 0. It is
+  `null` when the class requires no check at the trigger, since nothing was reached.
+- `met` is `true` when every check in `required` passed or warned, or counts as met under §3 (a
+  `no-input` skip the merge base's definition explains), `false` when one did not, and
+  `null` while one has no status, as under `garita risk`, which runs none. It is also `null` when
+  the class requires no check at the trigger: an empty list never meets a class. Amended
+  2026-11-29, decision 353: the maintainer's answer "yes, amend". It is computed from
   those checks alone and says nothing about approvals or about the class: a class that requires
   only system 0 has `met` of `true` beside `approvals: 1`, and so does a change whose class is
   `null` because the merge base's policy could not be read.
@@ -324,6 +340,16 @@ Decided by the maintainer on 2026-11-26, answering this record's proposed amendm
 - **An omitted `default` gives an unmatched path the highest class.**
 - **The built-in protected set is `.garita/**` and the CI workflow files**, "fine for now".
 - **The class is read alone with its own command**, `garita risk`, not a flag on `run`.
+
+Decided by the maintainer on 2026-11-29, answering three questions on the required checks of a class:
+
+- **Decision 353, "yes, amend".** `met` and `reached` are `null` when the class requires no check at
+  the trigger, and an empty list never meets a class (§6).
+- **Decision 349, "yes, fail it".** A required check that examined nothing fails its class
+  requirement (§3).
+- **Decision 350, "yes, with the base-definition condition".** A required check skipped with a
+  `no-input` finding counts as met only when the merge base's own definition of the check selected
+  no files for the change (§3).
 
 ## Open questions
 
