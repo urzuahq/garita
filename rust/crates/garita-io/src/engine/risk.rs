@@ -59,6 +59,7 @@ fn required_at_ci(config: &Config) -> Vec<RequiredCheck> {
             check: c.name.clone(),
             system: 0,
             status: None,
+            met_by: None,
         })
         .collect()
 }
@@ -69,6 +70,8 @@ pub(crate) struct Judged {
     pub finding: Option<Finding>,
     /// The merge base's config, when it declares a readable policy; its required checks are used.
     pub base: Option<Config>,
+    /// Every path the class was matched on, both sides of a rename and deleted paths among them.
+    pub touched: Vec<String>,
 }
 
 impl Judged {
@@ -78,6 +81,7 @@ impl Judged {
             risk: Some(Risk::base_unreadable()),
             finding: Some(run_finding(Severity::Info, "risk-unreadable", message)),
             base: None,
+            touched: Vec::new(),
         }
     }
 
@@ -85,6 +89,7 @@ impl Judged {
         risk: None,
         finding: None,
         base: None,
+        touched: Vec::new(),
     };
 }
 
@@ -110,10 +115,11 @@ pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool, head_declares
         _ => return Judged::NO_POLICY,
     };
     match at_merge_base(root, &merge_base, staged) {
-        Ok(Some((risk, base))) => Judged {
+        Ok(Some((risk, base, touched))) => Judged {
             risk: Some(risk),
             finding: None,
             base: Some(base),
+            touched,
         },
         Ok(None) => Judged::NO_POLICY,
         Err(why) => Judged::unreadable(&why),
@@ -124,7 +130,7 @@ fn at_merge_base(
     root: &Path,
     merge_base: &ObjectId,
     staged: bool,
-) -> Result<Option<(Risk, Config)>, String> {
+) -> Result<Option<(Risk, Config, Vec<String>)>, String> {
     let path = config_file::PATH;
     let at = format!("{path} at the merge base {}", short(merge_base));
     let text = match git::show_file(root, merge_base.as_str(), path) {
@@ -142,7 +148,12 @@ fn at_merge_base(
     let touched = git::touched_since(root, merge_base, staged)
         .map_err(|e| format!("could not list the paths the change touches: {e}"))?;
     let risk = policy.report(policy.match_change(&touched));
-    Ok(Some((risk, config)))
+    let paths = touched
+        .into_iter()
+        .flat_map(|t| [Some(t.path), t.from])
+        .flatten()
+        .collect();
+    Ok(Some((risk, config, paths)))
 }
 
 fn short(id: &ObjectId) -> &str {

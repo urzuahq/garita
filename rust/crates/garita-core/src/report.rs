@@ -430,6 +430,27 @@ pub struct RequiredCheck {
     pub system: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<CheckStatus>,
+    /// Why a check that did not pass or warn still meets the class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub met_by: Option<MetBy>,
+}
+
+/// What lets a required check meet its class without passing (RFC-3 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MetBy {
+    /// Skipped because the merge base's definition of the check selected no file.
+    NoInput,
+}
+
+impl RequiredCheck {
+    /// Whether the check meets its class: it passed or warned, or `met_by` says why it counts.
+    pub fn meets(&self) -> bool {
+        self.met_by.is_some()
+            || self
+                .status
+                .is_some_and(|s| matches!(s, CheckStatus::Pass | CheckStatus::Warn))
+    }
 }
 
 /// The `risk` key; the fields a class sets are null when there is no class.
@@ -472,12 +493,10 @@ impl Risk {
 
     /// Sets `required` and fills `reached` and `met` from it. Both are null when `required` is
     /// empty, so nothing required never meets a class. Otherwise a required check that did not
-    /// pass or warn makes `met` false, and both stay null while one has no status.
+    /// pass or warn, and has no `met_by`, makes `met` false, and both stay null while one has no
+    /// status.
     pub fn with_required(mut self, required: Vec<RequiredCheck>) -> Self {
-        let passed = |s: CheckStatus| matches!(s, CheckStatus::Pass | CheckStatus::Warn);
-        let failed = required
-            .iter()
-            .any(|r| r.status.is_some_and(|s| !passed(s)));
+        let failed = required.iter().any(|r| r.status.is_some() && !r.meets());
         let unknown = required.iter().any(|r| r.status.is_none());
         (self.reached, self.met) = match (failed, unknown) {
             _ if required.is_empty() => (None, None),

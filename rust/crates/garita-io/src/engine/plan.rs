@@ -89,13 +89,7 @@ fn try_plan<'a>(
     };
     let adapter = Adapter::from_parser_name(parser).map_err(|e| RunError::config(e.to_string()))?;
     let turbo = check.via.is_some();
-    let files: Vec<String> = scope
-        .files
-        .iter()
-        .filter(|f| check.globs.is_empty() || glob::any_matches(&check.globs, f))
-        .filter(|f| !glob::any_matches(&check.exclude, f))
-        .cloned()
-        .collect();
+    let files = inputs(check, &scope.files);
     let wants_files = command.placeholders().contains(&Placeholder::Files);
     let (groups, dropped) = groups(root, check, &files, wants_files)?;
     let mut findings = Vec::new();
@@ -172,6 +166,26 @@ fn try_plan<'a>(
         turbo,
         env,
     }))
+}
+
+/// The files in `scope` that `check`'s globs select and its excludes leave.
+fn inputs(check: &Check, scope: &[String]) -> Vec<String> {
+    scope
+        .iter()
+        .filter(|f| check.globs.is_empty() || glob::any_matches(&check.globs, f))
+        .filter(|f| !glob::any_matches(&check.exclude, f))
+        .cloned()
+        .collect()
+}
+
+/// Whether `check` would be given any of `files`: one it selects that lies where it runs.
+pub fn selects(check: &Check, files: &[String]) -> bool {
+    let files = inputs(check, files);
+    match (&check.partition, check.cwd.as_deref().unwrap_or_default()) {
+        (Some(partition), _) => !by_root(&files, &partition.roots).0.is_empty(),
+        (None, "") => !files.is_empty(),
+        (None, cwd) => files.iter().any(|f| f.starts_with(&format!("{cwd}/"))),
+    }
 }
 
 fn no_input<'a>(

@@ -483,6 +483,7 @@ fn risk_prints_the_class_and_runs_no_check() {
             check: "lint".into(),
             system: 0,
             status: None,
+            met_by: None,
         }]
     );
     assert!(!t.repo().join(".garita/receipts").exists());
