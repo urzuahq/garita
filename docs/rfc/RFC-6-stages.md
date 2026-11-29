@@ -15,9 +15,19 @@ the checks inside a stage still run in parallel. When a stage fails, garita does
 stages after it: each of their checks is reported `skipped`, with a finding that names the stage
 that failed. The trigger's budget covers all the stages. By default every stage still starts
 however long the earlier ones took; a repository can opt in to skipping a stage that would start
-after the budget is spent, and each check skipped that way is an error.
+after the budget is spent, and a run that skips checks that way fails.
 
 Stages are optional. A configuration without `stages` runs exactly as it does today.
+
+## Amends
+
+- **RFC-1 §3.** The configuration gains `stages`, a check's `stage` and `budgets.stages`.
+- **RFC-1 §4.** A trigger's budget can skip stages, with `budgets.stages: skip`; today it only
+  produces a `budget` finding.
+- **RFC-1 §5, garita's extended contract.** The report gains `stage` and `stages`, the rules
+  `stage-blocked`, `stage-budget` and `stage-budget-skipped`, and `next_action` after a budget skip.
+- **It relies on RFC-3 §3's ordering promise,** that a higher system is not asked until the systems
+  below it pass, and gives it a mechanism.
 
 ## Motivation
 
@@ -115,19 +125,29 @@ first stage never quietly removes the tests from a run.
 
 A repository that would rather save the time opts in with `budgets.stages: skip` (the default is
 `run`). Then, before it starts a stage, garita compares the time spent with the trigger's budget.
-When the budget is already spent, the stage and every stage after it are skipped, and each of their
-checks gets one finding:
+When the budget is already spent, the stage and every stage after it are skipped. Each skipped
+check gets an entry with status `skipped` and a `stage-budget-skipped` finding at `info` saying
+why, and the run gets one finding of its own:
 
 | Field | Value |
 |---|---|
 | `rule` | `stage-budget` |
-| `severity` | `error`, whatever `budgets.on_exceed` says |
-| `check` | the skipped check |
-| `message` | `not run: stage test would start at 61.2s, past the push trigger's budget of 60s` |
+| `severity` | `error`, whatever `budgets.on_exceed` says; `warning` when every skipped check is advisory |
+| `check` | none: it is a finding about the run (RFC-1 §5) |
+| `message` | `not run: stage test would start at 61.2s, past the push trigger's budget of 60s: test, e2e` |
 
-A check skipped this way did not run, so the run fails: a gate that left out its tests for time has
-no verdict on them, and `budgets.on_exceed: warn`, the default, must not turn that into exit 0. The
-trigger's own `budget` finding is still reported as well. garita never cuts a stage short: a check that has started runs to its own timeout (RFC-1 §4),
+The finding belongs to the run, not to a check, so no check's `min_severity` or advisory cap
+(RFC-1 §3, §9) can lower it. A check skipped this way did not run, so the run fails: a gate that
+left out its tests for time has no verdict on them, and `budgets.on_exceed: warn`, the default,
+must not turn that into exit 0. An advisory check cannot block when it runs, so skipping one cannot
+block either: when every skipped check is advisory the finding is a `warning`. The trigger's own
+`budget` finding is still reported as well.
+
+**`next_action` after a budget skip** is `garita run --trigger <trigger> <skipped checks>`, which
+runs the skipped checks by name. Their stages then start at the beginning of that run, so they fit
+a budget the full trigger did not. `next_action_reason` is a count, such as `2 checks skipped past
+the trigger's budget`, and the finding's message says that raising the trigger's budget is the
+other way out. When a stage also failed, `next_action` names the failing checks first, as below. garita never cuts a stage short: a check that has started runs to its own timeout (RFC-1 §4),
 whatever the trigger has left. A trigger with no budget never skips a stage for time.
 `budgets.stages` is valid only with `stages` declared.
 
@@ -190,8 +210,8 @@ These are additions to garita's extended contract (RFC-1 §5); the run profile i
 
 ## Phases
 
-- **Order.** This record lands before RFC-8, whose example places a check with `stage`. RFC-7's
-  escalation runs before any stage and does not need it.
+- **Order.** This record lands before RFC-8, which lists `stage` among the keys a `regenerated`
+  check takes. RFC-7's escalation runs before any stage and does not need it.
 - **Phase 1:** `stages`, `stage`, `budgets.stages`, the two skip rules with `stage-blocked` and `stage-budget`, and the
   `stage` and `stages` report keys. Done when a configuration with a fast stage and a slow stage
   skips the slow one on a failing commit, in a test that runs both through `garita run`, and the
