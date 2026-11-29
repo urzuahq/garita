@@ -84,8 +84,8 @@ risk:
 - **`default: standard`.** An unmatched path is code until the repository says otherwise.
 - **`enforce: false`.** RFC-3 §3's "observe before enforcing". Every change is matched to a class,
   and the report and receipt show the class, why it matched and what it would need. Nothing blocks
-  on the class: a missed requirement is a `risk` finding at `info`, and under RFC-5 a missing
-  approval is information too. A repository copying the template sees how its changes fall before
+  on the class: a missed requirement is a `risk` finding at `info`, and under the RFC-5 draft
+  (approvals as evidence, not yet on main) a missing approval would be information too. A repository copying the template sees how its changes fall before
   it sets `enforce: true`.
 - **`protected` in three groups:**
 
@@ -201,7 +201,7 @@ is `guarded`, so a person merges it.
 
 - RFC-3 §3 (classes, `default`, protected paths, `enforce`, the policy read from the merge base),
   §6 (`matched_by`) and "Decided so far" (the built-in protected set, 2026-11-26).
-- RFC-5: approvals, which `enforce: false` reports and does not enforce.
+- RFC-5 (draft, not on main): approvals, which `enforce: false` would report and not enforce.
 - RFC-7: routing a weakened test to a person, its `expected` list and the need for a protected
   `.gitattributes`.
 - RFC-8 §5: generated files left to protected paths.
