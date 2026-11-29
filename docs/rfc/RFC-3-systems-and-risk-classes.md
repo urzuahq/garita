@@ -275,7 +275,7 @@ proposed to agent-cli-kit.
   RFC-5 is to make it the number of seats qualifying approvals fill. It is `null` also when `class`
   is `null`. A consumer must not read a `null` here, or a `met` of `true`, as an approval.
 - `required` lists the checks the class requires at this trigger and their status.
-- `reached` is the highest system for which every required check passed, counting up from 0. It is
+- `reached` is the highest system for which every required check passed, counting up from 0.
   Whether it is `null` when the class requires no check at the trigger, as the code reports, is open
   question 7.
 - `met` is `true` when every check in `required` passed or warned, in either case without a `no-op`
