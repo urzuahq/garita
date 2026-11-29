@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use garita_core::ObjectId;
 use garita_core::risk::{Escalated, Escalation, RiskPolicy, Touched};
@@ -47,7 +47,16 @@ fn pass(
     let root = root.to_path_buf();
     let merge_base = merge_base.clone();
     let settings = escalation.settings.clone();
-    let work = move || weaken(&root, &merge_base, staged, &paths, &settings);
+    let deadline = Instant::now() + escalation.timeout;
+    let work = move || {
+        let at = At {
+            root: &root,
+            merge_base: &merge_base,
+            staged,
+            deadline,
+        };
+        weaken(&at, &paths, &settings)
+    };
     match within(escalation.timeout, work) {
         Ok(Ok(found)) => found,
         Ok(Err(why)) | Err(why) => vec![unavailable(&why)],
@@ -68,22 +77,54 @@ fn read_paths(settings: &Settings, touched: &[Touched]) -> Vec<String> {
     paths
 }
 
-fn weaken(
-    root: &Path,
-    merge_base: &ObjectId,
+/// Where and until when the pass runs git.
+struct At<'a> {
+    root: &'a Path,
+    merge_base: &'a ObjectId,
     staged: bool,
-    paths: &[String],
-    settings: &Settings,
-) -> Result<Vec<Weakening>, String> {
-    let changed = git::numstat(root, merge_base, staged, paths).map_err(|e| e.to_string())?;
+    deadline: Instant,
+}
+
+/// What the change does to each file the settings read. A path the class was matched on that
+/// the pass's own diff does not list fails closed, since the pass cannot say it was not weakened.
+fn weaken(at: &At<'_>, touched: &[String], settings: &Settings) -> Result<Vec<Weakening>, String> {
+    let fail = |e: git::GitError| e.to_string();
+    let changed = git::raw_changes(at.root, at.merge_base, at.staged, at.deadline).map_err(fail)?;
+    let read: Vec<&git::DiffPath> = changed.iter().filter(|c| settings.reads(&c.name)).collect();
+    if let Some(missing) = touched.iter().find(|t| !read.iter().any(|c| &c.name == *t)) {
+        return Err(format!(
+            "{missing} changed, but the pass's diff does not list it"
+        ));
+    }
     let mut found = Vec::new();
-    for (path, binary) in changed {
-        if binary {
-            found.extend(examine(settings, &path, Change::Binary));
+    let mut text = Vec::new();
+    for path in read {
+        if path.gitlink {
+            found.extend(examine(settings, &path.name, Change::Gitlink));
+        } else {
+            text.push(path);
+        }
+    }
+    if text.is_empty() {
+        return Ok(found);
+    }
+    let bytes: Vec<&[u8]> = text.iter().map(|p| p.bytes.as_slice()).collect();
+    let stats =
+        git::numstat(at.root, at.merge_base, at.staged, &bytes, at.deadline).map_err(fail)?;
+    for path in text {
+        let Some((_, binary)) = stats.iter().find(|(b, _)| *b == path.bytes) else {
+            return Err(format!(
+                "{} changed, but git reports no change to it",
+                path.name
+            ));
+        };
+        if *binary {
+            found.extend(examine(settings, &path.name, Change::Binary));
             continue;
         }
-        let patch = git::patch(root, merge_base, staged, &path).map_err(|e| e.to_string())?;
-        found.extend(examine(settings, &path, Change::Patch(&patch)));
+        let patch = git::patch(at.root, at.merge_base, at.staged, &path.bytes, at.deadline)
+            .map_err(fail)?;
+        found.extend(examine(settings, &path.name, Change::Patch(&patch)));
     }
     Ok(found)
 }

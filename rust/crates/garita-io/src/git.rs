@@ -1,10 +1,12 @@
 //! Repository facts, read by running `git` with an explicit `-C <root>`.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::shown::{shown, without_root};
 use garita_core::ObjectId;
@@ -33,6 +35,8 @@ pub enum GitError {
     },
     #[error("`git {args}` printed something unexpected: {output}")]
     Unexpected { args: String, output: String },
+    #[error("`git {0}` ran past its deadline and was killed")]
+    TimedOut(String),
     #[error("could not use the temporary index {path}: {source}")]
     TempIndex { path: String, source: io::Error },
 }
@@ -305,7 +309,7 @@ pub fn touched_since(
 }
 
 /// A `git diff` of HEAD, or the index when `staged`, against `merge_base`, that no diff driver,
-/// text conversion or filesystem monitor configured in the repository can change.
+/// text conversion, submodule setting or filesystem monitor configured in the repository can change.
 fn plain_diff(root: &Path, merge_base: &ObjectId, staged: bool, args: &[&str]) -> Command {
     let mut cmd = command(root);
     cmd.args([
@@ -315,6 +319,7 @@ fn plain_diff(root: &Path, merge_base: &ObjectId, staged: bool, args: &[&str]) -
         "--no-renames",
         "--no-ext-diff",
         "--no-textconv",
+        "--ignore-submodules=none",
     ])
     .args(args);
     if staged {
@@ -328,8 +333,48 @@ fn plain_diff(root: &Path, merge_base: &ObjectId, staged: bool, args: &[&str]) -
     cmd
 }
 
-fn literal(path: &str) -> String {
-    format!(":(literal){path}")
+fn literal(path: &[u8]) -> OsString {
+    let mut spec = OsString::from(":(literal)");
+    spec.push(path_from_bytes(path).into_os_string());
+    spec
+}
+
+/// A path that differs from the merge base, as git's bytes and as text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffPath {
+    pub bytes: Vec<u8>,
+    pub name: String,
+    /// A submodule's commit on either side.
+    pub gitlink: bool,
+}
+
+/// Every path that differs from `merge_base`, with no rename detection.
+pub fn raw_changes(
+    root: &Path,
+    merge_base: &ObjectId,
+    staged: bool,
+    deadline: Instant,
+) -> Result<Vec<DiffPath>, GitError> {
+    let out = run_until(
+        plain_diff(root, merge_base, staged, &["--raw", "-z"]),
+        deadline,
+    )?;
+    let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
+    let mut changed = Vec::new();
+    while let Some(meta) = fields.next() {
+        let meta = String::from_utf8_lossy(meta).into_owned();
+        let modes: Vec<&str> = meta.trim_start_matches(':').split(' ').take(2).collect();
+        let path = fields.next().ok_or_else(|| GitError::Unexpected {
+            args: "diff --raw".into(),
+            output: meta.clone(),
+        })?;
+        changed.push(DiffPath {
+            bytes: path.to_vec(),
+            name: String::from_utf8_lossy(path).into_owned(),
+            gitlink: modes.contains(&"160000"),
+        });
+    }
+    Ok(changed)
 }
 
 /// Each of `paths` that differs from `merge_base`, and whether git reports it as binary.
@@ -337,23 +382,23 @@ pub fn numstat(
     root: &Path,
     merge_base: &ObjectId,
     staged: bool,
-    paths: &[String],
-) -> Result<Vec<(String, bool)>, GitError> {
+    paths: &[&[u8]],
+    deadline: Instant,
+) -> Result<Vec<(Vec<u8>, bool)>, GitError> {
     let mut cmd = plain_diff(root, merge_base, staged, &["--numstat", "-z"]);
     cmd.args(paths.iter().map(|p| literal(p)));
-    let out = run_cmd(cmd)?;
+    let out = run_until(cmd, deadline)?;
     let mut changed = Vec::new();
     for record in out.split(|b| *b == 0).filter(|r| !r.is_empty()) {
-        let text = String::from_utf8_lossy(record);
-        let mut fields = text.splitn(3, '\t');
+        let mut fields = record.splitn(3, |b| *b == b'\t');
         let (Some(added), Some(_), Some(path)) = (fields.next(), fields.next(), fields.next())
         else {
             return Err(GitError::Unexpected {
                 args: "diff --numstat".into(),
-                output: text.into_owned(),
+                output: String::from_utf8_lossy(record).into_owned(),
             });
         };
-        changed.push((path.to_string(), added == "-"));
+        changed.push((path.to_vec(), added == b"-"));
     }
     Ok(changed)
 }
@@ -364,12 +409,71 @@ pub fn patch(
     root: &Path,
     merge_base: &ObjectId,
     staged: bool,
-    path: &str,
+    path: &[u8],
+    deadline: Instant,
 ) -> Result<String, GitError> {
     let args = ["--text", "--ignore-space-change", "-U0", "--no-color"];
     let mut cmd = plain_diff(root, merge_base, staged, &args);
     cmd.arg(literal(path));
-    run_cmd(cmd).map(|b| String::from_utf8_lossy(&b).into_owned())
+    run_until(cmd, deadline).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// Runs git like [`run_cmd`], killing it once `deadline` passes.
+fn run_until(mut cmd: Command, deadline: Instant) -> Result<Vec<u8>, GitError> {
+    let desc = describe(&cmd);
+    let root = cmd.get_args().nth(1).map(PathBuf::from);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => GitError::GitMissing,
+        _ => GitError::Spawn(e),
+    })?;
+    let drain = |stream: Option<Box<dyn io::Read + Send>>| {
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut stream) = stream {
+                let _ = stream.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = drain(
+        child
+            .stdout
+            .take()
+            .map(|s| Box::new(s) as Box<dyn io::Read + Send>),
+    );
+    let stderr = drain(
+        child
+            .stderr
+            .take()
+            .map(|s| Box::new(s) as Box<dyn io::Read + Send>),
+    );
+    let status = loop {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(GitError::TimedOut(desc));
+        }
+        match child.try_wait().map_err(GitError::Spawn)? {
+            Some(status) => break status,
+            None => thread::sleep(Duration::from_millis(5)),
+        }
+    };
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
+    if status.success() {
+        return Ok(stdout);
+    }
+    let stderr = String::from_utf8_lossy(&stderr);
+    let stderr = match root {
+        Some(root) => without_root(&root, &stderr),
+        None => stderr.into_owned(),
+    };
+    Err(GitError::Failed {
+        args: desc,
+        status: status.to_string(),
+        stderr: stderr.trim().to_string(),
+    })
 }
 
 /// The text of `path` in commit `rev`, or `None` when the commit has no such file.
@@ -625,5 +729,27 @@ pub fn is_ignored(root: &Path, path: &Path) -> Result<bool, GitError> {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
         _ => Err(failed(desc, &out)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_past_its_deadline_is_killed() {
+        let mut cmd = command(Path::new("."));
+        cmd.arg("--version");
+        let past = Instant::now();
+        assert!(matches!(run_until(cmd, past), Err(GitError::TimedOut(_))));
+    }
+
+    #[test]
+    fn a_command_within_its_deadline_returns_its_output() {
+        let mut cmd = command(Path::new("."));
+        cmd.arg("--version");
+        let later = Instant::now() + Duration::from_secs(600);
+        let out = run_until(cmd, later).unwrap();
+        assert!(String::from_utf8_lossy(&out).starts_with("git version"));
     }
 }

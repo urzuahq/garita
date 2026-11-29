@@ -107,6 +107,8 @@ impl Settings {
 pub enum Change<'a> {
     /// Git reports the file as binary.
     Binary,
+    /// A submodule's commit, on either side.
+    Gitlink,
     /// The file's `git diff -U0` output, header included.
     Patch(&'a str),
 }
@@ -268,6 +270,12 @@ pub fn examine(settings: &Settings, path: &str, change: Change<'_>) -> Vec<Weake
         Change::Binary => {
             let message =
                 format!("{path} changed and git reports it as binary, so the pass cannot read it");
+            return vec![at(Rule::BinaryChanged, message)];
+        }
+        Change::Gitlink => {
+            let message = format!(
+                "{path} is a submodule whose commit changed, so the pass cannot read its tests"
+            );
             return vec![at(Rule::BinaryChanged, message)];
         }
         Change::Patch(patch) => patch,
