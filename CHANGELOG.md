@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.2 (2026-11-29)
+
+### Fixes
+
+#### A check the class requires runs as the merge base defines it.
+
+When the merge base declares a readable `risk` policy, the checks it requires at the trigger come from the merge base's `.garita/config.yaml`, along with the top-level keys each one inherits. The run also takes the trigger's scope and budget from there. This applies to `risk.required` and to the checks `garita run` runs. A required check the change removes or edits still runs, or is listed, by its merge-base definition, and an `info` finding `risk/check-from-base` says the change's edit was not used. `risk.required` lists every check the merge base requires, so a run that leaves one out, or stops before it runs, has a `risk.met` of `null`, and a required check that failed makes `risk.met` `false` even while another has no status. A check only the change declares still runs as declared but is not required, so it cannot make `risk.met` true. A partitioned check with no directory left to run in is skipped with a `no-input` finding instead of passing. With no policy on the merge base, or one that cannot be read, the run uses the change's own checks and settings as before.
+
+#### A required check that crashed or timed out fails its class.
+
+A check the class requires (the merge base's required check when its policy is readable, or the change's own blocking check when it is not) that crashes or is killed at its timeout gets a `crash` finding at `error`, whatever `on_crash` says, so the check fails, `risk.met` is `false` in the report and the receipt, and the run fails. While the class is observed (`enforce: false`), the `crash` finding keeps its `on_crash` severity and `risk.met` is still `false`: the check is listed as `fail` in `risk.required` even though its entry in `checks` says `warn`. A check the class does not require, and every check in a repository without a `risk` policy, keeps its `on_crash` severity. `risk.met` and `risk.reached` are `null` when the class requires no check at the trigger, and `garita risk` always leaves both `null`, since it runs nothing.
+
 ## 0.2.1 (2026-11-28)
 
 ### Fixes
