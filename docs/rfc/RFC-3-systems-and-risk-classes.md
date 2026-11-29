@@ -339,6 +339,7 @@ Decided by the maintainer on 2026-11-26, answering this record's proposed amendm
 - **The amendment is written and brought for acceptance.**
 - **An omitted `default` gives an unmatched path the highest class.**
 - **The built-in protected set is `.garita/**` and the CI workflow files**, "fine for now".
+  On 2026-11-29 the maintainer's decision 344 grew it by `**/*.tla` and `**/*.qnt` (RFC-9 §2).
 - **The class is read alone with its own command**, `garita risk`, not a flag on `run`.
 
 Decided by the maintainer on 2026-11-29, answering three questions on the required checks of a class:

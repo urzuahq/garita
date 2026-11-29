@@ -1,0 +1,25 @@
+schema_version: 1
+risk:
+  classes:
+    - { name: routine,  approvals: 0 }
+    - { name: standard, approvals: 0 }
+    - { name: guarded,  approvals: 1 }
+  default: standard
+  enforce: false
+  protected:
+    - "specs/**"
+    - "**/*.tla"
+    - "**/*.qnt"
+    - "verification/**"
+    - "**/proofs/**"
+    - "**/verification.lock"
+    - "**/acceptance.lock"
+    - ".gitattributes"
+    - "**/.gitattributes"
+    - "**/vitest.config.*"
+    - "**/jest.config.*"
+    - "**/playwright.config.*"
+    - "**/pytest.ini"
+    - "**/.config/nextest.toml"
+  match:
+    - { paths: ["docs/**", "**/*.md", ".changeset/**"], class: routine }

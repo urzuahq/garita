@@ -20,15 +20,16 @@ start: there is no template, no `garita init` and no example configuration. This
    repository uses for anything else. That changes a decision RFC-3 records, so it is the
    maintainer's.
 
-Three questions are the maintainer's to decide: whether test files are protected, whether package
-lockfiles are built-in protected, and whether the built-in set grows at all. garita's
-recommendation on each is given and is open.
+Three questions were the maintainer's to decide: whether test files are protected, whether package
+lockfiles are built-in protected, and whether the built-in set grows at all. The maintainer answered
+them on 2026-11-29 (decisions 309 and 344): neither tests nor lockfiles are protected, and the
+built-in set grows by the two patterns.
 
 ## Amends
 
 - **RFC-3, "Decided so far", 2026-11-26:** "the built-in protected set is `.garita/**` and the CI
-  workflow files", "fine for now". §2 proposes growing that set, which amends the decision, and it
-  waits on the maintainer's answer to question 3.
+  workflow files", "fine for now". §2 grows that set, which amends the decision; the maintainer
+  approved it on 2026-11-29 (decision 344).
 
 ## Motivation
 
@@ -141,7 +142,7 @@ pub const BUILTIN_PROTECTED: [&str; 4] = [".garita/**", ".github/workflows/**", 
   Protecting them costs nothing in a repository that has none and cannot misfire in one that does.
 - **It changes an accepted decision.** RFC-3 records the maintainer's answer of 2026-11-26: "the
   built-in protected set is `.garita/**` and the CI workflow files", "fine for now". Growing it
-  amends that, so it is the third question below and is not done without the maintainer's answer.
+  amends that, so it was the third question below; the maintainer's answer of 2026-11-29 is yes.
 - **It is visible.** A path protected by a built-in pattern names that pattern in `matched_by`
   (RFC-3 §6), so a repository whose class rose after upgrading garita can see why.
 - **It is a change in behaviour,** since a repository with such a file gets a higher class on
@@ -174,20 +175,26 @@ is `guarded`, so a person merges it.
 - **Phase 1:** the template and its test. Done when the test passes in CI.
 - **Phase 2:** garita's own protected list (§4). The template gains RFC-7's escalation and RFC-8's
   `regenerated` checks once builtins run.
-- **On the maintainer's answer to question 3:** the two built-in patterns, with a run report example
-  showing a `.tla` path matched by its built-in pattern.
+- **With Phase 1, on the maintainer's answer to question 3 (decision 344):** the two built-in
+  patterns, with a run report example showing a `.tla` path matched by its built-in pattern.
 
 ## Open questions, as the maintainer's decision
 
-1. **Should test files themselves be protected?** garita's recommendation, open: **no.** Every new
+Decided by the maintainer on 2026-11-29, who approved building this record (decision 345):
+
+1. **Should test files themselves be protected?** garita's recommendation was **no.** Every new
    test would need a person, which taxes the change a gate most wants. RFC-7 already routes
-   weakening to a person, and only weakening.
-2. **Should package lockfiles be built-in protected?** garita's recommendation, open: **no.** Leave
+   weakening to a person, and only weakening. The maintainer's answer of 2026-11-29 (decision 309):
+   "neither protected". **Test files are not protected by default.**
+2. **Should package lockfiles be built-in protected?** garita's recommendation was **no.** Leave
    them to each repository's choice in its template, since every dependency bump would otherwise
-   need a person, and RFC-8 can hold a lockfile to its manifest without one.
+   need a person, and RFC-8 can hold a lockfile to its manifest without one. The maintainer's answer
+   of 2026-11-29 (decision 309): "neither protected". **Lockfiles are not protected by default.**
 3. **Should the built-in protected set grow beyond `.garita/**` and the CI workflow files?** It
-   amends RFC-3's recorded decision. garita's recommendation, open: **yes, by `**/*.tla` and
+   amends RFC-3's recorded decision. garita's recommendation was **yes, by `**/*.tla` and
    `**/*.qnt` only**, the two patterns that cannot misfire; everything else stays in the template.
+   The maintainer's answer of 2026-11-29 (decision 344): "yes, protect them". **The built-in set
+   grows by `**/*.tla` and `**/*.qnt`.**
 
 ## Open questions
 

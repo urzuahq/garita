@@ -5,8 +5,9 @@ use crate::glob;
 use crate::report::{MatchedBy, Risk, RiskSource};
 
 /// Paths that match the highest class whatever the policy says, since a change to them can
-/// change the gate itself.
-pub const BUILTIN_PROTECTED: [&str; 2] = [".garita/**", ".github/workflows/**"];
+/// change the gate itself or the spec its checks are held to.
+pub const BUILTIN_PROTECTED: [&str; 4] =
+    [".garita/**", ".github/workflows/**", "**/*.tla", "**/*.qnt"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RiskClass {
