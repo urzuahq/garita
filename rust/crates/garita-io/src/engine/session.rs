@@ -12,6 +12,7 @@ use garita_core::report::{
     Severity, Trigger,
 };
 
+use super::checks::{self, Checks};
 use super::exec;
 use super::finding::{run_finding, seconds};
 use super::judge::{self, CheckResult, Record};
@@ -71,6 +72,8 @@ struct Session<'a> {
     /// The report's `risk`, judged as the run starts.
     risk: Option<Risk>,
     risk_findings: Vec<Finding>,
+    /// The merge base's config, whose definitions the required checks use.
+    base: Option<Config>,
 }
 
 impl<'a> Session<'a> {
@@ -106,6 +109,7 @@ impl<'a> Session<'a> {
             worktree,
             risk: None,
             risk_findings: Vec::new(),
+            base: None,
         })
     }
 
@@ -118,10 +122,11 @@ impl<'a> Session<'a> {
         );
         self.risk = judged.risk;
         self.risk_findings.extend(judged.finding);
+        self.base = judged.base;
         if let Some(error) = requires_error(&self.loaded.config, &self.request.version) {
             return self.finish(None, Vec::new(), Some(RunError::config(error)));
         }
-        let mut scope = match scope::resolve(&self.root, &self.loaded.config, self.request) {
+        let mut scope = match scope::resolve(&self.root, self.policy(), self.request) {
             Ok(scope) => scope,
             Err(error) => return self.finish(None, Vec::new(), Some(error)),
         };
@@ -132,8 +137,13 @@ impl<'a> Session<'a> {
                 .push(run_finding(Severity::Info, "receipts-unreadable", message));
             Listing::default()
         });
-        let config = &self.loaded.config;
-        let picks = select::select(config, self.request.trigger, &self.request.checks, &history);
+        let checks = self.checks();
+        let picks = select::select(
+            &checks,
+            self.request.trigger,
+            &self.request.checks,
+            &history,
+        );
         if picks.is_empty() && self.request.checks.is_empty() {
             let message = format!(
                 "no check is configured for the `{}` trigger",
@@ -148,15 +158,29 @@ impl<'a> Session<'a> {
         self.finish(Some(&scope), results, unknown)
     }
 
+    /// The config whose trigger settings the run uses: the merge base's when its policy is
+    /// readable, so a change cannot narrow the scope or drop the budget its required checks get.
+    fn policy(&self) -> &Config {
+        self.base.as_ref().unwrap_or(&self.loaded.config)
+    }
+
+    fn checks(&self) -> Checks<'_> {
+        Checks::new(
+            &self.loaded.config,
+            self.base.as_ref(),
+            self.request.trigger,
+        )
+    }
+
     fn results(&self, picks: &[Pick<'_>], scope: &Resolved) -> Vec<CheckResult> {
-        let config = &self.loaded.config;
         let mut slots: Vec<Option<CheckResult>> = Vec::new();
         let mut plans = Vec::new();
         let mut plan_slots = Vec::new();
         for pick in picks {
             let result = match pick {
-                Pick::Run(check) => {
-                    match plan::plan(&self.root, config, self.request.trigger, check, scope) {
+                Pick::Run(owned) => {
+                    let trigger = self.request.trigger;
+                    match plan::plan(&self.root, owned.config, trigger, owned.check, scope) {
                         Planned::Run(plan) => {
                             plan_slots.push(slots.len());
                             plans.push(plan);
@@ -207,7 +231,7 @@ impl<'a> Session<'a> {
         let executed = exec::run_all(&self.root, &self.run_id, &plans);
         for ((plan, done), slot) in plans.iter().zip(executed).zip(plan_slots) {
             if let Some(entry) = slots.get_mut(slot) {
-                *entry = Some(judge::judge(config, plan, done));
+                *entry = Some(judge::judge(plan, done));
             }
         }
         slots.into_iter().flatten().collect()
@@ -262,6 +286,11 @@ impl<'a> Session<'a> {
     ) -> Outcome {
         record::attach_output(&self.root, &mut results);
         let mut findings: Vec<Finding> = self.risk_findings.clone();
+        if let Some(base) = &self.base {
+            let ran = |name: &str| results.iter().any(|r| r.entry.name == name);
+            let trigger = self.request.trigger;
+            findings.extend(checks::from_base(&self.loaded.config, base, trigger, ran));
+        }
         findings.extend(scope.map(|s| s.findings.clone()).unwrap_or_default());
         findings.extend(results.iter().flat_map(|r| r.findings.iter().cloned()));
         findings.extend(self.trigger_budget());
@@ -281,15 +310,12 @@ impl<'a> Session<'a> {
             tree: Some(self.tree.as_str().to_string()),
             scope: scope.map(Resolved::report_scope),
             receipt: receipt_path,
-            without_files: without_files(&self.loaded.config),
+            without_files: without_files(&self.checks()),
         };
         let entries = results.iter().map(|r| r.entry.clone()).collect();
         let mut report = Report::from_run(context, entries, findings, error);
-        report.risk = Some(
-            self.risk
-                .clone()
-                .map(|risk| risk.with_required(required(&self.loaded.config, &report.checks))),
-        );
+        let required = required(&self.checks(), &report.checks);
+        report.risk = Some(self.risk.clone().map(|risk| risk.with_required(required)));
         let finished_at = crate::clock::rfc3339(self.clock.now());
         let facts = RunFacts {
             run_id: &self.run_id,
@@ -302,7 +328,7 @@ impl<'a> Session<'a> {
             dirty: self.dirty,
             config_hash: self.loaded.hash.as_str(),
             version: &self.request.version,
-            scope: scope.map_or(self.loaded.config.trigger(trigger).scope, |s| s.kind),
+            scope: scope.map_or(self.policy().trigger(trigger).scope, |s| s.kind),
         };
         let receipt = record::receipt(&facts, &results, &report);
         match receipts::write(&self.root, &receipt) {
@@ -327,10 +353,10 @@ impl<'a> Session<'a> {
 
     fn trigger_budget(&self) -> Option<Finding> {
         let trigger = self.request.trigger;
-        let budget = self.loaded.config.trigger(trigger).budget?.duration;
+        let budget = self.policy().trigger(trigger).budget?.duration;
         let took = self.timer.elapsed();
         (took > budget).then(|| {
-            let severity = match self.loaded.config.budgets.on_exceed {
+            let severity = match self.policy().budgets.on_exceed {
                 OnExceed::Fail => Severity::Error,
                 OnExceed::Warn | OnExceed::Demote => Severity::Warning,
             };
@@ -362,29 +388,37 @@ fn unknown_error(picks: &[Pick<'_>]) -> Option<RunError> {
     Some(RunError::usage(message))
 }
 
-/// The checks that ran and can block; every one is System 0 until a check can declare a system.
-fn required(config: &Config, entries: &[CheckEntry]) -> Vec<RequiredCheck> {
-    entries
-        .iter()
-        .filter(|e| !config.check(&e.name).is_some_and(|c| c.advisory))
-        .map(|e| RequiredCheck {
-            check: e.name.clone(),
+/// The checks the class counts, each with its status when it ran: every one the merge base
+/// requires, else every check that ran and is not advisory. Every one is System 0 until a check
+/// can declare a system.
+fn required(checks: &Checks<'_>, entries: &[CheckEntry]) -> Vec<RequiredCheck> {
+    let names: Vec<&str> = match checks.required_names() {
+        Some(names) => names.to_vec(),
+        None => entries
+            .iter()
+            .filter(|e| !checks.find(&e.name).is_some_and(|o| o.check.advisory))
+            .map(|e| e.name.as_str())
+            .collect(),
+    };
+    names
+        .into_iter()
+        .map(|name| RequiredCheck {
+            check: name.to_string(),
             system: 0,
-            status: Some(e.status),
+            status: entries.iter().find(|e| e.name == name).map(|e| e.status),
         })
         .collect()
 }
 
 /// The `run` checks whose command has no `{files}`.
-fn without_files(config: &Config) -> BTreeSet<String> {
-    config
-        .checks
+fn without_files(checks: &Checks<'_>) -> BTreeSet<String> {
+    checks
         .iter()
-        .filter(|check| match &check.form {
+        .filter(|o| match &o.check.form {
             CheckForm::Run { command, .. } => !command.placeholders().contains(&Placeholder::Files),
             _ => false,
         })
-        .map(|check| check.name.clone())
+        .map(|o| o.check.name.clone())
         .collect()
 }
 

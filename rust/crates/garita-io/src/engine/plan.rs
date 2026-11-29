@@ -25,6 +25,8 @@ pub struct Unit {
 #[derive(Debug, Clone)]
 pub struct Plan<'a> {
     pub check: &'a Check,
+    /// The config whose top-level keys the check inherits.
+    pub config: &'a Config,
     pub adapter: Adapter,
     pub units: Vec<Unit>,
     /// The check's input, repository-relative.
@@ -54,7 +56,7 @@ pub enum Planned<'a> {
 
 pub fn plan<'a>(
     root: &Path,
-    config: &Config,
+    config: &'a Config,
     trigger: Trigger,
     check: &'a Check,
     scope: &Resolved,
@@ -70,7 +72,7 @@ pub fn plan<'a>(
 
 fn try_plan<'a>(
     root: &Path,
-    config: &Config,
+    config: &'a Config,
     trigger: Trigger,
     check: &'a Check,
     scope: &Resolved,
@@ -113,16 +115,11 @@ fn try_plan<'a>(
     let given: usize = groups.values().map(Vec::len).sum();
     if wants_files && given == 0 {
         let message = if files.is_empty() {
-            "no file in scope matches this check, so it did not run".to_string()
+            "no file in scope matches this check, so it did not run"
         } else {
-            "no file in scope lies where this check runs, so it did not run".to_string()
+            "no file in scope lies where this check runs, so it did not run"
         };
-        findings.push(finding(&check.name, Severity::Info, "no-input", message));
-        return Ok(Planned::Skip {
-            check,
-            files,
-            findings,
-        });
+        return Ok(no_input(check, files, findings, message));
     }
     let affected = if scope.affected() {
         vec!["--affected".to_string()]
@@ -148,12 +145,18 @@ fn try_plan<'a>(
             );
         }
     }
+    if units.is_empty() {
+        let message =
+            "no tracked directory matches this check's partition roots, so it did not run";
+        return Ok(no_input(check, files, findings, message));
+    }
     let env = match (&scope.base, turbo && scope.affected()) {
         (Some(base), true) => vec![(OsString::from("TURBO_SCM_BASE"), OsString::from(base))],
         _ => Vec::new(),
     };
     Ok(Planned::Run(Plan {
         check,
+        config,
         adapter,
         units,
         files,
@@ -164,6 +167,21 @@ fn try_plan<'a>(
         turbo,
         env,
     }))
+}
+
+fn no_input<'a>(
+    check: &'a Check,
+    files: Vec<String>,
+    mut findings: Vec<Finding>,
+    message: &str,
+) -> Planned<'a> {
+    let rule = finding(&check.name, Severity::Info, "no-input", message.to_string());
+    findings.push(rule);
+    Planned::Skip {
+        check,
+        files,
+        findings,
+    }
 }
 
 fn unit(

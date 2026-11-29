@@ -1,3 +1,4 @@
+mod base_checks;
 mod budgets;
 mod doctor;
 mod hooks;

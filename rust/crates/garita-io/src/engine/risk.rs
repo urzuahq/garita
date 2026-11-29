@@ -8,6 +8,7 @@ use garita_core::report::{
     Finding, Report, RequiredCheck, Risk, RunContext, RunError, Severity, Trigger,
 };
 
+use super::checks;
 use super::finding::run_finding;
 use super::scope;
 use super::session::requires_error;
@@ -39,26 +40,21 @@ pub(crate) fn read(dir: &Path, version: &str, base: Option<&str>) -> Report {
         return Report::not_run(context, RunError::config(error));
     }
     let judged = judge(&root, base, false, loaded.config.risk.is_some());
-    let mut report = Report::from_run(
-        context,
-        Vec::new(),
-        judged.finding.into_iter().collect(),
-        None,
-    );
-    report.risk = Some(
-        judged
-            .risk
-            .map(|risk| risk.with_required(required_at_ci(&loaded.config))),
-    );
+    let mut findings: Vec<Finding> = judged.finding.into_iter().collect();
+    if let Some(base) = &judged.base {
+        findings.extend(checks::from_base(&loaded.config, base, Trigger::Ci, |_| {
+            true
+        }));
+    }
+    let required = required_at_ci(judged.base.as_ref().unwrap_or(&loaded.config));
+    let mut report = Report::from_run(context, Vec::new(), findings, None);
+    report.risk = Some(judged.risk.map(|risk| risk.with_required(required)));
     report
 }
 
 /// The checks the `ci` trigger runs that can block, with no status since none ran.
 fn required_at_ci(config: &Config) -> Vec<RequiredCheck> {
-    config
-        .checks
-        .iter()
-        .filter(|c| c.on.contains(&Trigger::Ci) && !c.advisory)
+    checks::required_by(config, Trigger::Ci)
         .map(|c| RequiredCheck {
             check: c.name.clone(),
             system: 0,
@@ -71,6 +67,8 @@ fn required_at_ci(config: &Config) -> Vec<RequiredCheck> {
 pub(crate) struct Judged {
     pub risk: Option<Risk>,
     pub finding: Option<Finding>,
+    /// The merge base's config, when it declares a readable policy; its required checks are used.
+    pub base: Option<Config>,
 }
 
 impl Judged {
@@ -79,18 +77,20 @@ impl Judged {
         Self {
             risk: Some(Risk::base_unreadable()),
             finding: Some(run_finding(Severity::Info, "risk-unreadable", message)),
+            base: None,
         }
     }
 
     const NO_POLICY: Judged = Judged {
         risk: None,
         finding: None,
+        base: None,
     };
 }
 
 /// Matches the change against the policy at its merge base with `base` (chosen as the `changed`
-/// scope chooses it). `staged` judges the index rather than HEAD, against HEAD when no base ref
-/// is found, since a staged change cannot alter HEAD's policy. Without a merge base the class is
+/// scope chooses it). `staged` judges the index rather than HEAD, against the merge base, or HEAD
+/// when there is no base ref, since a staged change cannot alter HEAD's policy. Without a merge base the class is
 /// unreadable when the head declares a policy, and there is no policy when it does not.
 pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool, head_declares: bool) -> Judged {
     let found = scope::merge_base(root, base).and_then(|found| match found {
@@ -110,15 +110,21 @@ pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool, head_declares
         _ => return Judged::NO_POLICY,
     };
     match at_merge_base(root, &merge_base, staged) {
-        Ok(risk) => Judged {
-            risk,
+        Ok(Some((risk, base))) => Judged {
+            risk: Some(risk),
             finding: None,
+            base: Some(base),
         },
+        Ok(None) => Judged::NO_POLICY,
         Err(why) => Judged::unreadable(&why),
     }
 }
 
-fn at_merge_base(root: &Path, merge_base: &ObjectId, staged: bool) -> Result<Option<Risk>, String> {
+fn at_merge_base(
+    root: &Path,
+    merge_base: &ObjectId,
+    staged: bool,
+) -> Result<Option<(Risk, Config)>, String> {
     let path = config_file::PATH;
     let at = format!("{path} at the merge base {}", short(merge_base));
     let text = match git::show_file(root, merge_base.as_str(), path) {
@@ -130,12 +136,13 @@ fn at_merge_base(root: &Path, merge_base: &ObjectId, staged: bool) -> Result<Opt
         return Ok(None);
     }
     let config = Config::parse(&text).map_err(|e| format!("{at} is not a valid config: {e}"))?;
-    let Some(policy) = config.risk else {
+    let Some(policy) = &config.risk else {
         return Ok(None);
     };
     let touched = git::touched_since(root, merge_base, staged)
         .map_err(|e| format!("could not list the paths the change touches: {e}"))?;
-    Ok(Some(policy.report(policy.match_change(&touched))))
+    let risk = policy.report(policy.match_change(&touched));
+    Ok(Some((risk, config)))
 }
 
 fn short(id: &ObjectId) -> &str {

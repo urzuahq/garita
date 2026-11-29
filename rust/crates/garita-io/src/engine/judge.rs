@@ -79,9 +79,9 @@ struct Tally<'a> {
     notable: Vec<String>,
 }
 
-pub fn judge(config: &Config, plan: &Plan<'_>, executed: Executed) -> CheckResult {
+pub fn judge(plan: &Plan<'_>, executed: Executed) -> CheckResult {
     let mut tally = Tally {
-        config,
+        config: plan.config,
         plan,
         findings: plan.findings.clone(),
         examined: Examined::new(),

@@ -3,13 +3,14 @@ use std::time::Duration;
 use garita_core::config::{Check, CheckForm, Config, OnExceed};
 use garita_core::report::{CheckStatus, Finding, RunError, Severity, Trigger};
 
+use super::checks::{Checks, Owned};
 use super::finding::{finding, seconds};
 use crate::receipts::Listing;
 
 /// What the run does with one check.
 #[derive(Debug)]
 pub enum Pick<'a> {
-    Run(&'a Check),
+    Run(Owned<'a>),
     /// Skipped before it ran, with the finding that says why.
     Skip(&'a Check, Finding),
     /// A check in the config whose form this version does not support.
@@ -23,7 +24,7 @@ pub enum Pick<'a> {
 
 /// The checks named on the command line, else those whose `on` has the trigger, less the demoted.
 pub fn select<'a>(
-    config: &'a Config,
+    checks: &Checks<'a>,
     trigger: Trigger,
     named: &[String],
     history: &Listing,
@@ -37,26 +38,26 @@ pub fn select<'a>(
                 seen.push(n.as_str());
                 first
             })
-            .map(|name| match config.check(name) {
-                Some(check) => supported(check),
+            .map(|name| match checks.find(name) {
+                Some(owned) => supported(owned),
                 None => Pick::Unknown(name.clone()),
             })
             .collect();
     }
-    config
-        .checks
+    checks
         .iter()
-        .filter(|c| c.on.contains(&trigger))
-        .map(|check| match demoted(config, check, trigger, history) {
-            Some(finding) => Pick::Skip(check, finding),
-            None => supported(check),
+        .filter(|o| o.check.on.contains(&trigger))
+        .map(|o| match demoted(o.config, o.check, trigger, history) {
+            Some(finding) => Pick::Skip(o.check, finding),
+            None => supported(o),
         })
         .collect()
 }
 
-fn supported(check: &Check) -> Pick<'_> {
+fn supported(owned: Owned<'_>) -> Pick<'_> {
+    let check = owned.check;
     let form = match &check.form {
-        CheckForm::Run { .. } => return Pick::Run(check),
+        CheckForm::Run { .. } => return Pick::Run(owned),
         CheckForm::Native { tool } => format!("`native: {tool}`"),
         CheckForm::Builtin { builtin } => format!("`builtin: {}`", builtin.as_str()),
     };

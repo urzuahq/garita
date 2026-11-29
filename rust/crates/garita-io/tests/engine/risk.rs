@@ -121,13 +121,16 @@ fn an_unmatched_change_gets_the_default() {
 
 #[test]
 fn a_failing_required_check_leaves_the_class_unmet() {
-    let repo = branched(POLICY, &["docs/a.md"]);
+    let repo = Repo::new();
     let fail = repo.tool("fail", "exit 1");
-    let mut head = config(&repo, POLICY);
-    head.push_str(&format!(
+    let mut base = config(&repo, POLICY);
+    base.push_str(&format!(
         "  fail:\n    run: {fail}\n  advice:\n    run: {fail}\n    advisory: true\n"
     ));
-    repo.config(&head);
+    repo.config(&base);
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("docs/a.md", "x\n");
     let risk = push(&repo).1.unwrap();
     assert_eq!((risk.reached, risk.met), (None, Some(false)));
     let names: Vec<&str> = risk.required.iter().map(|r| r.check.as_str()).collect();
