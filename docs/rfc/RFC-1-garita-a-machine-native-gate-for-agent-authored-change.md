@@ -10,7 +10,7 @@ Author: beauwilliams
 > **Accepted, 2026-11-25.** The maintainer accepted RFC-1, RFC-2 and RFC-4 together, in answer to
 > "garita RFC-1, RFC-2, RFC-4: accept?": "I will accept each of the three RFCs. Let's go ahead with
 > that." (spoken and transcribed). RFC-3 was not part of that answer. Amended 2026-11-29 by
-> decisions 403 and 404; see Decided in review.
+> decision 404; see Decided in review.
 
 ## Summary
 
@@ -215,14 +215,11 @@ Only `schema_version` is required. The defaults that matter most:
 `{files}` and `{affected}` are filled from the trigger's scope. A check with `{files}` and no matching
 files is skipped with a `no-input` finding at `info`, so the skip is visible, and a check whose tool
 examined nothing gets a `no-op` finding: a `warning` when the tool exited zero, an `error` when it
-did not. A zero-exit `no-op` is also an `error` when the check is required by a class that enforces
-it (RFC-3 §3); under observe mode, or with no class, it stays a `warning`. Amended 2026-11-29, in
-answer to "Amend Accepted RFC-1 so a no-op on a required, enforced check is an error?": "yes,
-amend" (decision 404). Where a no-op fails a required check, the whole check counts: the sum of its
-`examined` across its units is 0, and one empty unit does not fail it. Decided 2026-11-29, in
-answer to "should one empty package fail a required check that covers several packages?": "fail
-only when the whole check examined nothing" (decision 403). A check with no placeholder always
-runs, and what it examined is whatever its adapter reports (RFC-2).
+did not. A zero-exit `no-op` is also an `error` when a class that enforces it requires the check at
+that trigger (RFC-3 §3); otherwise it stays a `warning`. Amended 2026-11-29, in answer to "Amend
+Accepted RFC-1 so a no-op on a required, enforced check is an error?": "yes, amend" (decision 404).
+Where a no-op fails a required check, RFC-3 §3 counts the whole check (decision 403). A check with
+no placeholder always runs, and what it examined is whatever its adapter reports (RFC-2).
 
 The `staged` scope reads files from the working tree, not the index. A staged file that also has
 unstaged changes is checked with those changes included, so garita reports it as a `partly-staged`
@@ -349,11 +346,11 @@ What garita does with the report:
   false, the other two empty when nothing ran, plus an `error` saying why. A reader never has to
   branch on whether they exist.
 - **A check that examined nothing.** A check whose `examined` reports a count and every count is
-  zero is a `no-op` finding (§3), never a pass. An empty `examined` from an adapter that reports no
-  count is not one. Amended 2026-11-29, in answer to "Amend Accepted RFC-1 so a no-op on a
-  required, enforced check is an error?": "yes, amend" (decision 404). The counts are the whole
-  check's, summed across its units, so one empty unit among others that examined something is not
-  a no-op (decision 403, §3).
+  zero is a `no-op` finding (§3), never a pass. Amended 2026-11-29, in answer to "Amend Accepted
+  RFC-1 so a no-op on a required, enforced check is an error?": "yes, amend" (decision 404). An
+  empty `examined` from an adapter that reports no count is not one. The counts are the whole
+  check's, summed across its units, so one empty unit among others that examined something does
+  not make a no-op.
 - **`commit` is `null` at the commit trigger,** where no commit exists yet. `tree` is present
   whenever the run started in a repository; a run that could not start at all has none.
 - **Suppression.** A check's `min_severity` (§3) decides what is counted in its `suppressed`.
@@ -551,15 +548,14 @@ repositories waits on a decision for the whole organisation.
 Amended by the maintainer on 2026-11-29:
 
 - **A zero-exit no-op on a required, enforced check is an `error`** (§3), and a check whose
-  `examined` reports a count and every count is zero is a no-op, while an empty `examined` from an
-  adapter that reports no count is not (§5), in answer to "Amend Accepted RFC-1 so a no-op on a
-  required, enforced check is an error?": "yes, amend" (decision 404).
+  `examined` reports a count and every count is zero is a no-op (§5), in answer to "Amend Accepted
+  RFC-1 so a no-op on a required, enforced check is an error?": "yes, amend" (decision 404).
 
 Decided by the maintainer on 2026-11-29:
 
-- **Only the whole check examining nothing fails a required check** (§3, §5), in answer to "should
-  one empty package fail a required check that covers several packages?": "fail only when the whole
-  check examined nothing" (decision 403).
+- **Only the whole check examining nothing fails a required check** (§3, §5), in answer to "garita:
+  should one empty package fail a required check that covers several packages?": "fail only when
+  the whole check examined nothing" (decision 403).
 
 ## Open questions
 
