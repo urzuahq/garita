@@ -75,15 +75,24 @@ harnesses build paths and patterns two ways:
 
 - **Symbolic characters,** from an alphabet that reaches every branch of the matcher: `a`, `b`,
   `.`, `/`, `*`, `?`, `[`, `]`, `!`, `^`, `-`, `\`, `{`, `}` and `,`.
-- **Structured segments,** each segment chosen symbolically from the literal segments of the
-  patterns under test (`.garita`, `.github`, `workflows`, and the extensions `tla` and `qnt` of the
-  RFC-9 patterns) or a short symbolic segment over the alphabet. This reaches the near misses of the
-  real patterns (`.github/workflow`, `.garita.bak/x`) without a symbolic string as long as a real
-  path.
+- **Constructed pattern segments.** A brace group needs at least five characters (`{a,b}`) and a
+  range needs five (`[a-b]`), more than a symbolic segment holds. So a pattern segment is either
+  symbolic characters or one of three templates with symbolic holes: `{x,y}`, `[x-y]` and `[!x]`,
+  where `x` and `y` are symbolic characters from the alphabet. The brace and range covers below are
+  reached through these templates.
+- **Structured path segments,** each chosen symbolically from:
+  - the literal segments of the built-in patterns: `.garita`, `.github`, `workflows`;
+  - a file segment made of a symbolic stem of up to 2 characters and a literal extension, one of
+    `.tla`, `.qnt`, `.yml`, and the near misses `.tla.bak` and `.qn`;
+  - the bare segments `tla` and `qnt`, which must not match `**/*.tla`;
+  - a short symbolic segment over the alphabet.
+
+  This reaches the real patterns and their near misses (`.github/workflow`, `.garita.bak/x`,
+  `a/b.tla.bak`) without a symbolic string as long as a real path.
 
 | Input | Starting bound |
 |---|---|
-| A symbolic path or pattern | Up to 3 segments of up to 3 characters |
+| A symbolic path or pattern | Up to 3 segments of up to 3 characters, or a constructed segment |
 | A structured path | Up to 4 segments |
 | A policy | 1 to 3 classes, up to 2 match rules of 1 pattern each, up to 1 declared protected pattern, `default` absent or any declared class |
 | A built-in list, when symbolic | Up to 2 patterns |
@@ -93,8 +102,9 @@ The record that reports the pilot's result states the bounds it used.
 
 **Covers.** Each harness carries `kani::cover!` statements for the cases its assumptions must leave
 in: a path that matches a protected pattern, one that matches only a rule, one that matches
-nothing, a rename whose two sides get different classes, a pattern with an escape, a class and a
-brace group. The CI job fails when a cover is unsatisfiable, so an assumption that quietly removes
+nothing, a rename whose two sides get different classes, a pattern with an escape, a range, a
+negated class and a brace group, and, in the harness over the real list, one cover per built-in
+pattern, each satisfied by a path that pattern alone matches. The CI job fails when a cover is unsatisfiable, so an assumption that quietly removes
 the interesting inputs is caught.
 
 ### 3. The harnesses
@@ -138,6 +148,12 @@ parsing side, so the two cover the path from validated configuration to report.
   protected pattern, the class is the highest and `matched_by` names a protected pattern.
 - *With the real list.* The same property over `BUILTIN_PROTECTED` itself and structured paths, so
   the patterns that ship are checked and not only patterns of the alphabet.
+- *Concrete paths.* The reference reuses `glob::matches` and `BUILTIN_PROTECTED`, so a mistyped
+  built-in pattern would satisfy both harnesses above. A third harness asserts, with no reference,
+  that `.garita/x` and `.github/workflows/x.yml` get the highest class under any bounded policy,
+  and, once the maintainer answers yes to RFC-9's third question, that `a/b.tla` and `a/b.qnt` do
+  too. Until then `.tla` and `.qnt` are not built-in, and neither the concrete assertions nor the
+  structured segments' extensions claim they are protected.
 
 **(iii) Config parsing never panics, in two parts.**
 
