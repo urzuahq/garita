@@ -438,8 +438,9 @@ impl Risk {
         }
     }
 
-    /// Sets `required` and fills `reached` and `met` from it: a required check that did not pass
-    /// or warn makes `met` false, and otherwise both stay null while one has no status.
+    /// Sets `required` and fills `reached` and `met` from it. Both are null when `required` is
+    /// empty, so nothing required never meets a class. Otherwise a required check that did not
+    /// pass or warn makes `met` false, and both stay null while one has no status.
     pub fn with_required(mut self, required: Vec<RequiredCheck>) -> Self {
         let passed = |s: CheckStatus| matches!(s, CheckStatus::Pass | CheckStatus::Warn);
         let failed = required
@@ -447,6 +448,7 @@ impl Risk {
             .any(|r| r.status.is_some_and(|s| !passed(s)));
         let unknown = required.iter().any(|r| r.status.is_none());
         (self.reached, self.met) = match (failed, unknown) {
+            _ if required.is_empty() => (None, None),
             (true, _) => (None, Some(false)),
             (false, true) => (None, None),
             (false, false) => (Some(0), Some(true)),

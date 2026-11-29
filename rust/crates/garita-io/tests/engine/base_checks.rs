@@ -1,4 +1,6 @@
-use garita_core::report::{CheckStatus, Report, RequiredCheck, RiskSource, RunStatus, Trigger};
+use garita_core::report::{
+    CheckStatus, Report, RequiredCheck, RiskSource, RunStatus, Severity, Trigger,
+};
 
 use crate::support::{Repo, check, finding, rules, run_rules};
 
@@ -405,4 +407,148 @@ fn a_head_that_drops_the_trigger_budget_is_held_to_the_base_one() {
 
 fn base_gate_again(repo: &Repo) -> String {
     format!("{}# same checks\n", base_gate(repo))
+}
+
+/// `main` requires `gate`, `sh gate.sh` at `ci` with `extra` after it in its entry and `top`
+/// before `checks`; the `feature` branch leaves the config alone and makes `gate.sh` run `script`.
+fn script_gate(top: &str, extra: &str, script: &str) -> Repo {
+    let repo = Repo::new();
+    repo.config(&format!(
+        "schema_version: 1\n{POLICY}{top}checks:\n  gate:\n    run: sh gate.sh\n    on: [ci]\n{extra}"
+    ));
+    repo.write("gate.sh", "exit 1\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("gate.sh", script);
+    repo.commit_all("head");
+    repo
+}
+
+/// `gate` gave no verdict, and that failed the class whatever `on_crash` says.
+fn assert_crash_fails_the_class(repo: &Repo) {
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(finding(&out.report, "crash").severity, Severity::Error);
+    assert_eq!(check(&out.report, "gate").status, CheckStatus::Fail);
+    assert_eq!(met(&out.report), Some(false));
+    assert_eq!(out.report.status, RunStatus::Fail);
+    assert_eq!(out.report.exit_code(), 1);
+    let receipt = repo.receipt_of(&out.report);
+    assert_eq!(receipt.report.risk, out.report.risk);
+}
+
+#[test]
+fn a_required_check_that_kills_itself_fails_the_class() {
+    let repo = script_gate("on_crash: warn\n", "", "kill -9 $$\n");
+    assert_crash_fails_the_class(&repo);
+}
+
+#[test]
+fn a_required_check_killed_at_its_timeout_fails_the_class() {
+    let repo = script_gate(
+        "timeout: { factor: 1 }\n",
+        "    budget: { duration: 200ms }\n",
+        "exec sleep 5\n",
+    );
+    assert_crash_fails_the_class(&repo);
+}
+
+#[test]
+fn with_an_unreadable_base_policy_a_crashed_head_check_fails_the_class() {
+    let broken = "risk:\n  classes: [{ name: core, requires: 1 }]\n";
+    let repo = branched(
+        |r| config(r, broken, ""),
+        |r| {
+            let dies = r.tool("dies", "kill -9 $$");
+            config(
+                r,
+                POLICY,
+                &format!("  gate:\n    run: {dies}\n    on: [ci]\n"),
+            )
+        },
+    );
+    assert_crash_fails_the_class(&repo);
+}
+
+#[test]
+fn a_crashed_check_the_class_does_not_require_keeps_its_on_crash() {
+    let repo = branched(
+        |r| config(r, POLICY, ""),
+        |r| {
+            let dies = r.tool("dies", "kill -9 $$");
+            config(r, POLICY, &format!("  extra:\n    run: {dies}\n"))
+        },
+    );
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(finding(&out.report, "crash").severity, Severity::Warning);
+    assert_eq!(check(&out.report, "extra").status, CheckStatus::Warn);
+    assert_eq!(names(&out.report), ["ok"]);
+    assert_eq!(met(&out.report), Some(true));
+    assert_eq!(out.report.exit_code(), 0);
+}
+
+/// `main` declares a policy whose only blocking check runs at `merge`, not `ci`.
+fn gate_at_merge(repo: &Repo) -> String {
+    let fail = repo.tool("fail", "exit 1");
+    format!("schema_version: 1\n{POLICY}checks:\n  gate:\n    run: {fail}\n    on: [merge]\n")
+}
+
+#[test]
+fn a_base_policy_with_no_required_check_at_the_trigger_leaves_met_null() {
+    let repo = branched(gate_at_merge, |r| format!("{}# edited\n", gate_at_merge(r)));
+    let out = repo.run_at(Trigger::Ci);
+    let risk = out.report.risk.clone().unwrap().unwrap();
+    assert!(risk.required.is_empty(), "{risk:?}");
+    assert_eq!((risk.met, risk.reached), (None, None));
+}
+
+#[test]
+fn garita_risk_with_no_required_check_at_ci_leaves_met_and_reached_null() {
+    let repo = branched(gate_at_merge, |r| format!("{}# edited\n", gate_at_merge(r)));
+    let report = garita_io::engine::risk(&repo.root(), "0.1.0", None);
+    let risk = report.risk.unwrap().unwrap();
+    assert!(risk.required.is_empty(), "{risk:?}");
+    assert_eq!((risk.met, risk.reached), (None, None));
+}
+
+#[test]
+fn garita_risk_and_run_list_the_same_required_checks() {
+    let repo = script_gate("", "", "exit 0\n");
+    let read = garita_io::engine::risk(&repo.root(), "0.1.0", None);
+    let ran = repo.run_at(Trigger::Ci).report;
+    assert_eq!(names(&read), names(&ran));
+    let read = read.risk.unwrap().unwrap();
+    assert_eq!((read.met, read.reached), (None, None));
+    assert_eq!(met(&ran), Some(true));
+}
+
+const OBSERVED: &str = "risk:\n  enforce: false\n  classes:\n    - { name: core }\n";
+
+/// `main` observes its class and requires `gate`, which the `feature` branch makes kill itself.
+fn observed_crash() -> Repo {
+    let repo = Repo::new();
+    repo.config(&format!(
+        "schema_version: 1\n{OBSERVED}on_crash: warn\nchecks:\n  gate:\n    run: sh gate.sh\n    on: [ci]\n"
+    ));
+    repo.write("gate.sh", "exit 1\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("gate.sh", "kill -9 $$\n");
+    repo.commit_all("head");
+    repo
+}
+
+#[test]
+fn with_enforce_false_a_required_crash_does_not_fail_the_run() {
+    let out = observed_crash().run_at(Trigger::Ci);
+    assert_eq!(finding(&out.report, "crash").severity, Severity::Warning);
+    assert_eq!(check(&out.report, "gate").status, CheckStatus::Warn);
+    assert_eq!(out.report.exit_code(), 0);
+}
+
+#[test]
+fn with_enforce_false_a_required_crash_leaves_the_class_unmet() {
+    let repo = observed_crash();
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(met(&out.report), Some(false));
+    assert_eq!(repo.receipt_of(&out.report).report.risk, out.report.risk);
 }
