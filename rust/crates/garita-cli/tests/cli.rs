@@ -600,3 +600,44 @@ fn a_failing_fast_stage_skips_the_slow_stage() {
     assert_eq!(blocked[0]["check"], "test");
     assert_eq!(blocked[0]["message"], "not run: stage fast failed (lint)");
 }
+
+#[test]
+fn risk_runs_the_escalation_pass_and_still_answers_pass() {
+    let t = Temp::new();
+    let policy = format!(
+        "{RISK_POLICY}  escalate:\n    - {{ rule: test-weakening, class: core, tests: [\"a.txt\"] }}\n"
+    );
+    risk_repo(&t, &policy.replace("crates/core/**", "nothing/**"));
+    let repo = t.repo();
+    git(&repo, &["rm", "-q", "a.txt"]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "drop",
+        ],
+    );
+    let out = garita(&repo, &["risk"]);
+    assert_eq!(out.status.code(), Some(0));
+    let printed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(printed["status"], "pass");
+    assert_eq!(printed["risk"]["class"], "core");
+    assert_eq!(printed["risk"]["source"], "escalated");
+    assert_eq!(
+        printed["risk"]["matched_by"],
+        serde_json::json!([{
+            "rule": "test-weakening/deleted-file",
+            "path": "a.txt",
+            "pattern": "test-weakening",
+            "class": "core",
+        }])
+    );
+    assert_eq!(printed["findings"][0]["rule"], "test-weakening/deleted-file");
+    assert_eq!(printed["findings"][0]["severity"], "info");
+}

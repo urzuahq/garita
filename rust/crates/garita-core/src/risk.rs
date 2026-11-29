@@ -175,7 +175,11 @@ impl RiskPolicy {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU64;
+    use std::time::Duration;
+
     use super::*;
+    use crate::weakening::{Rule, Settings, Weakening};
 
     fn class(name: &str) -> RiskClass {
         RiskClass {
@@ -200,6 +204,7 @@ mod tests {
             default,
             protected: vec!["deploy/**".to_string()],
             enforce: true,
+            escalate: Vec::new(),
             rules: vec![
                 rule(&["docs/**", "**/*.md"], 0),
                 rule(&["crates/core/**"], 1),
@@ -213,6 +218,8 @@ mod tests {
             path: path.to_string(),
             pattern: pattern.to_string(),
             class: class.to_string(),
+            rule: None,
+            line: None,
         }
     }
 
@@ -391,10 +398,155 @@ mod tests {
             default: None,
             protected: Vec::new(),
             enforce: true,
+            escalate: Vec::new(),
             rules: Vec::new(),
         };
         let m = p.match_change(&paths(&["a", ".garita/x"]));
         assert_eq!((m.class, m.source), (0, RiskSource::Matched));
         assert_eq!(m.matched_by, [by(".garita/x", ".garita/**", "only")]);
+    }
+
+    fn escalation(rule: &str, class: usize) -> Escalation {
+        Escalation {
+            rule: rule.to_string(),
+            only: rule
+                .strip_prefix("test-weakening/")
+                .and_then(|id| Rule::ALL.into_iter().find(|r| r.id() == id)),
+            class,
+            settings: Settings {
+                tests: vec!["tests/**".to_string()],
+                expected: Vec::new(),
+                skip_markers: Vec::new(),
+                assertions: Vec::new(),
+            },
+            timeout: Duration::from_secs(30),
+        }
+    }
+
+    fn weakened(entry: usize, rule: Rule, file: Option<&str>, line: u64) -> Escalated {
+        Escalated {
+            entry,
+            weakening: Weakening {
+                rule,
+                file: file.map(str::to_string),
+                line: NonZeroU64::new(line),
+                message: "m".to_string(),
+            },
+        }
+    }
+
+    fn escalated_by(rule: &str, path: &str, line: u64, pattern: &str, class: &str) -> MatchedBy {
+        MatchedBy {
+            rule: Some(rule.to_string()),
+            line: NonZeroU64::new(line),
+            ..by(path, pattern, class)
+        }
+    }
+
+    fn escalating(entries: Vec<Escalation>) -> RiskPolicy {
+        RiskPolicy {
+            escalate: entries,
+            ..policy(Some(0))
+        }
+    }
+
+    #[test]
+    fn an_escalation_raises_the_class_and_lists_what_set_it() {
+        let p = escalating(vec![escalation("test-weakening", 2)]);
+        let m = p.match_change(&paths(&["crates/core/tests/a.rs"]));
+        let found = [weakened(
+            0,
+            Rule::AssertionRemoved,
+            Some("crates/core/tests/a.rs"),
+            88,
+        )];
+        let m = p.escalate(m, &found);
+        assert_eq!((m.class, m.source), (2, RiskSource::Escalated));
+        assert_eq!(
+            m.matched_by,
+            [escalated_by(
+                "test-weakening/assertion-removed",
+                "crates/core/tests/a.rs",
+                88,
+                "test-weakening",
+                "guarded"
+            )]
+        );
+    }
+
+    #[test]
+    fn an_escalation_is_a_floor_and_never_lowers_a_class() {
+        let p = escalating(vec![escalation("test-weakening", 1)]);
+        let m = p.match_change(&paths(&["crates/signing/k.rs"]));
+        let found = [weakened(0, Rule::SkipAdded, Some("crates/signing/k.rs"), 3)];
+        let m = p.escalate(m, &found);
+        assert_eq!((m.class, m.source), (2, RiskSource::Matched));
+        assert_eq!(
+            m.matched_by,
+            [by("crates/signing/k.rs", "crates/signing/**", "guarded")]
+        );
+    }
+
+    #[test]
+    fn an_escalation_to_the_matched_class_keeps_the_source_and_joins_the_list() {
+        let p = escalating(vec![escalation("test-weakening", 1)]);
+        let m = p.match_change(&paths(&["crates/core/a.rs"]));
+        let found = [weakened(0, Rule::DeletedTest, Some("crates/core/a.rs"), 4)];
+        let m = p.escalate(m, &found);
+        assert_eq!((m.class, m.source), (1, RiskSource::Matched));
+        assert_eq!(
+            m.matched_by,
+            [
+                by("crates/core/a.rs", "crates/core/**", "core"),
+                escalated_by(
+                    "test-weakening/deleted-test",
+                    "crates/core/a.rs",
+                    4,
+                    "test-weakening",
+                    "core"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rule_scoped_escalation_matches_only_its_rule_and_unavailable() {
+        let p = escalating(vec![escalation("test-weakening/skip-added", 2)]);
+        let m = p.match_change(&paths(&["docs/a.md"]));
+        let found = [weakened(0, Rule::AssertionRemoved, Some("docs/a.md"), 2)];
+        let m = p.escalate(m, &found);
+        assert_eq!((m.class, m.source), (0, RiskSource::Matched));
+        let m = p.match_change(&paths(&["docs/a.md"]));
+        let found = [weakened(0, Rule::Unavailable, None, 0)];
+        let m = p.escalate(m, &found);
+        assert_eq!((m.class, m.source), (2, RiskSource::Escalated));
+        assert_eq!(m.matched_by[0].rule.as_deref(), Some("test-weakening/unavailable"));
+        assert_eq!(m.matched_by[0].path, "");
+        assert_eq!(m.matched_by[0].pattern, "test-weakening/skip-added");
+    }
+
+    #[test]
+    fn the_highest_escalation_wins() {
+        let p = escalating(vec![
+            escalation("test-weakening/assertion-removed", 1),
+            escalation("test-weakening/deleted-file", 2),
+        ]);
+        let m = p.match_change(&paths(&["docs/a.md"]));
+        let found = [
+            weakened(0, Rule::AssertionRemoved, Some("docs/tests/a.rs"), 2),
+            weakened(1, Rule::DeletedFile, Some("docs/tests/b.rs"), 0),
+        ];
+        let m = p.escalate(m, &found);
+        assert_eq!((m.class, m.source), (2, RiskSource::Escalated));
+        assert_eq!(m.matched_by.len(), 1);
+        assert_eq!(m.matched_by[0].path, "docs/tests/b.rs");
+        assert_eq!(m.matched_by[0].line, None);
+    }
+
+    #[test]
+    fn no_finding_leaves_the_match_alone() {
+        let p = escalating(vec![escalation("test-weakening", 2)]);
+        let m = p.match_change(&paths(&["docs/a.md"]));
+        assert_eq!(p.escalate(m.clone(), &[]), m);
     }
 }

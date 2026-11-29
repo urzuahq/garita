@@ -1,0 +1,317 @@
+diff --git a/rust/crates/garita-cli/tests/cli.rs b/rust/crates/garita-cli/tests/cli.rs
+index 064c082..86a3161 100644
+--- a/rust/crates/garita-cli/tests/cli.rs
++++ b/rust/crates/garita-cli/tests/cli.rs
+@@ -82,0 +83,6 @@ fn report_of(out: &Output) -> Report {
++    assert_eq!(stderr(out), "", "stderr carries nothing but a diagnostic");
++    for f in &report.findings {
++        if let Some(check) = &f.check {
++            assert!(report.checks.iter().any(|c| &c.name == check), "{check}");
++        }
++    }
+@@ -105 +111 @@ fn lint_repo(t: &Temp) {
+-fn a_failing_run_prints_one_json_report_and_a_summary_and_exits_1() {
++fn a_failing_run_prints_one_json_report_and_exits_1() {
+@@ -114,4 +120 @@ fn a_failing_run_prints_one_json_report_and_a_summary_and_exits_1() {
+-    let err = stderr(&out);
+-    assert!(err.contains("garita: fail at commit"), "{err}");
+-    assert!(err.contains("lint: fail"), "{err}");
+-    assert!(err.contains("next: garita run lint"), "{err}");
++    assert_eq!(report.next_action.as_deref(), Some("garita run lint"));
+@@ -133 +135,0 @@ fn outside_a_repository_is_not_run_and_exits_2() {
+-    assert!(stderr(&out).contains("garita: not-run"));
+@@ -191 +192,0 @@ fn a_usage_error_under_run_is_still_one_not_run_report() {
+-    assert!(!stderr(&out).contains("error: error:"), "{}", stderr(&out));
+@@ -208,3 +208,0 @@ fn a_usage_error_under_any_subcommand_is_one_report_with_the_error_said_once() {
+-        let err = stderr(&out);
+-        assert_eq!(err.matches("error:").count(), 1, "{err}");
+-        assert!(err.starts_with("garita: not-run (0 checks"), "{err}");
+@@ -212,0 +211,41 @@ fn a_usage_error_under_any_subcommand_is_one_report_with_the_error_said_once() {
++
++#[test]
++fn a_passing_run_prints_one_json_report_and_nothing_else() {
++    let t = Temp::new();
++    git(&t.repo(), &["init", "-q", "-b", "main"]);
++    let tool = t.tool("lint", "exit 0");
++    t.write(".gitignore", ".garita/receipts/\n");
++    t.write(
++        ".garita/config.yaml",
++        &format!("schema_version: 1\nchecks:\n  lint:\n    run: {tool} {{files}}\n"),
++    );
++    t.write("a.ts", "x\n");
++    git(&t.repo(), &["add", "a.ts"]);
++    let out = garita(&t.repo(), &["run"]);
++    let report = report_of(&out);
++    assert_eq!(report.status, RunStatus::Pass);
++    assert_eq!(out.status.code(), Some(0));
++}
++
++/// The version is the crate's, which a release changes; the golden holds a fixed one.
++fn without_version(mut value: serde_json::Value) -> serde_json::Value {
++    value["version"] = "0.0.0".into();
++    value
++}
++
++#[test]
++fn describe_prints_the_golden_and_nothing_else() {
++    let t = Temp::new();
++    let out = garita(&t.repo(), &["describe"]);
++    assert_eq!(out.status.code(), Some(0));
++    assert_eq!(stderr(&out), "");
++    let stdout = String::from_utf8(out.stdout).unwrap();
++    assert_eq!(stdout.matches('\n').count(), 1, "{stdout:?}");
++    let printed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
++    assert_eq!(printed["version"], env!("CARGO_PKG_VERSION"));
++    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
++        .join("../garita-core/tests/contract/examples/describe.garita.json");
++    let golden: serde_json::Value =
++        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
++    assert_eq!(without_version(printed), golden);
++}
+diff --git a/rust/crates/garita-cli/tests/hooks.rs b/rust/crates/garita-cli/tests/hooks.rs
+index f2faa0c..bade580 100644
+--- a/rust/crates/garita-cli/tests/hooks.rs
++++ b/rust/crates/garita-cli/tests/hooks.rs
+@@ -90,0 +91,25 @@ impl Sandbox {
++    /// Compares a command's stdout with `run-report.<name>.json`, which the contract check
++    /// validates; the sandbox path and the fingerprints that hash it are normalised.
++    /// `GARITA_UPDATE_GOLDEN=1` rewrites the file.
++    fn golden(&self, name: &str, out: &Output) {
++        let stdout = String::from_utf8(out.stdout.clone()).unwrap();
++        let text = stdout.replace(self.repo().to_str().unwrap(), "/repo");
++        let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
++        for f in value["findings"].as_array_mut().unwrap() {
++            if f.get("fingerprint").is_some() {
++                f["fingerprint"] = "0123456789abcdef".into();
++            }
++        }
++        let text = format!("{}\n", serde_json::to_string_pretty(&value).unwrap());
++        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
++            "../garita-core/tests/contract/examples/run-report.{name}.json"
++        ));
++        if std::env::var("GARITA_UPDATE_GOLDEN").is_ok_and(|v| v == "1") {
++            fs::write(&path, &text).unwrap();
++        } else {
++            let golden = fs::read_to_string(&path)
++                .unwrap_or_else(|e| panic!("golden {name} is missing: {e}"));
++            assert_eq!(golden, text, "golden {name} differs");
++        }
++    }
++
+@@ -146,0 +172,6 @@ fn report_of(out: &Output) -> Report {
++    assert_eq!(stderr(out), "", "stderr carries nothing but a diagnostic");
++    for f in &report.findings {
++        if let Some(check) = &f.check {
++            assert!(report.checks.iter().any(|c| &c.name == check), "{check}");
++        }
++    }
+@@ -157,5 +188,2 @@ fn the_installed_pre_commit_hook_rejects_a_failing_commit_and_accepts_a_passing_
+-    assert!(
+-        stderr(&out).contains("garita: fail at commit"),
+-        "{}",
+-        stderr(&out)
+-    );
++    let shown = format!("{}{}", stderr(&out), String::from_utf8_lossy(&out.stdout));
++    assert!(shown.contains("\"status\":\"fail\""), "{shown}");
+@@ -215,5 +243 @@ fn doctor_prints_one_report_and_exits_2_without_a_config() {
+-    assert!(
+-        stderr(&out).starts_with("garita doctor: not-run"),
+-        "{}",
+-        stderr(&out)
+-    );
++    s.golden("doctor-not-run", &out);
+@@ -230,0 +255,13 @@ fn doctor_passes_once_hooks_and_config_are_in_place() {
++    s.golden("doctor-pass", &out);
++}
++
++#[test]
++fn hooks_install_and_uninstall_reports_match_their_goldens() {
++    let s = Sandbox::new(true);
++    s.lint_exits(0);
++    let out = s.garita(&["hooks", "install"]);
++    assert_eq!(report_of(&out).status, RunStatus::Pass);
++    s.golden("hooks-install", &out);
++    let out = s.garita(&["hooks", "uninstall"]);
++    assert_eq!(report_of(&out).status, RunStatus::Pass);
++    s.golden("hooks-uninstall", &out);
+diff --git a/rust/crates/garita-io/tests/engine/budgets.rs b/rust/crates/garita-io/tests/engine/budgets.rs
+index 1c45545..0a20d5b 100644
+--- a/rust/crates/garita-io/tests/engine/budgets.rs
++++ b/rust/crates/garita-io/tests/engine/budgets.rs
+@@ -118,4 +118 @@ fn a_trigger_over_its_budget_is_a_garita_budget_finding() {
+-    assert_eq!(
+-        (f.check.as_str(), f.severity),
+-        ("garita", Severity::Warning)
+-    );
++    assert_eq!((f.check.as_deref(), f.severity), (None, Severity::Warning));
+diff --git a/rust/crates/garita-io/tests/engine/doctor.rs b/rust/crates/garita-io/tests/engine/doctor.rs
+index b2a3fb9..3e51ac7 100644
+--- a/rust/crates/garita-io/tests/engine/doctor.rs
++++ b/rust/crates/garita-io/tests/engine/doctor.rs
+@@ -11 +11 @@ use garita_io::hooks;
+-use crate::support::{Repo, assert_contract, finding, git_in, rules};
++use crate::support::{Repo, assert_contract, finding, git_in, run_rules};
+@@ -37 +36,0 @@ fn doctor_at(dir: &Path, path: Option<OsString>) -> Report {
+-    assert!(v.summary.starts_with("garita doctor: "), "{}", v.summary);
+@@ -58 +57 @@ fn has(report: &Report, rule: &str) -> bool {
+-    rules(report, "garita").contains(&rule)
++    run_rules(report).contains(&rule)
+@@ -128 +127 @@ fn a_missing_hook_is_a_warning_whose_next_action_installs_it() {
+-        rules(&report, "garita")
++        run_rules(&report)
+@@ -330 +329 @@ fn native_and_builtin_checks_warn_that_this_version_does_not_run_them() {
+-    let count = rules(&report, "garita")
++    let count = run_rules(&report)
+diff --git a/rust/crates/garita-io/tests/engine/hooks.rs b/rust/crates/garita-io/tests/engine/hooks.rs
+index 9dbc620..5bdc48b 100644
+--- a/rust/crates/garita-io/tests/engine/hooks.rs
++++ b/rust/crates/garita-io/tests/engine/hooks.rs
+@@ -8 +8 @@ use garita_io::hooks::{self, HOOKS, Kind};
+-use crate::support::{Repo, assert_contract, finding, git_in, rules};
++use crate::support::{Repo, assert_contract, finding, git_in, run_rules};
+@@ -51,4 +51 @@ fn hooks_install_into_dot_git_hooks_and_pass() {
+-    assert_eq!(
+-        rules(&report, "garita"),
+-        ["hook-installed", "hook-installed"]
+-    );
++    assert_eq!(run_rules(&report), ["hook-installed", "hook-installed"]);
+@@ -127,4 +124 @@ fn installing_twice_is_unchanged() {
+-    assert_eq!(
+-        rules(&report, "garita"),
+-        ["hook-unchanged", "hook-unchanged"]
+-    );
++    assert_eq!(run_rules(&report), ["hook-unchanged", "hook-unchanged"]);
+@@ -194 +188 @@ fn garitas_hook_with_a_line_appended_is_foreign_to_install_and_uninstall() {
+-    assert_eq!(rules(&report, "garita"), ["hook-removed", "hook-foreign"]);
++    assert_eq!(run_rules(&report), ["hook-removed", "hook-foreign"]);
+@@ -247 +241 @@ fn has_rule(report: &Report, rule: &str) -> bool {
+-    rules(report, "garita").contains(&rule)
++    run_rules(report).contains(&rule)
+@@ -271,4 +265 @@ fn a_foreign_hook_is_refused_with_nothing_written_then_replaced_with_replace() {
+-    assert_eq!(
+-        rules(&report, "garita"),
+-        ["hook-installed", "hook-replaced"]
+-    );
++    assert_eq!(run_rules(&report), ["hook-installed", "hook-replaced"]);
+@@ -327 +318 @@ fn uninstall_removes_garitas_hooks_and_leaves_a_foreign_one() {
+-    assert_eq!(rules(&report, "garita"), ["hook-removed", "hook-foreign"]);
++    assert_eq!(run_rules(&report), ["hook-removed", "hook-foreign"]);
+diff --git a/rust/crates/garita-io/tests/engine/outcomes.rs b/rust/crates/garita-io/tests/engine/outcomes.rs
+index 8d6453c..2085780 100644
+--- a/rust/crates/garita-io/tests/engine/outcomes.rs
++++ b/rust/crates/garita-io/tests/engine/outcomes.rs
+@@ -3 +3 @@ use garita_core::report::{CheckStatus, RunStatus, Severity, Trigger};
+-use crate::support::{Repo, check, finding, rules};
++use crate::support::{Repo, check, finding, rules, run_rules};
+@@ -37 +37,5 @@ fn a_failing_lint_yields_findings_with_file_line_rule_and_message() {
+-    let f = r.findings.iter().find(|f| f.check == "lint").unwrap();
++    let f = r
++        .findings
++        .iter()
++        .find(|f| f.check.as_deref() == Some("lint"))
++        .unwrap();
+@@ -379,4 +383 @@ fn a_run_where_no_check_applies_to_the_trigger_warns_with_no_checks() {
+-        assert_eq!(
+-            (f.check.as_str(), f.severity),
+-            ("garita", Severity::Warning)
+-        );
++        assert_eq!((f.check.as_deref(), f.severity), (None, Severity::Warning));
+@@ -395,4 +396,2 @@ fn selected_but_skipped_or_named_checks_get_no_no_checks_finding() {
+-    assert!(!rules(&repo.run_at(Trigger::Ci).report, "garita").contains(&"no-checks"));
+-    assert!(
+-        !rules(&repo.run_named(Trigger::Commit, &["lint"]).report, "garita").contains(&"no-checks")
+-    );
++    assert!(!run_rules(&repo.run_at(Trigger::Ci).report).contains(&"no-checks"));
++    assert!(!run_rules(&repo.run_named(Trigger::Commit, &["lint"]).report).contains(&"no-checks"));
+@@ -577,2 +575,0 @@ fn min_severity_drops_and_counts_tool_findings_below_it() {
+-    let text = garita_io::engine::summary(&out.report);
+-    assert!(text.contains("[2 warnings suppressed]"), "{text}");
+diff --git a/rust/crates/garita-io/tests/engine/receipts.rs b/rust/crates/garita-io/tests/engine/receipts.rs
+index cc7cbec..125c7db 100644
+--- a/rust/crates/garita-io/tests/engine/receipts.rs
++++ b/rust/crates/garita-io/tests/engine/receipts.rs
+@@ -4 +4 @@ use garita_core::receipt::{Receipt, ResultWord};
+-use garita_core::report::{Report, Trigger};
++use garita_core::report::{Report, Severity, Trigger};
+@@ -6 +6 @@ use garita_core::report::{Report, Trigger};
+-use crate::support::Repo;
++use crate::support::{Repo, finding};
+@@ -94,0 +95,2 @@ fn a_receipt_that_cannot_be_written_leaves_the_verdict_standing() {
++    let f = finding(&out.report, "receipt-unwritten");
++    assert_eq!((f.check.as_deref(), f.severity), (None, Severity::Info));
+@@ -96,5 +98,3 @@ fn a_receipt_that_cannot_be_written_leaves_the_verdict_standing() {
+-        out.notes
+-            .iter()
+-            .any(|n| n.contains("could not write the receipt")),
+-        "{:?}",
+-        out.notes
++        f.message.contains("could not write the receipt"),
++        "{}",
++        f.message
+diff --git a/rust/crates/garita-io/tests/engine/scopes.rs b/rust/crates/garita-io/tests/engine/scopes.rs
+index a986c83..cc4da27 100644
+--- a/rust/crates/garita-io/tests/engine/scopes.rs
++++ b/rust/crates/garita-io/tests/engine/scopes.rs
+@@ -3 +3 @@ use garita_core::report::{CheckStatus, ScopeKind, Severity, Trigger};
+-use crate::support::{Repo, check, finding, git_in, rules};
++use crate::support::{Repo, check, finding, git_in, run_rules};
+@@ -57 +57 @@ fn changed_scope_sees_the_files_changed_against_the_base() {
+-    assert!(!rules(&out.report, "garita").contains(&"scope-widened"));
++    assert!(!run_rules(&out.report).contains(&"scope-widened"));
+@@ -80 +80 @@ fn a_missing_base_widens_to_all_with_scope_widened() {
+-    assert_eq!((f.severity, f.check.as_str()), (Severity::Info, "garita"));
++    assert_eq!((f.severity, f.check.as_deref()), (Severity::Info, None));
+@@ -164 +164 @@ fn a_partly_staged_file_is_a_warning_once() {
+-    assert_eq!(found[0].check, "garita");
++    assert_eq!(found[0].check, None);
+@@ -298 +298 @@ fn outside_root_counts_files_in_plural_only_for_a_check_given_files() {
+-    assert_eq!(outside[0].check, "tool");
++    assert_eq!(outside[0].check.as_deref(), Some("tool"));
+@@ -334 +334 @@ fn partly_staged_follows_the_staged_scope_not_the_trigger() {
+-    assert_eq!(rules(&at_push.report, "garita"), ["partly-staged"]);
++    assert_eq!(run_rules(&at_push.report), ["partly-staged"]);
+@@ -336 +336 @@ fn partly_staged_follows_the_staged_scope_not_the_trigger() {
+-    assert!(!rules(&at_ci.report, "garita").contains(&"partly-staged"));
++    assert!(!run_rules(&at_ci.report).contains(&"partly-staged"));
+@@ -340 +340 @@ fn partly_staged_follows_the_staged_scope_not_the_trigger() {
+-    assert!(rules(&explicit.report, "garita").is_empty());
++    assert!(run_rules(&explicit.report).is_empty());
+@@ -379 +379 @@ fn a_local_main_behind_a_feature_branch_is_still_the_base() {
+-    assert!(!rules(&out.report, "garita").contains(&"scope-widened"));
++    assert!(!run_rules(&out.report).contains(&"scope-widened"));
+diff --git a/rust/crates/garita-io/tests/engine/support.rs b/rust/crates/garita-io/tests/engine/support.rs
+index 038c89c..beb04ea 100644
+--- a/rust/crates/garita-io/tests/engine/support.rs
++++ b/rust/crates/garita-io/tests/engine/support.rs
+@@ -237,0 +238,9 @@ pub fn assert_contract(report: &Report) {
++    for f in &report.findings {
++        if let Some(check) = &f.check {
++            assert!(
++                report.checks.iter().any(|c| &c.name == check),
++                "finding {} names check {check}, which is not in checks: {report:#?}",
++                f.rule
++            );
++        }
++    }
+@@ -256 +265,10 @@ pub fn rules<'a>(report: &'a Report, check: &str) -> Vec<&'a str> {
+-        .filter(|f| f.check == check)
++        .filter(|f| f.check.as_deref() == Some(check))
++        .map(|f| f.rule.as_str())
++        .collect()
++}
++
++pub fn run_rules(report: &Report) -> Vec<&str> {
++    report
++        .findings
++        .iter()
++        .filter(|f| f.check.is_none())
+diff --git a/rust/crates/garita-io/tests/engine/turbo.rs b/rust/crates/garita-io/tests/engine/turbo.rs
+index 4946db0..8b7436e 100644
+--- a/rust/crates/garita-io/tests/engine/turbo.rs
++++ b/rust/crates/garita-io/tests/engine/turbo.rs
+@@ -93 +93 @@ fn a_missing_turbo_summary_is_an_unrecognized_output_error() {
+-    assert_eq!(f.check, "types");
++    assert_eq!(f.check.as_deref(), Some("types"));
+@@ -342 +342 @@ fn two_turbo_checks_in_one_directory_each_read_only_their_own_summary() {
+-                .filter(|f| f.check == name && f.severity == Severity::Error)
++                .filter(|f| f.check.as_deref() == Some(name) && f.severity == Severity::Error)
