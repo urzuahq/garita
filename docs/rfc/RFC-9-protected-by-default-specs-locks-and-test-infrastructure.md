@@ -24,6 +24,12 @@ Three questions are the maintainer's to decide: whether test files are protected
 lockfiles are built-in protected, and whether the built-in set grows at all. garita's
 recommendation on each is given and is open.
 
+## Amends
+
+- **RFC-3, "Decided so far", 2026-11-26:** "the built-in protected set is `.garita/**` and the CI
+  workflow files", "fine for now". §2 proposes growing that set, which amends the decision, and it
+  waits on the maintainer's answer to question 3.
+
 ## Motivation
 
 **The files that define a pass are the cheapest to change.** A change that cannot make a test pass
@@ -93,7 +99,7 @@ risk:
 |---|---|---|
 | Specs | `specs/**`, `*.tla`, `*.qnt`, verification-harness directories (`verification/**`, `**/proofs/**`) | What the code is meant to do, and the harnesses that prove it does |
 | Locks | `verification.lock`, `acceptance.lock` | A verification's or an acceptance run's record of the commit it last matched; editing one claims a check passed that did not run |
-| Test infrastructure | `.gitattributes`, test-runner configuration | Which tests run and how git shows them; RFC-7 needs `.gitattributes` protected so a test file cannot be marked binary unseen |
+| Test infrastructure | `.gitattributes`, test-runner configuration | Which tests run, and the filters, line endings and diff drivers git applies to every file, tests included. RFC-7 does not depend on it: an attribute that hides a test file's diff makes it show as binary, which only escalates |
 
 **What the template leaves out, and why.**
 
@@ -202,8 +208,7 @@ is `guarded`, so a person merges it.
 - RFC-3 §3 (classes, `default`, protected paths, `enforce`, the policy read from the merge base),
   §6 (`matched_by`) and "Decided so far" (the built-in protected set, 2026-11-26).
 - RFC-5 (draft, not on main): approvals, which `enforce: false` would report and not enforce.
-- RFC-7: routing a weakened test to a person, its `expected` list and the need for a protected
-  `.gitattributes`.
+- RFC-7: routing a weakened test to a person, and its `expected` list.
 - RFC-8 §5: generated files left to protected paths.
 - `rust/crates/garita-core/src/risk.rs` (`BUILTIN_PROTECTED`) and `rust/crates/garita-io/src/doctor.rs`.
 - `.garita/config.yaml`: garita's own classes.
