@@ -16,9 +16,9 @@ start: there is no template, no `garita init` and no example configuration. This
    `guarded`) and a `protected` list covering the files that define what "correct" means: specs,
    verification and acceptance locks, and the test infrastructure that decides which tests run. A
    test holds it to the schema and to `garita doctor`.
-2. **Two patterns added to the built-in protected set,** `**/*.[tT][lL][aA]` and `**/*.[qQ][nN][tT]`, whose names no
-   repository uses for anything else. That changes a decision RFC-3 records, so it is the
-   maintainer's.
+2. **Two patterns added to the built-in protected set,** `**/*.[tT][lL][aA]` and
+   `**/*.[qQ][nN][tT]`, whose names no repository uses for anything else. That changes a decision
+   RFC-3 records, so it is the maintainer's.
 
 Three questions were the maintainer's to decide: whether test files are protected, whether package
 lockfiles are built-in protected, and whether the built-in set grows at all. The maintainer answered
@@ -67,11 +67,11 @@ risk:
   default: standard
   enforce: false
   protected:
-    - "**/specs/**"
+    - "specs/**"
     - "**/*.[tT][lL][aA]"
     - "**/*.[qQ][nN][tT]"
-    - "**/verification/**"
-    - "**/proofs/**"
+    - "verification/**"
+    - "proofs/**"
     - "**/verification.lock"
     - "**/acceptance.lock"
     - "**/.gitattributes"
@@ -98,7 +98,7 @@ risk:
 
 | Group | Patterns | Why |
 |---|---|---|
-| Specs | `specs/` directories at any depth, `.tla` and `.qnt` files in any case, verification-harness directories (`verification/`, `proofs/`) at any depth | What the code is meant to do, and the harnesses that prove it does |
+| Specs | `specs/` at the root, `.tla` and `.qnt` files in any case at any depth, verification-harness directories at the root (`verification/`, `proofs/`) | What the code is meant to do, and the harnesses that prove it does |
 | Locks | `verification.lock`, `acceptance.lock` | A verification's or an acceptance run's record of the commit it last matched; editing one claims a check passed that did not run |
 | Test infrastructure | `.gitattributes`, dedicated test-runner configuration files | Which tests run, and the filters, line endings and diff drivers git applies to every file, tests included. RFC-7 does not depend on it: an attribute that hides a test file's diff makes it show as binary, which only escalates |
 
@@ -111,6 +111,13 @@ risk:
   are left out. Adding a new test usually adds a snapshot or a fixture beside it, so protecting
   them would make adding a test need a person, which §3 says must stay cheap. Removing or editing
   expected output is RFC-7's: its `expected` list escalates a removed line in those files.
+- **Nested `specs/`, `verification/` and `proofs/` directories** are left out; the template
+  protects them at the root only. Test runners and application code use those names deeper in a
+  tree (`test/specs/login.e2e.js`, `e2e/specs/checkout.spec.ts`,
+  `app/services/verification/email.rb`, `src/proofs/merkle.ts`), and protecting them would make
+  those tests and that code need a person, against decision 309. A `.tla` or `.qnt` spec is
+  protected at any depth by the built-in set; a repository that keeps other specs deeper adds its
+  own path.
 - **Shared configuration files** such as `pyproject.toml`, `setup.cfg` or `package.json` can
   configure a test runner too, but they also change on every dependency bump, so protecting them
   would make each bump need a person. The template covers dedicated runner configuration files
@@ -168,7 +175,10 @@ pub const BUILTIN_PROTECTED: [&str; 4] = [
   properties a model check holds a `.tla` spec to, so dropping an `INVARIANT` from it weakens the
   check without any `.tla` file changing. The built-in set leaves it out, because `**/*.cfg` would
   misfire on files such as `setup.cfg`, and growing the set is the maintainer's call. A repository
-  protects its own model configurations, for example by protecting the directory beside its specs.
+  protects its own model configurations, for example by protecting the directory beside its specs;
+  a `.cfg` kept under a root `specs/` is already covered by the template. The command that runs a
+  model check, such as Quint's or Apalache's `--invariant` flags in a Makefile or a package script,
+  is the repository's to protect too, like its `.cfg`.
 - **Files only a release writes,** such as a changelog a release workflow builds. A repository adds
   them to its own `protected` list; not every repository has one.
 
@@ -209,8 +219,7 @@ Decided by the maintainer on 2026-11-29, who approved building this record (deci
    amends RFC-3's recorded decision. garita's recommendation was **yes, by `**/*.tla` and
    `**/*.qnt` only**, the two patterns that cannot misfire; everything else stays in the template.
    The maintainer's answer of 2026-11-29 (decision 344): "yes, protect them". **The built-in set
-   grows by `**/*.[tT][lL][aA]` and `**/*.[qQ][nN][tT]`,
-   matching the extensions in any case.**
+   grows by `**/*.[tT][lL][aA]` and `**/*.[qQ][nN][tT]`, matching the extensions in any case.**
 
 ## Open questions
 

@@ -30,7 +30,7 @@ fn rfc_9_shows_the_template_as_it_is() {
         "../../../docs/rfc/RFC-9-protected-by-default-specs-locks-and-test-infrastructure.md",
     );
     let rfc = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let block = format!("```yaml\n{}```\n", template());
+    let block = format!("\n```yaml\n{}```\n", template());
     assert!(rfc.contains(&block), "RFC-9 §1 differs from the template");
 }
 
@@ -51,11 +51,9 @@ fn the_template_protects_specs_locks_and_test_infrastructure() {
         "model/Gate.tla",
         "model/Gate.TLA",
         "model/gate.qnt",
-        "crates/core/specs/gate.md",
-        "crates/core/verification/harness.rs",
         "web/vitest.workspace.ts",
         "verification/harness.rs",
-        "crates/core/proofs/bound.rs",
+        "proofs/bound.rs",
         "crates/core/verification.lock",
         "acceptance.lock",
         ".gitattributes",
@@ -75,6 +73,10 @@ fn the_template_leaves_tests_snapshots_and_lockfiles_to_their_class() {
     let policy = policy();
     for path in [
         "spec/gate_spec.rb",
+        "test/specs/a.spec.ts",
+        "e2e/specs/checkout.spec.ts",
+        "app/services/verification/email.rb",
+        "src/proofs/merkle.ts",
         "src/gate.test.ts",
         "tests/__snapshots__/gate.snap",
         "tests/conftest.py",
