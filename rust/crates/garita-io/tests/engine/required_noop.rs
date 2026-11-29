@@ -450,9 +450,15 @@ fn an_empty_oxlint_log_beside_a_task_with_no_execution_record_fails_its_class() 
     let repo = turbo_two_tasks(ENFORCED, "oxlint", None);
     let out = repo.run_at(Trigger::Ci);
     let r = &out.report;
-    let f = finding(r, "no-op");
-    assert!(f.message.contains("has no execution record"), "{r:#?}");
-    assert_eq!(f.severity, Severity::Error);
+    let no_ops = rules(r, "no-op");
+    assert_eq!(no_ops.len(), 2, "{r:#?}");
+    assert!(no_ops.iter().all(|f| f.severity == Severity::Error));
+    assert!(
+        no_ops
+            .iter()
+            .any(|f| f.message.contains("has no execution record"))
+    );
+    assert!(no_ops.iter().any(|f| f.message.contains("gave no count")));
     assert!(rules(r, "empty-unit").is_empty());
     assert_eq!(check(r, "lint").status, CheckStatus::Fail);
     assert_eq!(status_of(r, "lint"), Some(CheckStatus::Fail));

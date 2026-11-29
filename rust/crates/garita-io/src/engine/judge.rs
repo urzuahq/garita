@@ -194,7 +194,8 @@ impl Tally<'_> {
     fn parsed(&mut self, output: &ToolOutput<'_>, cwd: &str, given: Option<u64>) {
         let context = ParseContext { cwd, files: given };
         let parsed = self.plan.adapter.parse(output, &context);
-        self.examined_something |= examined_something(self.plan.adapter, &parsed);
+        let examined = examined_something(self.plan.adapter, &parsed);
+        self.examined_something |= examined;
         for (unit, count) in parsed.examined {
             let sum = self.examined.entry(unit).or_insert(0);
             *sum = sum.saturating_add(count);
@@ -210,6 +211,10 @@ impl Tally<'_> {
             }
         }
         match parsed.outcome {
+            Parsed::Clean if !examined => {
+                let message = format!("{name} gave no count of what it examined{}", place(cwd));
+                self.no_op(true, message);
+            }
             Parsed::Clean | Parsed::Findings => {}
             Parsed::Crashed { reason } => self.crash(&reason),
             Parsed::Nothing => self.nothing(output, cwd, given),
@@ -220,11 +225,7 @@ impl Tally<'_> {
     /// non-zero, else a warning, until [`Self::settle_no_ops`] weighs the whole check.
     fn nothing(&mut self, output: &ToolOutput<'_>, cwd: &str, given: Option<u64>) {
         let name = self.name().to_string();
-        let place = if cwd.is_empty() {
-            String::new()
-        } else {
-            format!(" in {cwd}")
-        };
+        let place = place(cwd);
         let code = output.exit_code.filter(|c| *c != 0);
         let message = match (code, given.filter(|n| *n > 0)) {
             (Some(code), _) => {
@@ -417,16 +418,28 @@ impl Tally<'_> {
     }
 }
 
+fn place(cwd: &str) -> String {
+    if cwd.is_empty() {
+        String::new()
+    } else {
+        format!(" in {cwd}")
+    }
+}
+
 /// A unit with no count examined something when it found something, or when its adapter never
 /// counts on its own; silent output from one that does count proves nothing.
 fn examined_something(adapter: Adapter, parsed: &garita_core::adapter::Parsed) -> bool {
     if parsed.examined.values().any(|n| *n > 0) {
         return true;
     }
+    let counts = match adapter {
+        Adapter::Oxlint | Adapter::Oxfmt => true,
+        Adapter::Tsc | Adapter::ExitCode => false,
+    };
     parsed.examined.is_empty()
         && match parsed.outcome {
             Parsed::Findings => true,
-            Parsed::Clean => matches!(adapter, Adapter::Tsc | Adapter::ExitCode),
+            Parsed::Clean => !counts,
             Parsed::Crashed { .. } | Parsed::Nothing => false,
         }
 }
