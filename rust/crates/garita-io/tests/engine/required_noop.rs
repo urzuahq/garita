@@ -1,6 +1,6 @@
 use garita_core::report::{CheckStatus, Report, RunStatus, Severity, Trigger};
 
-use crate::support::{Repo, assert_contract, check, finding, replay_body, run_rules};
+use crate::support::{Repo, assert_contract, check, finding, recording, replay_body, run_rules};
 
 const ENFORCED: &str = "risk:\n  classes:\n    - { name: core }\n";
 const OBSERVED: &str = "risk:\n  enforce: false\n  classes:\n    - { name: core }\n";
@@ -140,4 +140,98 @@ fn a_required_exit_code_check_that_reports_no_count_stays_met() {
         assert_eq!(r.status, RunStatus::Pass);
         assert_receipt_agrees(&repo, r);
     }
+}
+
+/// A required `lint` through turbo whose one task `b` ran and exited 0. With `log` its log is the
+/// recorded no-files oxlint run; without, turbo wrote no execution record for it.
+fn turbo_lint(policy: &str, log: bool, turbo_exit: i32) -> Repo {
+    let repo = Repo::new();
+    let (log_file, record, setup) = if log {
+        (
+            "\"packages/b/.turbo/lint.log\"",
+            ",\"execution\":{\"exitCode\":0}",
+            format!(
+                "mkdir -p packages/b/.turbo\ncat '{}/stdout' > packages/b/.turbo/lint.log\n",
+                recording(NO_FILES).display()
+            ),
+        )
+    } else {
+        ("null", "", String::new())
+    };
+    let task = format!(
+        "{{\"taskId\":\"b#lint\",\"task\":\"lint\",\"package\":\"b\",\"directory\":\"packages/b\",\"logFile\":{log_file},\"cache\":{{\"status\":\"MISS\"}}{record}}}"
+    );
+    let body = format!(
+        "mkdir -p .turbo/runs\n{setup}printf '%s' '{{\"tasks\":[{task}]}}' > .turbo/runs/L.json\nexit {turbo_exit}"
+    );
+    let tool = repo.tool("turbo", &body);
+    repo.config(&format!(
+        "schema_version: 1\n{policy}checks:\n  lint:\n    run: {tool} run lint\n    parser: oxlint\n    via: turbo\n    on: [ci]\n"
+    ));
+    repo.write("README.md", "r\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("README.md", "s\n");
+    repo.commit_all("head");
+    repo
+}
+
+#[test]
+fn an_enforced_turbo_task_with_no_execution_record_fails_the_check_and_the_run() {
+    let repo = turbo_lint(ENFORCED, false, 0);
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert!(
+        finding(r, "no-op")
+            .message
+            .contains("has no execution record"),
+        "{r:#?}"
+    );
+    assert_eq!(finding(r, "no-op").severity, Severity::Error);
+    assert_eq!(check(r, "lint").status, CheckStatus::Fail);
+    assert_eq!(status_of(r, "lint"), Some(CheckStatus::Fail));
+    assert_eq!(met(r), Some(false));
+    assert_eq!(r.status, RunStatus::Fail);
+    assert_eq!(out.exit_code(), 1);
+    assert_receipt_agrees(&repo, r);
+}
+
+#[test]
+fn an_observed_turbo_task_with_no_execution_record_keeps_its_warning() {
+    let repo = turbo_lint(OBSERVED, false, 0);
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(finding(r, "no-op").severity, Severity::Warning);
+    assert_eq!(check(r, "lint").status, CheckStatus::Warn);
+    assert_eq!(status_of(r, "lint"), Some(CheckStatus::Fail));
+    assert_eq!(met(r), Some(false));
+    assert_eq!(r.status, RunStatus::Warn);
+    assert_eq!(out.exit_code(), 0);
+    assert_receipt_agrees(&repo, r);
+}
+
+#[test]
+fn a_turbo_task_with_no_execution_record_without_a_policy_keeps_its_warning() {
+    let repo = turbo_lint("", false, 0);
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(r.risk, Some(None));
+    assert_eq!(finding(r, "no-op").severity, Severity::Warning);
+    assert_eq!(r.status, RunStatus::Warn);
+    assert_eq!(out.exit_code(), 0);
+}
+
+#[test]
+fn an_enforced_turbo_no_op_does_not_hide_turbos_own_failure() {
+    let repo = turbo_lint(ENFORCED, true, 1);
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(finding(r, "no-op").severity, Severity::Error);
+    let unrecognized = finding(r, "turbo/unrecognized-output");
+    assert!(
+        unrecognized.message.contains("exited with code 1"),
+        "{}",
+        unrecognized.message
+    );
+    assert_eq!(out.exit_code(), 1);
 }
