@@ -355,7 +355,7 @@ impl Tally<'_> {
     }
 
     fn turbo_errors(&self) -> usize {
-        self.errors() - self.required_errors
+        self.errors().saturating_sub(self.required_errors)
     }
 
     fn unrecognized(&mut self, message: String) {
