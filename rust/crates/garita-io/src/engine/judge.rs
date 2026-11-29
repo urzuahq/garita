@@ -79,7 +79,7 @@ struct Tally<'a> {
     notable: Vec<String>,
     /// Each unit's `no-op` finding and whether its tool exited zero, settled once every unit ran.
     no_ops: Vec<(usize, bool)>,
-    /// A unit reported a count above zero, or was judged without reporting one.
+    /// Some unit reported a count above zero, or gave other evidence that it examined something.
     examined_something: bool,
 }
 
@@ -194,9 +194,7 @@ impl Tally<'_> {
     fn parsed(&mut self, output: &ToolOutput<'_>, cwd: &str, given: Option<u64>) {
         let context = ParseContext { cwd, files: given };
         let parsed = self.plan.adapter.parse(output, &context);
-        let uncounted = parsed.examined.is_empty()
-            && matches!(parsed.outcome, Parsed::Clean | Parsed::Findings);
-        self.examined_something |= uncounted || parsed.examined.values().any(|n| *n > 0);
+        self.examined_something |= examined_something(self.plan.adapter, &parsed);
         for (unit, count) in parsed.examined {
             let sum = self.examined.entry(unit).or_insert(0);
             *sum = sum.saturating_add(count);
@@ -417,6 +415,20 @@ impl Tally<'_> {
         self.findings
             .push(finding(&name, severity, "budget", message));
     }
+}
+
+/// A unit with no count examined something when it found something, or when its adapter never
+/// counts on its own; silent output from one that does count proves nothing.
+fn examined_something(adapter: Adapter, parsed: &garita_core::adapter::Parsed) -> bool {
+    if parsed.examined.values().any(|n| *n > 0) {
+        return true;
+    }
+    parsed.examined.is_empty()
+        && match parsed.outcome {
+            Parsed::Findings => true,
+            Parsed::Clean => matches!(adapter, Adapter::Tsc | Adapter::ExitCode),
+            Parsed::Crashed { .. } | Parsed::Nothing => false,
+        }
 }
 
 pub fn status_of(findings: &[Finding]) -> CheckStatus {
