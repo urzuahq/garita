@@ -365,6 +365,14 @@ fn native_and_builtin_checks_warn_that_this_version_does_not_run_them() {
 }
 
 #[test]
+fn a_regenerated_check_is_a_form_garita_runs() {
+    let repo = healthy();
+    repo.config("schema_version: 1\nchecks:\n  lint:\n    run: lint {files}\n    on: [commit, push]\n  gen:\n    builtin: regenerated\n    generate: [\"true\"]\n    paths: [out]\n    on: [ci]\n");
+    let report = doctor(&repo);
+    assert!(!has(&report, "doctor/form-unsupported"), "{report:#?}");
+}
+
+#[test]
 fn via_turbo_adds_nothing() {
     let repo = healthy();
     repo.tool("turbo", "exit 0");

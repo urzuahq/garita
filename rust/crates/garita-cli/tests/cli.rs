@@ -645,3 +645,44 @@ fn risk_runs_the_escalation_pass_and_still_answers_pass() {
     );
     assert_eq!(printed["findings"][0]["severity"], "info");
 }
+
+#[test]
+fn a_regenerated_generator_sees_no_git_variable_and_no_unlisted_token() {
+    let t = Temp::new();
+    let log = t.0.join("env");
+    let repo = t.repo();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    t.write(".gitignore", ".garita/receipts/\n");
+    t.write(
+        ".garita/config.yaml",
+        &format!(
+            "schema_version: 1\nchecks:\n  gen:\n    builtin: regenerated\n    generate: [sh, -c, \"env > '{}'; cp in.txt out.txt\"]\n    paths: [out.txt]\n    env: [GIT_LISTED, LISTED_TOKEN]\n    on: [commit]\n",
+            log.display()
+        ),
+    );
+    t.write("in.txt", "a\n");
+    t.write("out.txt", "a\n");
+    git(&repo, &["add", "-A"]);
+    let index = repo.join(".git/index");
+    let out = Command::new(env!("CARGO_BIN_EXE_garita"))
+        .args(["run", "gen"])
+        .current_dir(&repo)
+        .env("GIT_INDEX_FILE", &index)
+        .env("GIT_LISTED", "1")
+        .env("LISTED_TOKEN", "listed")
+        .env("UNLISTED_TOKEN", "secret")
+        .output()
+        .unwrap();
+    let report = report_of(&out);
+    assert_eq!(report.status, RunStatus::Pass, "{}", stderr(&out));
+    let env = fs::read_to_string(&log).unwrap();
+    let names: Vec<&str> = env.lines().filter_map(|l| l.split('=').next()).collect();
+    assert!(
+        names
+            .iter()
+            .all(|n| !n.starts_with("GIT_") || *n == "GIT_CEILING_DIRECTORIES"),
+        "{env}"
+    );
+    assert!(names.contains(&"LISTED_TOKEN"), "{env}");
+    assert!(!names.contains(&"UNLISTED_TOKEN"), "{env}");
+}

@@ -1201,3 +1201,149 @@ fn only_test_weakening_takes_its_keys() {
         ["checks.c.assertions"]
     );
 }
+
+const REGENERATED: &str =
+    "    builtin: regenerated\n    generate: [sh, -c, \"cat in > out\"]\n    paths: [out]\n";
+
+#[test]
+fn a_regenerated_check_parses_with_its_own_keys() {
+    let c = ok(&with_check(&format!(
+        "{REGENERATED}    env: [CARGO_HOME]\n    kind: other\n    budget: {{ duration: 5s }}\n    on: [push, ci]\n    advisory: true\n    min_severity: warning\n"
+    )));
+    let check = &c.checks[0];
+    assert!(
+        matches!(
+            check.form,
+            CheckForm::Builtin {
+                builtin: Builtin::Regenerated,
+                ..
+            }
+        ),
+        "{:?}",
+        check.form
+    );
+    assert_eq!(Builtin::Regenerated.as_str(), "regenerated");
+    assert!(!Builtin::Regenerated.is_pure());
+    assert_eq!(check.on, [Trigger::Push, Trigger::Ci]);
+}
+
+#[test]
+fn a_regenerated_check_takes_its_generator_as_a_string_split_without_a_shell() {
+    let list = ok(&with_check(REGENERATED));
+    let string = ok(&with_check(
+        "    builtin: regenerated\n    generate: sh -c 'cat in > out'\n    paths: [out]\n",
+    ));
+    assert_eq!(list.checks[0].form, string.checks[0].form);
+}
+
+#[test]
+fn a_regenerated_check_needs_a_generator_and_paths() {
+    assert_eq!(
+        paths(&with_check("    builtin: regenerated\n    paths: [out]\n")),
+        ["checks.c.generate"]
+    );
+    assert_eq!(
+        paths(&with_check("    builtin: regenerated\n    generate: [x]\n")),
+        ["checks.c.paths"]
+    );
+    assert_eq!(
+        paths(&with_check(
+            "    builtin: regenerated\n    generate: [x]\n    paths: []\n"
+        )),
+        ["checks.c.paths"]
+    );
+    for generate in [
+        "[]",
+        "\"\"",
+        "['']",
+        "\"x 'y\"",
+        "[x, \"{files}\"]",
+        "\"x {affected}\"",
+    ] {
+        assert_eq!(
+            paths(&with_check(&format!(
+                "    builtin: regenerated\n    generate: {generate}\n    paths: [out]\n"
+            ))),
+            ["checks.c.generate"],
+            "{generate}"
+        );
+    }
+}
+
+#[test]
+fn a_regenerated_check_rejects_an_env_entry_that_is_not_a_variable_name() {
+    for env in ["[\"A=B\"]", "[\"\"]", "A"] {
+        assert_eq!(
+            paths(&with_check(&format!("{REGENERATED}    env: {env}\n"))),
+            ["checks.c.env"],
+            "{env}"
+        );
+    }
+}
+
+#[test]
+fn only_a_regenerated_check_takes_generate_paths_and_env() {
+    assert_eq!(
+        paths(&with_check(
+            "    run: x\n    generate: [x]\n    paths: [a]\n    env: [A]\n"
+        )),
+        ["checks.c.generate", "checks.c.paths", "checks.c.env"]
+    );
+    assert_eq!(
+        paths(&with_check("    builtin: clean-tree\n    paths: [a]\n")),
+        ["checks.c.paths"]
+    );
+    assert_eq!(
+        paths(&with_check(
+            "    builtin: test-weakening\n    tests: [a]\n    generate: [x]\n"
+        )),
+        ["checks.c.generate"]
+    );
+    assert_eq!(
+        paths(&with_check("    native: urzua\n    env: [A]\n")),
+        ["checks.c.env"]
+    );
+}
+
+#[test]
+fn a_regenerated_check_rejects_input_keys_and_the_test_weakening_keys() {
+    assert_eq!(
+        paths(&with_check(&format!(
+            "{REGENERATED}    globs: [a]\n    cwd: x\n    tests: [a]\n"
+        ))),
+        ["checks.c.globs", "checks.c.cwd", "checks.c.tests"]
+    );
+}
+
+#[test]
+fn a_regenerated_check_cannot_escalate() {
+    let found = errs(&with_escalate("{ rule: regenerated, class: high }"));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].to_string().contains("reads the working tree")
+            || found[0].to_string().contains("only a pure builtin"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn garitas_own_config_holds_the_contract_sums_check() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../.garita/config.yaml");
+    let c = ok(&std::fs::read_to_string(path).unwrap());
+    let check = c
+        .check("contract-sums")
+        .expect("contract-sums is configured");
+    assert!(
+        matches!(
+            check.form,
+            CheckForm::Builtin {
+                builtin: Builtin::Regenerated,
+                ..
+            }
+        ),
+        "{:?}",
+        check.form
+    );
+    assert_eq!(check.on, [Trigger::Push, Trigger::Ci]);
+}
