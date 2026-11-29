@@ -235,3 +235,125 @@ fn an_enforced_turbo_no_op_does_not_hide_turbos_own_failure() {
     );
     assert_eq!(out.exit_code(), 1);
 }
+
+const CLEAN: &str = "oxlint@1.94.0/clean-json";
+
+/// A branch whose `ci` run has an oxlint `gate` partitioned over `packages/a` and `packages/b`,
+/// replaying `a` in the first and `b` in the second, under `policy`.
+fn partitioned_gate(policy: &str, a: &str, b: &str) -> Repo {
+    let repo = Repo::new();
+    let tool = repo.tool(
+        "oxlint",
+        &format!(
+            "case \"$PWD\" in\n*/packages/a) {};;\n*) {};;\nesac",
+            replay_body(a),
+            replay_body(b)
+        ),
+    );
+    repo.config(&format!(
+        "schema_version: 1\n{policy}checks:\n  gate:\n    run: {tool} {{files}}\n    parser: oxlint\n    \
+         partition: {{ by: dir, roots: ['packages/*'] }}\n    on: [ci]\n"
+    ));
+    repo.write("packages/a/x.ts", "x\n");
+    repo.write("packages/b/y.ts", "y\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("packages/a/x.ts", "z\n");
+    repo.commit_all("head");
+    repo
+}
+
+fn examined_sum(report: &Report, name: &str) -> u64 {
+    check(report, name).examined.values().sum()
+}
+
+#[test]
+fn one_empty_partition_does_not_fail_a_required_check_that_examined_something() {
+    for policy in [ENFORCED, OBSERVED] {
+        let repo = partitioned_gate(policy, CLEAN, NO_FILES);
+        let out = repo.run_at(Trigger::Ci);
+        let r = &out.report;
+        assert!(examined_sum(r, "gate") > 0, "{r:#?}");
+        assert_eq!(finding(r, "no-op").severity, Severity::Warning, "{r:#?}");
+        assert_eq!(check(r, "gate").status, CheckStatus::Warn);
+        assert_eq!(status_of(r, "gate"), Some(CheckStatus::Warn));
+        assert_eq!(met(r), Some(true));
+        assert!(!run_rules(r).contains(&"risk"), "{:#?}", r.findings);
+        assert_eq!(r.status, RunStatus::Warn);
+        assert_eq!(out.exit_code(), 0);
+        assert_receipt_agrees(&repo, r);
+    }
+}
+
+#[test]
+fn a_required_check_whose_every_partition_examined_nothing_fails_its_class() {
+    let repo = partitioned_gate(ENFORCED, NO_FILES, NO_FILES);
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(examined_sum(r, "gate"), 0, "{r:#?}");
+    let no_ops: Vec<_> = r.findings.iter().filter(|f| f.rule == "no-op").collect();
+    assert_eq!(no_ops.len(), 2, "{r:#?}");
+    assert!(no_ops.iter().all(|f| f.severity == Severity::Error));
+    assert_eq!(check(r, "gate").status, CheckStatus::Fail);
+    assert_eq!(status_of(r, "gate"), Some(CheckStatus::Fail));
+    assert_eq!(met(r), Some(false));
+    assert_eq!(r.status, RunStatus::Fail);
+    assert_eq!(out.exit_code(), 1);
+    assert_receipt_agrees(&repo, r);
+}
+
+/// A required `lint` through turbo with two tasks that exit 0: `a#lint`, whose log replays
+/// `a`, and `b#lint`, which has no execution record.
+fn turbo_two_tasks(policy: &str, a: &str) -> Repo {
+    let repo = Repo::new();
+    let a_task = "{\"taskId\":\"a#lint\",\"task\":\"lint\",\"package\":\"a\",\"directory\":\"packages/a\",\"logFile\":\"packages/a/.turbo/lint.log\",\"cache\":{\"status\":\"MISS\"},\"execution\":{\"exitCode\":0}}";
+    let b_task = "{\"taskId\":\"b#lint\",\"task\":\"lint\",\"package\":\"b\",\"directory\":\"packages/b\",\"logFile\":null,\"cache\":{\"status\":\"MISS\"}}";
+    let body = format!(
+        "mkdir -p .turbo/runs packages/a/.turbo\ncat '{}/stdout' > packages/a/.turbo/lint.log\nprintf '%s' '{{\"tasks\":[{a_task},{b_task}]}}' > .turbo/runs/L.json\nexit 0",
+        recording(a).display()
+    );
+    let tool = repo.tool("turbo", &body);
+    repo.config(&format!(
+        "schema_version: 1\n{policy}checks:\n  lint:\n    run: {tool} run lint\n    parser: oxlint\n    via: turbo\n    on: [ci]\n"
+    ));
+    repo.write("README.md", "r\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("README.md", "s\n");
+    repo.commit_all("head");
+    repo
+}
+
+#[test]
+fn a_turbo_task_with_no_execution_record_does_not_fail_a_check_that_examined_something() {
+    for policy in [ENFORCED, OBSERVED] {
+        let repo = turbo_two_tasks(policy, CLEAN);
+        let out = repo.run_at(Trigger::Ci);
+        let r = &out.report;
+        assert!(examined_sum(r, "lint") > 0, "{r:#?}");
+        let f = finding(r, "no-op");
+        assert!(f.message.contains("has no execution record"), "{r:#?}");
+        assert_eq!(f.severity, Severity::Warning);
+        assert_eq!(check(r, "lint").status, CheckStatus::Warn);
+        assert_eq!(status_of(r, "lint"), Some(CheckStatus::Warn));
+        assert_eq!(met(r), Some(true));
+        assert_eq!(r.status, RunStatus::Warn);
+        assert_eq!(out.exit_code(), 0);
+        assert_receipt_agrees(&repo, r);
+    }
+}
+
+#[test]
+fn a_turbo_check_whose_every_task_examined_nothing_fails_its_class() {
+    let repo = turbo_two_tasks(ENFORCED, NO_FILES);
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(examined_sum(r, "lint"), 0, "{r:#?}");
+    let no_ops: Vec<_> = r.findings.iter().filter(|f| f.rule == "no-op").collect();
+    assert_eq!(no_ops.len(), 2, "{r:#?}");
+    assert!(no_ops.iter().all(|f| f.severity == Severity::Error));
+    assert_eq!(check(r, "lint").status, CheckStatus::Fail);
+    assert_eq!(met(r), Some(false));
+    assert_eq!(out.exit_code(), 1);
+    assert_receipt_agrees(&repo, r);
+}
