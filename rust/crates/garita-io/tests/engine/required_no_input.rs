@@ -401,3 +401,43 @@ fn a_cwd_check_meets_for_an_edit_outside_its_cwd() {
     let repo = feature("ci", "    cwd: src\n", |r| r.write("docs/a.md", "e\n"));
     assert_counted(&repo, &repo.run_at(Trigger::Ci).report);
 }
+
+/// Points the gitlink at `path` to HEAD, in the index.
+fn gitlink(repo: &Repo, path: &str) {
+    let sha = repo.git(&["rev-parse", "HEAD"]);
+    let info = format!("160000,{},{path}", sha.trim());
+    repo.git(&["update-index", "--add", "--cacheinfo", &info]);
+}
+
+/// `main` has a gitlink at `src/vendor`; the `feature` branch writes `gitmodules`, when given,
+/// and bumps the gitlink.
+fn gitlink_bump(gitmodules: Option<&str>) -> Repo {
+    let repo = Repo::new();
+    repo.config(&config(ENFORCED, &rust_check(&repo, "['src/**']", "")));
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("base");
+    gitlink(&repo, "src/vendor");
+    repo.git(&["commit", "-qm", "gitlink"]);
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    if let Some(text) = gitmodules {
+        repo.write(".gitmodules", text);
+        repo.git(&["add", ".gitmodules"]);
+    }
+    gitlink(&repo, "src/vendor");
+    repo.git(&["commit", "-qm", "bump"]);
+    repo
+}
+
+#[test]
+fn a_gitlink_bump_under_a_covered_path_leaves_the_class_unmet() {
+    let repo = gitlink_bump(None);
+    assert_not_counted(&repo, &repo.run_at(Trigger::Ci).report);
+}
+
+#[test]
+fn a_gitlink_bump_hidden_by_gitmodules_ignore_all_leaves_the_class_unmet() {
+    let repo = gitlink_bump(Some(
+        "[submodule \"v\"]\n\tpath = src/vendor\n\turl = ./v\n\tignore = all\n",
+    ));
+    assert_not_counted(&repo, &repo.run_at(Trigger::Ci).report);
+}
