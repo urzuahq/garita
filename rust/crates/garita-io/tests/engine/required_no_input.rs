@@ -1,3 +1,5 @@
+use std::fs;
+
 use garita_core::report::{CheckStatus, MetBy, Report, RequiredCheck, RunStatus, Trigger};
 
 use crate::support::{Repo, assert_contract, check, rules, run_rules};
@@ -291,4 +293,45 @@ fn a_stage_blocked_files_check_that_would_have_no_input_stays_unmet() {
     assert_eq!(check(r, "rust").status, CheckStatus::Skipped, "{r:#?}");
     assert_eq!(rules(r, "rust"), ["stage-blocked"]);
     assert_not_counted(&repo, r);
+}
+
+#[test]
+fn deleting_the_only_covered_file_leaves_the_class_unmet() {
+    let repo = feature("ci", "", |r| {
+        r.git(&["rm", "-q", "src/a.rs"]);
+    });
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(rules(&out.report, "rust"), ["no-input"]);
+    assert_not_counted(&repo, &out.report);
+}
+
+#[test]
+fn renaming_a_covered_file_out_of_the_glob_leaves_the_class_unmet() {
+    let repo = feature("ci", "", |r| {
+        fs::create_dir_all(r.root().join("lib")).unwrap();
+        r.git(&["mv", "src/a.rs", "lib/a.rs"]);
+    });
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(rules(&out.report, "rust"), ["no-input"]);
+    assert_not_counted(&repo, &out.report);
+}
+
+#[test]
+fn a_partitioned_check_whose_covered_file_moves_out_of_every_root_leaves_the_class_unmet() {
+    let both = |r: &Repo| {
+        let extra = "    partition: { by: dir, roots: ['src'] }\n";
+        config(ENFORCED, &rust_check(r, "['**/*.rs']", extra))
+    };
+    let repo = Repo::new();
+    repo.config(&both(&repo));
+    repo.write("src/x/a.rs", "a\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    fs::create_dir_all(repo.root().join("other")).unwrap();
+    repo.git(&["mv", "src/x/a.rs", "other/a.rs"]);
+    repo.write("other/a.rs", "edited\n");
+    repo.commit_all("head");
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(rules(&out.report, "rust"), ["outside-root", "no-input"]);
+    assert_not_counted(&repo, &out.report);
 }
