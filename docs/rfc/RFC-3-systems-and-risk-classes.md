@@ -177,8 +177,8 @@ checks:
     not count as met: `{files}` lists added and modified files only, so such a change gives a check
     no input, and when the class's touched set holds such a path that the base definition would
     select, the skip leaves the requirement unmet.
-  - With an unreadable base there is no base definition, so no `no-input` skip counts as met. This
-    fails closed.
+  - With an unreadable base policy there is no base definition, so no `no-input` skip counts as
+    met. This fails closed.
   - A check without `{files}` has no counted `no-input` skip.
 - **Observe before enforcing.** With `enforce: false` the class is matched and reported in full, and
   its requirements decide nothing: a missed requirement is a `risk` finding at `info`, and the report

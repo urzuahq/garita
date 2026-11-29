@@ -10,7 +10,7 @@ Author: beauwilliams
 > **Accepted, 2026-11-25.** The maintainer accepted RFC-1, RFC-2 and RFC-4 together, in answer to
 > "garita RFC-1, RFC-2, RFC-4: accept?": "I will accept each of the three RFCs. Let's go ahead with
 > that." (spoken and transcribed). RFC-3 was not part of that answer. Amended 2026-11-29 by
-> decision 404; see Decided in review.
+> decision 404, and decided further by decision 403; see Decided in review.
 
 ## Summary
 
