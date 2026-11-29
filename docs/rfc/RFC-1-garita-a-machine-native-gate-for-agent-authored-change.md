@@ -350,7 +350,7 @@ What garita does with the report:
   RFC-1 so a no-op on a required, enforced check is an error?": "yes, amend" (decision 404). An
   empty `examined` from an adapter that reports no count is not one. The counts are the whole
   check's, summed across its units, so one empty unit among others that examined something does
-  not make a no-op.
+  not make a no-op. Such a unit gets an `empty-unit` finding at its own severity.
 - **`commit` is `null` at the commit trigger,** where no commit exists yet. `tree` is present
   whenever the run started in a repository; a run that could not start at all has none.
 - **Suppression.** A check's `min_severity` (§3) decides what is counted in its `suppressed`.
