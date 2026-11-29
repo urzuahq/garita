@@ -69,6 +69,13 @@ pub enum OnExceed {
     Demote,
 }
 
+/// Whether a stage that would start after the trigger's budget is spent starts (RFC-6 §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageBudget {
+    Run,
+    Skip,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnCrash {
     Warn,
@@ -148,6 +155,7 @@ pub struct Regression {
 pub struct Budgets {
     pub on_exceed: OnExceed,
     pub regression: Option<Regression>,
+    pub stages: StageBudget,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,6 +197,8 @@ pub struct Check {
     pub kind: Option<CheckKind>,
     pub budget: Option<Budget>,
     pub on_exceed: Option<OnExceed>,
+    /// A name in the config's `stages`; `None` runs the check in the last stage.
+    pub stage: Option<String>,
     /// Sorted in trigger order (commit, push, ci, merge), whatever order the config lists.
     pub on: Vec<Trigger>,
     pub advisory: bool,
@@ -214,6 +224,8 @@ pub struct Config {
     pub merge: MergeConfig,
     pub evidence_accept: EvidenceAccept,
     pub risk: Option<RiskPolicy>,
+    /// The stages in the order they run; empty when the config declares none.
+    pub stages: Vec<String>,
     pub checks: Vec<Check>,
 }
 
@@ -237,6 +249,17 @@ impl Config {
 
     pub fn check(&self, name: &str) -> Option<&Check> {
         self.checks.iter().find(|c| c.name == name)
+    }
+
+    /// The index in `stages` of the stage `check` runs in: the one it names, else the last;
+    /// `None` when the config declares no stages.
+    pub fn stage_of(&self, check: &Check) -> Option<usize> {
+        let last = self.stages.len().checked_sub(1)?;
+        let named = check
+            .stage
+            .as_deref()
+            .and_then(|name| self.stages.iter().position(|s| s == name));
+        Some(named.unwrap_or(last))
     }
 
     pub fn on_exceed(&self, check: &Check) -> OnExceed {

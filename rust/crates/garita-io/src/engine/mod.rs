@@ -10,6 +10,7 @@ mod risk;
 pub(crate) mod scope;
 mod select;
 pub(crate) mod session;
+mod stages;
 mod turbo;
 
 use std::path::PathBuf;

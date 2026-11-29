@@ -290,6 +290,9 @@ pub struct CheckEntry {
     /// Tool findings below the check's `min_severity`, counted by severity.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub suppressed: BTreeMap<Severity, u64>,
+    /// The stage the check belongs to (RFC-6 §3); absent when the config declares no stages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
 }
 
 impl CheckEntry {
@@ -306,8 +309,34 @@ impl CheckEntry {
             output: None,
             output_notable: Vec::new(),
             suppressed: BTreeMap::new(),
+            stage: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StageStatus {
+    Pass,
+    Warn,
+    Fail,
+    /// It did not start; `skipped_by` names the rule that skipped it.
+    Skipped,
+    /// No selected check belongs to it.
+    Empty,
+}
+
+/// One declared stage on the report (RFC-6 §3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageEntry {
+    pub name: String,
+    pub status: StageStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_by: Option<String>,
+    /// From its first check's start to its last check's end; absent when it did not start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    pub checks: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -356,6 +385,9 @@ pub struct Report {
         deserialize_with = "present"
     )]
     pub risk: Option<Option<Risk>>,
+    /// Every declared stage, in order; absent when the config declares none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stages: Option<Vec<StageEntry>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -526,6 +558,7 @@ impl Report {
             next_action_inputs: Vec::new(),
             receipt: context.receipt,
             risk: None,
+            stages: None,
             error_kinds: error.as_ref().map(|e| e.kinds.clone()),
             error: error.map(|e| e.message),
         }
