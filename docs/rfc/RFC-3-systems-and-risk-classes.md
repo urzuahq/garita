@@ -152,10 +152,11 @@ checks:
   or was killed at its timeout is a failure for that class, as if its `on_crash` were `fail`
   (RFC-1 §1). An error or a timeout never leaves a requirement met.
 - **A required check that examined nothing fails.** A check that a class requires and that ran but
-  examined nothing is a failure for that class, not a pass. The check's entry in the report carries
-  `examined`, one count per unit (`files`, `tests`, `packages`); a check examined nothing when
-  that object is empty or every count in it is 0. Amended 2026-11-29, decision 349: the
-  maintainer's answer "yes, fail it".
+  examined nothing is a failure for that class, not a pass. A check examined nothing when it carries
+  a `no-op` finding, because its tool reported examining none of its inputs (RFC-1, "No silent
+  no-ops"). An empty `examined` from an adapter that reports no count, such as the exit-code adapter
+  for a plain command, is not a no-op. Amended 2026-11-29, decision 349: the maintainer's answer
+  "yes, fail it".
 - **A `no-input` skip counts as met only when the merge base selects no files.** A required check
   that was skipped with a `no-input` finding counts as met when the merge base's own definition of
   the check, the one the class requires, selected no files for the change. A skip caused by the
