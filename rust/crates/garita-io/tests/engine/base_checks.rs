@@ -520,3 +520,35 @@ fn garita_risk_and_run_list_the_same_required_checks() {
     assert_eq!((read.met, read.reached), (None, None));
     assert_eq!(met(&ran), Some(true));
 }
+
+const OBSERVED: &str = "risk:\n  enforce: false\n  classes:\n    - { name: core }\n";
+
+/// `main` observes its class and requires `gate`, which the `feature` branch makes kill itself.
+fn observed_crash() -> Repo {
+    let repo = Repo::new();
+    repo.config(&format!(
+        "schema_version: 1\n{OBSERVED}on_crash: warn\nchecks:\n  gate:\n    run: sh gate.sh\n    on: [ci]\n"
+    ));
+    repo.write("gate.sh", "exit 1\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("gate.sh", "kill -9 $$\n");
+    repo.commit_all("head");
+    repo
+}
+
+#[test]
+fn with_enforce_false_a_required_crash_does_not_fail_the_run() {
+    let out = observed_crash().run_at(Trigger::Ci);
+    assert_eq!(finding(&out.report, "crash").severity, Severity::Warning);
+    assert_eq!(check(&out.report, "gate").status, CheckStatus::Warn);
+    assert_eq!(out.report.exit_code(), 0);
+}
+
+#[test]
+fn with_enforce_false_a_required_crash_leaves_the_class_unmet() {
+    let repo = observed_crash();
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(met(&out.report), Some(false));
+    assert_eq!(repo.receipt_of(&out.report).report.risk, out.report.risk);
+}
