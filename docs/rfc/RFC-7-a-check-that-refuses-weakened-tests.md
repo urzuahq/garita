@@ -97,12 +97,14 @@ risk:
   so matching is linear in the line. A pattern that does not compile is a configuration error with
   the path of its key.
 - **Only pure builtins may escalate.** A pure builtin reads git objects and the configuration,
-  runs no configured command and writes nothing. `test-weakening` is pure. `clean-tree` reads the
+  runs no program but git, with the settings of §3, and writes nothing. `test-weakening` is pure. `clean-tree` reads the
   working tree and RFC-8's `regenerated` runs a generator, so neither may appear in `escalate`; a
   rule naming one is a configuration error.
 
-A `test-weakening` entry may also appear in `checks`, with the same keys, to show the findings in
-the check list at a trigger. That entry decides nothing about the class. Its `on`, `stage`,
+A `test-weakening` entry may also appear in `checks`, with the escalation's keys except `timeout`,
+to show the findings in the check list at a trigger. There is no per-check `timeout` key (RFC-8 §1
+says the same of `regenerated`): as a check it times out as RFC-1 §4 says. That entry decides
+nothing about the class. Its `on`, `stage`,
 `budget`, `min_severity` and `advisory` apply to the report entry only.
 
 ### 2. The escalation pass
@@ -126,11 +128,14 @@ class has to be recomputed after a stage. Nothing in the head's configuration re
 | Gets the check demoted, or runs `garita run <other-check>` | Nothing: the pass is not a check, so demotion and named runs do not select it. It runs whenever a class is judged, including under `garita risk` |
 | Makes the pass crash or run past its timeout | It escalates, with `test-weakening/unavailable` |
 
-**When the pass cannot run**, for any reason (no merge base, a git command that fails, the timeout,
-a panic inside garita), it reports `test-weakening/unavailable` at `warning` and escalates as if it
-had found a weakening. garita fails closed on routing where it cannot judge. When the merge base's
-policy itself cannot be read, RFC-3 §3's way back applies: the change has no class and needs a
-person.
+**When there is no merge base, or its policy cannot be read,** no pass runs. `risk::judge`
+returns before reading any `escalate` entry: the change has no class and needs a person
+(`risk-unreadable`) when the head declares a policy, and there is no policy when it does not. That
+is RFC-3 §3's way back, unchanged.
+
+**When the pass fails after the policy is read** (a git command that fails, a blob that cannot be
+read, the timeout, a panic inside garita), it reports `test-weakening/unavailable` and escalates as
+if it had found a weakening. garita fails closed on routing where it cannot judge.
 
 ### 3. What it reads and the defaults
 
@@ -150,8 +155,17 @@ over the files whose old or new path matches `tests` or `expected`, so an extern
 text conversion configured in the repository cannot change what the pass sees. It first runs
 `git diff --numstat --no-renames --no-ext-diff --no-textconv` over the same files; a file git
 reports as binary, by its content or by an attribute, gets `test-weakening/binary-changed`. A test
-file changed in a form the pass cannot read is treated as weakened. RFC-9 protects `.gitattributes`
-so that a change cannot mark a test file binary unseen.
+file changed in a form the pass cannot read is treated as weakened.
+
+Attributes come from the working tree's `.gitattributes` files, `$GIT_DIR/info/attributes` and
+`core.attributesFile`, not from the commits being compared. They can only escalate: a `-diff` or
+`binary` attribute makes the file show as binary, which is `binary-changed`, and `--text` reads a
+text file's content whatever its attributes say.
+
+Every git command the pass runs adds `-c core.fsmonitor=false` to the settings `git::command`
+already passes (`git.rs:41-64`), so git starts no filesystem monitor; `--no-ext-diff` and
+`--no-textconv` turn off diff drivers and text conversion, and `--no-pager` the pager. The pass
+reads git objects and runs no other program.
 
 - **No rename detection.** A renamed test file shows as a deleted file and an added one. The
   deletion is reported, so a test dropped on the way through a rename is not hidden by it.
@@ -166,7 +180,8 @@ and the repository's own `skip_markers` and `assertions`, which apply to every f
 **The default patterns**, as regular expressions:
 
 - Rust
-  - test definitions: `^\s*#\[(tokio::)?test\b`, counted per file (the attribute line has no name);
+  - test definitions: `^\s*#\[(tokio::)?test\b`; every removed one is a deleted test (the attribute
+    line has no name, so it cannot be paired with an added one);
   - skip markers: `#\[ignore\b`, `#\[cfg_attr\(.*\bignore\b`, and `\b(todo|unimplemented)!\s*\(`
     added to a test file;
   - assertions: `\b(debug_)?assert(_eq|_ne|_matches)?!\s*\(`.
@@ -186,12 +201,15 @@ body turns the test into one that fails or is ignored by design.
 
 ### 4. What it reports
 
-Each finding is at `warning`, with `file`, and `line` on the merge base's side where there is one:
+Each finding is at `info`, with `file`, and `line` on the merge base's side where there is one. The
+finding does not change the run's status: what it changes is the class (§5), and the class decides
+what the change needs. So `garita risk` still answers `pass` with the class, as RFC-3 §6 says, and
+`garita run`'s status comes from its checks:
 
 | Rule | Raised when |
 |---|---|
 | `test-weakening/deleted-file` | A file matching `tests` or `expected` is deleted |
-| `test-weakening/deleted-test` | A test definition is removed and not added back under the same name in the same file; for Rust, each test attribute short of the number removed |
+| `test-weakening/deleted-test` | A JavaScript or Python test definition is removed and not added back under the same name in the same file; every removed Rust test attribute line |
 | `test-weakening/skip-added` | An added line matches a skip marker |
 | `test-weakening/assertion-removed` | A removed line matches an assertion pattern, or any line is removed from a file matching `expected` |
 | `test-weakening/binary-changed` | A file matching `tests` or `expected` changed and git reports it as binary |
@@ -202,7 +220,19 @@ a removed line and an added one, and the added one may assert less. The message 
 line.
 
 The findings are run findings (RFC-1 §5) with no `check`, unless a `test-weakening` check in
-`checks` also ran, in which case its entry carries the same findings.
+`checks` also ran, in which case its entry carries the same findings. Counting removed Rust
+attributes, not the net, means a deleted test is reported even when an unrelated test is added in
+the same file; a test moved within a file is reported too, and a person sees that it moved.
+
+This needs new plumbing: `risk::read`, behind `garita risk`, builds its report with
+`Report::from_run` from at most one finding today (`judged.finding`, an `Option`). `Judged` carries
+a list of findings instead.
+
+**Rust tests inside source files.** A `#[cfg(test)]` module in a source file (`risk.rs:171` is one)
+is not matched by the example's `tests` globs. A repository that keeps its unit tests inline adds
+`src/**/*.rs` to `tests`, and the pass then reads the whole file: a removed `assert!` in non-test
+code is reported too. The pass does not find the `#[cfg(test)]` region, since a line diff does not
+carry the lines that open it; that is an open question.
 
 ### 5. The class
 
@@ -253,7 +283,7 @@ is `builtin: <name>`, as `declared_command` already writes it. Today `BUILTIN_FO
 builtin gains the keys this record and RFC-8 give it, and only those.
 
 `garita risk` is declared safe (RFC-3 §6). It runs the escalation pass, which only pure builtins can
-be in, so it still runs no configured command and writes nothing.
+be in. The pass runs git with the settings above and no other program, and writes nothing.
 
 ## Phases
 
@@ -275,7 +305,9 @@ be in, so it still runs no configured command and writes nothing.
 2. **Moving a test between files.** A test moved from one file to another is a deletion in one and
    an addition in the other. Should a definition removed from one file and added under the same
    name in another be quiet?
-3. **An escalation per rule.** Should a skip marker and an edited golden file escalate to different
+3. **Inline test modules.** Should the pass find a Rust file's `#[cfg(test)]` region by reading the
+   whole file at both commits, so only test code is read when `tests` names source files?
+4. **An escalation per rule.** Should a skip marker and an edited golden file escalate to different
    classes in the template RFC-9 proposes?
 
 ## Non-goals
@@ -291,6 +323,6 @@ be in, so it still runs no configured command and writes nothing.
 - RFC-3 §2 (System 0), §3 (the policy read from the merge base, protected paths, the way back) and
   §6 (the `risk` key, `matched_by`, `garita risk`).
 - RFC-8: `regenerated`, which is not pure and so cannot escalate.
-- RFC-9: the template whose classes an escalation names, and the protected `.gitattributes`.
+- RFC-9: the template whose classes an escalation names.
 - `rust/crates/garita-io/src/engine/session.rs`, `engine/risk.rs` and `git.rs`
   (`touched_since`): where the class is judged today, and on which tree.
