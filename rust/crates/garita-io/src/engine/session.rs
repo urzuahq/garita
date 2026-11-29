@@ -123,15 +123,10 @@ impl<'a> Session<'a> {
         self.risk = judged.risk;
         self.risk_findings.extend(judged.finding);
         self.base = judged.base;
-        if let Some(base) = &self.base {
-            let trigger = self.request.trigger;
-            let edited = checks::from_base(&self.loaded.config, base, trigger);
-            self.risk_findings.extend(edited);
-        }
         if let Some(error) = requires_error(&self.loaded.config, &self.request.version) {
             return self.finish(None, Vec::new(), Some(RunError::config(error)));
         }
-        let mut scope = match scope::resolve(&self.root, &self.loaded.config, self.request) {
+        let mut scope = match scope::resolve(&self.root, self.policy(), self.request) {
             Ok(scope) => scope,
             Err(error) => return self.finish(None, Vec::new(), Some(error)),
         };
@@ -161,6 +156,12 @@ impl<'a> Session<'a> {
         let unknown = unknown_error(&picks);
         let results = self.results(&picks, &scope);
         self.finish(Some(&scope), results, unknown)
+    }
+
+    /// The config whose trigger settings the run uses: the merge base's when its policy is
+    /// readable, so a change cannot narrow the scope or drop the budget its required checks get.
+    fn policy(&self) -> &Config {
+        self.base.as_ref().unwrap_or(&self.loaded.config)
     }
 
     fn checks(&self) -> Checks<'_> {
@@ -285,6 +286,11 @@ impl<'a> Session<'a> {
     ) -> Outcome {
         record::attach_output(&self.root, &mut results);
         let mut findings: Vec<Finding> = self.risk_findings.clone();
+        if let Some(base) = &self.base {
+            let ran = |name: &str| results.iter().any(|r| r.entry.name == name);
+            let trigger = self.request.trigger;
+            findings.extend(checks::from_base(&self.loaded.config, base, trigger, ran));
+        }
         findings.extend(scope.map(|s| s.findings.clone()).unwrap_or_default());
         findings.extend(results.iter().flat_map(|r| r.findings.iter().cloned()));
         findings.extend(self.trigger_budget());
@@ -322,7 +328,7 @@ impl<'a> Session<'a> {
             dirty: self.dirty,
             config_hash: self.loaded.hash.as_str(),
             version: &self.request.version,
-            scope: scope.map_or(self.loaded.config.trigger(trigger).scope, |s| s.kind),
+            scope: scope.map_or(self.policy().trigger(trigger).scope, |s| s.kind),
         };
         let receipt = record::receipt(&facts, &results, &report);
         match receipts::write(&self.root, &receipt) {
@@ -347,10 +353,10 @@ impl<'a> Session<'a> {
 
     fn trigger_budget(&self) -> Option<Finding> {
         let trigger = self.request.trigger;
-        let budget = self.loaded.config.trigger(trigger).budget?.duration;
+        let budget = self.policy().trigger(trigger).budget?.duration;
         let took = self.timer.elapsed();
         (took > budget).then(|| {
-            let severity = match self.loaded.config.budgets.on_exceed {
+            let severity = match self.policy().budgets.on_exceed {
                 OnExceed::Fail => Severity::Error,
                 OnExceed::Warn | OnExceed::Demote => Severity::Warning,
             };
@@ -382,16 +388,24 @@ fn unknown_error(picks: &[Pick<'_>]) -> Option<RunError> {
     Some(RunError::usage(message))
 }
 
-/// The checks that ran and the class counts; every one is System 0 until a check can declare a
-/// system.
+/// The checks the class counts, each with its status when it ran: every one the merge base
+/// requires, else every check that ran and is not advisory. Every one is System 0 until a check
+/// can declare a system.
 fn required(checks: &Checks<'_>, entries: &[CheckEntry]) -> Vec<RequiredCheck> {
-    entries
-        .iter()
-        .filter(|e| checks.is_required(&e.name))
-        .map(|e| RequiredCheck {
-            check: e.name.clone(),
+    let names: Vec<&str> = match checks.required_names() {
+        Some(names) => names.to_vec(),
+        None => entries
+            .iter()
+            .filter(|e| !checks.find(&e.name).is_some_and(|o| o.check.advisory))
+            .map(|e| e.name.as_str())
+            .collect(),
+    };
+    names
+        .into_iter()
+        .map(|name| RequiredCheck {
+            check: name.to_string(),
             system: 0,
-            status: Some(e.status),
+            status: entries.iter().find(|e| e.name == name).map(|e| e.status),
         })
         .collect()
 }

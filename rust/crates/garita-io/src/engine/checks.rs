@@ -69,13 +69,9 @@ impl<'a> Checks<'a> {
         self.iter().find(|o| o.check.name == name)
     }
 
-    /// Whether a check that ran counts toward the class: one the merge base requires, else one
-    /// that is not advisory.
-    pub fn is_required(&self, name: &str) -> bool {
-        match &self.required {
-            Some(names) => names.contains(&name),
-            None => !self.find(name).is_some_and(|o| o.check.advisory),
-        }
+    /// The names the merge base requires at the trigger; `None` without a readable base policy.
+    pub fn required_names(&self) -> Option<&[&'a str]> {
+        self.required.as_deref()
     }
 }
 
@@ -96,10 +92,16 @@ pub fn required_by(config: &Config, trigger: Trigger) -> impl Iterator<Item = &C
 }
 
 /// A finding for each check the merge base requires at `trigger` that the head drops or defines
-/// otherwise, counting the top-level keys a check inherits.
-pub fn from_base(head: &Config, base: &Config, trigger: Trigger) -> Vec<Finding> {
+/// otherwise, counting the top-level keys a check inherits; only for checks `used` says were.
+pub fn from_base(
+    head: &Config,
+    base: &Config,
+    trigger: Trigger,
+    used: impl Fn(&str) -> bool,
+) -> Vec<Finding> {
     let path = config_file::PATH;
     required_by(base, trigger)
+        .filter(|b| used(&b.name))
         .filter_map(|b| {
             let edit = match head.check(&b.name) {
                 None => "removes it from",
@@ -124,6 +126,8 @@ pub fn from_base(head: &Config, base: &Config, trigger: Trigger) -> Vec<Finding>
 
 fn same(head: &Config, h: &Check, base: &Config, b: &Check, trigger: Trigger) -> bool {
     h == b
+        && head.trigger(trigger) == base.trigger(trigger)
+        && head.budgets.on_exceed == base.budgets.on_exceed
         && head.on_exceed(h) == base.on_exceed(b)
         && head.on_crash == base.on_crash
         && head.timeout(h, trigger) == base.timeout(b, trigger)

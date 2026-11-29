@@ -42,7 +42,9 @@ pub(crate) fn read(dir: &Path, version: &str, base: Option<&str>) -> Report {
     let judged = judge(&root, base, false, loaded.config.risk.is_some());
     let mut findings: Vec<Finding> = judged.finding.into_iter().collect();
     if let Some(base) = &judged.base {
-        findings.extend(checks::from_base(&loaded.config, base, Trigger::Ci));
+        findings.extend(checks::from_base(&loaded.config, base, Trigger::Ci, |_| {
+            true
+        }));
     }
     let required = required_at_ci(judged.base.as_ref().unwrap_or(&loaded.config));
     let mut report = Report::from_run(context, Vec::new(), findings, None);
@@ -87,8 +89,8 @@ impl Judged {
 }
 
 /// Matches the change against the policy at its merge base with `base` (chosen as the `changed`
-/// scope chooses it). `staged` judges the index rather than HEAD, against HEAD when no base ref
-/// is found, since a staged change cannot alter HEAD's policy. Without a merge base the class is
+/// scope chooses it). `staged` judges the index rather than HEAD, against the merge base, or HEAD
+/// when there is no base ref, since a staged change cannot alter HEAD's policy. Without a merge base the class is
 /// unreadable when the head declares a policy, and there is no policy when it does not.
 pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool, head_declares: bool) -> Judged {
     let found = scope::merge_base(root, base).and_then(|found| match found {

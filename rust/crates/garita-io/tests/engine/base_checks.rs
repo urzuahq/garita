@@ -1,6 +1,6 @@
 use garita_core::report::{CheckStatus, Report, RequiredCheck, RiskSource, RunStatus, Trigger};
 
-use crate::support::{Repo, check, finding, run_rules};
+use crate::support::{Repo, check, finding, rules, run_rules};
 
 const POLICY: &str = "risk:\n  classes:\n    - { name: core }\n";
 const FROM_BASE: &str = "risk/check-from-base";
@@ -215,7 +215,7 @@ fn a_check_only_on_the_head_runs_but_is_not_required() {
 
 #[test]
 fn an_unchanged_required_check_gets_no_finding() {
-    let repo = branched(base_gate, |r| format!("{}# same checks\n", base_gate(r)));
+    let repo = branched(base_gate, base_gate_again);
     let out = repo.run_at(Trigger::Ci);
     assert_eq!(names(&out.report), ["ok", "gate"]);
     assert!(!run_rules(&out.report).contains(&FROM_BASE));
@@ -248,11 +248,12 @@ fn a_named_run_uses_the_base_definition_of_a_required_check() {
     });
     let out = repo.run_named(Trigger::Ci, &["gate"]);
     assert_eq!(check(&out.report, "gate").status, CheckStatus::Fail);
-    assert_eq!(names(&out.report), ["gate"]);
+    assert_eq!(names(&out.report), ["ok", "gate"]);
+    assert_eq!(met(&out.report), Some(false));
 }
 
 #[test]
-fn at_commit_a_staged_edit_to_a_required_check_runs_as_the_last_commit_defines_it() {
+fn at_commit_without_a_base_ref_a_staged_edit_to_a_required_check_runs_as_head_defines_it() {
     let repo = Repo::new();
     let fail = repo.tool("fail", "exit 1");
     let ok = repo.tool("ok", "exit 0");
@@ -268,4 +269,140 @@ fn at_commit_a_staged_edit_to_a_required_check_runs_as_the_last_commit_defines_i
     assert_eq!(check(&out.report, "gate").status, CheckStatus::Fail);
     assert_eq!(names(&out.report), ["ok", "gate"]);
     assert!(run_rules(&out.report).contains(&FROM_BASE));
+}
+
+#[test]
+fn at_commit_on_a_branch_a_committed_edit_does_not_define_a_required_check() {
+    let repo = branched(
+        |r| {
+            config(
+                r,
+                POLICY,
+                &failing_gate(r).replace("on: [ci]", "on: [commit]"),
+            )
+        },
+        |r| config(r, POLICY, ""),
+    );
+    repo.write("src/b.rs", "b\n");
+    repo.stage(&["src/b.rs"]);
+    let out = repo.run();
+    assert_eq!(check(&out.report, "gate").status, CheckStatus::Fail);
+    assert_eq!(met(&out.report), Some(false));
+}
+
+#[test]
+fn a_named_run_that_leaves_out_a_required_check_has_no_answer() {
+    let repo = branched(base_gate, base_gate_again);
+    let out = repo.run_named(Trigger::Ci, &["ok"]);
+    let risk = out.report.risk.clone().unwrap().unwrap();
+    let gate = risk.required.iter().find(|r| r.check == "gate").unwrap();
+    assert_eq!(gate.status, None);
+    assert_eq!((risk.met, risk.reached), (None, None));
+}
+
+#[test]
+fn a_named_run_with_an_unknown_name_has_no_answer() {
+    let repo = branched(base_gate, |r| config(r, POLICY, ""));
+    let out = repo.run_named(Trigger::Ci, &["ok", "nope"]);
+    assert_eq!(out.report.status, RunStatus::NotRun);
+    assert_eq!(names(&out.report), ["ok", "gate"]);
+    assert_eq!(met(&out.report), None);
+}
+
+#[test]
+fn a_failed_required_check_leaves_the_class_unmet_though_another_did_not_run() {
+    let repo = branched(base_gate, |r| {
+        config(
+            r,
+            POLICY,
+            &format!("{}    advisory: true\n", failing_gate(r)),
+        )
+    });
+    let out = repo.run_named(Trigger::Ci, &["gate"]);
+    assert_eq!(check(&out.report, "gate").status, CheckStatus::Fail);
+    assert_eq!(met(&out.report), Some(false));
+}
+
+#[test]
+fn a_run_that_stops_before_any_check_has_no_answer_and_no_base_finding() {
+    let repo = branched(base_gate, |r| {
+        config(r, &format!("requires: '>=99.0.0'\n{POLICY}"), "")
+    });
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(out.report.status, RunStatus::NotRun);
+    assert_eq!(names(&out.report), ["ok", "gate"]);
+    assert_eq!(met(&out.report), None);
+    assert!(!run_rules(&out.report).contains(&FROM_BASE));
+}
+
+/// A `gate` over `src/**` that fails only when it is given `src/b.rs`, which the change leaves.
+fn cross_file(repo: &Repo, top: &str) -> String {
+    let lint = repo.tool(
+        "lint",
+        "for f in \"$@\"; do [ \"$f\" = src/b.rs ] && exit 1; done; exit 0",
+    );
+    let gate = format!("  gate:\n    run: {lint} {{files}}\n    globs: ['src/**']\n    on: [ci]\n");
+    config(repo, &format!("{top}{POLICY}"), &gate)
+}
+
+#[test]
+fn a_head_that_narrows_the_trigger_scope_does_not_narrow_a_required_check() {
+    let repo = Repo::new();
+    repo.config(&cross_file(&repo, ""));
+    repo.write("src/a.rs", "a\n");
+    repo.write("src/b.rs", "uses a\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.config(&cross_file(&repo, "triggers:\n  ci: { scope: changed }\n"));
+    repo.write("src/a.rs", "a2\n");
+    repo.commit_all("head");
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(check(&out.report, "gate").status, CheckStatus::Fail);
+    assert_eq!(met(&out.report), Some(false));
+    assert!(run_rules(&out.report).contains(&FROM_BASE));
+}
+
+#[test]
+fn a_partitioned_required_check_with_no_directory_left_is_skipped_not_passed() {
+    let repo = Repo::new();
+    let fail = repo.tool("fail", "exit 1");
+    let gate = format!(
+        "  gate:\n    run: {fail}\n    on: [ci]\n    partition: {{ by: dir, roots: ['packages/*'] }}\n"
+    );
+    repo.config(&config(&repo, POLICY, &gate));
+    repo.write("packages/a/x.rs", "x\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.git(&["mv", "packages", "pkgs"]);
+    repo.commit_all("move");
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(check(&out.report, "gate").status, CheckStatus::Skipped);
+    assert_eq!(rules(&out.report, "gate"), ["no-input"]);
+    assert_eq!(met(&out.report), Some(false));
+}
+
+/// A `slow` check at `ci`, with `trigger` as the `ci` trigger's settings.
+fn slow_trigger(repo: &Repo, trigger: &str) -> String {
+    let tool = repo.tool("slow", "sleep 0.3");
+    let top = format!("{POLICY}budgets: {{ on_exceed: fail }}\ntriggers:\n  ci: {{ {trigger} }}\n");
+    config(
+        repo,
+        &top,
+        &format!("  slow:\n    run: {tool}\n    on: [ci]\n"),
+    )
+}
+
+#[test]
+fn a_head_that_drops_the_trigger_budget_is_held_to_the_base_one() {
+    let repo = branched(
+        |r| slow_trigger(r, "budget: { duration: 50ms }"),
+        |r| slow_trigger(r, "scope: all"),
+    );
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(out.report.status, RunStatus::Fail);
+    assert!(run_rules(&out.report).contains(&"budget"));
+}
+
+fn base_gate_again(repo: &Repo) -> String {
+    format!("{}# same checks\n", base_gate(repo))
 }
