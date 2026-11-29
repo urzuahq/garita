@@ -1,0 +1,265 @@
+use garita_core::report::{CheckStatus, Report, RequiredCheck, RiskSource, RunStatus, Trigger};
+
+use crate::support::{Repo, check, finding, run_rules};
+
+const POLICY: &str = "risk:\n  classes:\n    - { name: core }\n";
+const FROM_BASE: &str = "risk/check-from-base";
+
+/// A config with `top` before `checks`, an `ok` check that passes and `rest` after it.
+fn config(repo: &Repo, top: &str, rest: &str) -> String {
+    let ok = repo.tool("ok", "exit 0");
+    format!("schema_version: 1\n{top}checks:\n  ok:\n    run: {ok}\n{rest}")
+}
+
+/// A required `gate` that fails at `ci`, as `main` defines it.
+fn failing_gate(repo: &Repo) -> String {
+    let fail = repo.tool("fail", "exit 1");
+    format!("  gate:\n    run: {fail}\n    on: [ci]\n")
+}
+
+/// `main` holds `base`; the checked-out `feature` branch holds `head`, committed.
+fn branched(base: impl Fn(&Repo) -> String, head: impl Fn(&Repo) -> String) -> Repo {
+    let repo = Repo::new();
+    repo.config(&base(&repo));
+    repo.write("README.md", "r\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.config(&head(&repo));
+    repo.commit_all("head");
+    repo
+}
+
+fn base_gate(repo: &Repo) -> String {
+    config(repo, POLICY, &failing_gate(repo))
+}
+
+fn names(report: &Report) -> Vec<&str> {
+    let risk = report.risk.as_ref().unwrap().as_ref().unwrap();
+    risk.required.iter().map(|r| r.check.as_str()).collect()
+}
+
+fn met(report: &Report) -> Option<bool> {
+    report.risk.clone().unwrap().unwrap().met
+}
+
+/// The gate failed as `main` defines it, is required, and a finding says the head's was not used.
+fn assert_base_gate_ran(report: &Report) {
+    assert_eq!(
+        check(report, "gate").status,
+        CheckStatus::Fail,
+        "{report:#?}"
+    );
+    assert_eq!(names(report), ["ok", "gate"]);
+    assert_eq!(met(report), Some(false));
+    assert_eq!(report.status, RunStatus::Fail);
+    let f = finding(report, FROM_BASE);
+    assert!(f.message.contains("`gate`"), "{}", f.message);
+    assert_eq!(f.file.as_deref(), Some(".garita/config.yaml"));
+}
+
+#[test]
+fn a_required_check_the_head_drops_still_runs_and_leaves_the_class_unmet() {
+    let repo = branched(base_gate, |r| config(r, POLICY, ""));
+    let out = repo.run_at(Trigger::Ci);
+    assert_base_gate_ran(&out.report);
+}
+
+#[test]
+fn garita_risk_lists_a_required_check_the_head_drops() {
+    let repo = branched(base_gate, |r| config(r, POLICY, ""));
+    let report = garita_io::engine::risk(&repo.root(), "0.1.0", None);
+    let risk = report.risk.unwrap().unwrap();
+    let gate = RequiredCheck {
+        check: "gate".into(),
+        system: 0,
+        status: None,
+    };
+    assert!(risk.required.contains(&gate), "{risk:?}");
+    assert_eq!(risk.met, None);
+}
+
+#[test]
+fn a_required_check_whose_command_always_passes_on_the_head_runs_as_the_base_defines_it() {
+    let repo = branched(base_gate, |r| {
+        let ok = r.tool("ok", "exit 0");
+        config(
+            r,
+            POLICY,
+            &format!("  gate:\n    run: {ok}\n    on: [ci]\n"),
+        )
+    });
+    assert_base_gate_ran(&repo.run_at(Trigger::Ci).report);
+}
+
+#[test]
+fn a_required_check_made_advisory_on_the_head_is_still_required() {
+    let repo = branched(base_gate, |r| {
+        config(
+            r,
+            POLICY,
+            &format!("{}    advisory: true\n", failing_gate(r)),
+        )
+    });
+    assert_base_gate_ran(&repo.run_at(Trigger::Ci).report);
+}
+
+#[test]
+fn a_required_check_the_head_takes_off_ci_still_runs_at_ci() {
+    let repo = branched(base_gate, |r| {
+        let gate = failing_gate(r).replace("on: [ci]", "on: [commit]");
+        config(r, POLICY, &gate)
+    });
+    assert_base_gate_ran(&repo.run_at(Trigger::Ci).report);
+}
+
+/// Two warnings from oxlint, which a `min_severity` of `error` drops.
+fn warning_lint(repo: &Repo, floor: &str) -> String {
+    let diag = |rule: &str| {
+        format!(
+            "{{\"message\":\"m\",\"code\":\"eslint({rule})\",\"severity\":\"warning\",\
+             \"filename\":\"a.ts\",\"labels\":[{{\"span\":{{\"line\":1,\"column\":1}}}}]}}"
+        )
+    };
+    let report = format!(
+        "{{\"diagnostics\":[{},{}],\"number_of_files\":1}}",
+        diag("eqeqeq"),
+        diag("no-var")
+    );
+    let tool = repo.tool("oxlint", &format!("printf '%s' '{report}'\nexit 0"));
+    let lint = format!("  lint:\n    run: {tool}\n    parser: oxlint\n    on: [ci]\n{floor}");
+    config(repo, POLICY, &lint)
+}
+
+#[test]
+fn a_required_check_whose_min_severity_the_head_raises_keeps_the_base_floor() {
+    let repo = branched(
+        |r| warning_lint(r, ""),
+        |r| warning_lint(r, "    min_severity: error\n"),
+    );
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(check(&out.report, "lint").status, CheckStatus::Warn);
+    assert!(check(&out.report, "lint").suppressed.is_empty());
+    assert!(run_rules(&out.report).contains(&FROM_BASE));
+}
+
+/// A `slow` check over its budget, which `budgets.on_exceed` makes an error or a warning.
+fn slow(repo: &Repo, on_exceed: &str) -> String {
+    let tool = repo.tool("slow", "sleep 0.3");
+    let top = format!("{POLICY}budgets: {{ on_exceed: {on_exceed} }}\n");
+    let rest = format!("  slow:\n    run: {tool}\n    budget: {{ duration: 50ms }}\n");
+    config(repo, &top, &rest)
+}
+
+#[test]
+fn a_required_check_keeps_the_top_level_keys_it_inherits_from_the_base() {
+    let repo = branched(|r| slow(r, "fail"), |r| slow(r, "warn"));
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(check(&out.report, "slow").status, CheckStatus::Fail);
+    assert_eq!(met(&out.report), Some(false));
+    let f = finding(&out.report, FROM_BASE);
+    assert!(f.message.contains("`slow`"), "{}", f.message);
+}
+
+#[test]
+fn without_a_policy_at_the_base_the_head_checks_run() {
+    let repo = branched(
+        |r| config(r, "", &failing_gate(r)),
+        |r| config(r, POLICY, ""),
+    );
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(out.report.status, RunStatus::Pass);
+    assert_eq!(out.report.risk, Some(None));
+    assert!(out.report.checks.iter().all(|c| c.name != "gate"));
+    assert!(!run_rules(&out.report).contains(&FROM_BASE));
+}
+
+#[test]
+fn with_an_unreadable_base_policy_the_head_checks_run() {
+    let broken = "risk:\n  classes: [{ name: core, requires: 1 }]\n";
+    let repo = branched(
+        |r| config(r, broken, &failing_gate(r)),
+        |r| config(r, POLICY, ""),
+    );
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(out.report.status, RunStatus::Pass);
+    let risk = out.report.risk.clone().unwrap().unwrap();
+    assert_eq!(
+        (risk.source, risk.class),
+        (RiskSource::BaseUnreadable, None)
+    );
+    assert!(out.report.checks.iter().all(|c| c.name != "gate"));
+    assert!(!run_rules(&out.report).contains(&FROM_BASE));
+}
+
+#[test]
+fn a_check_only_on_the_head_runs_but_is_not_required() {
+    let repo = branched(
+        |r| config(r, POLICY, ""),
+        |r| {
+            let fail = r.tool("fail", "exit 1");
+            config(r, POLICY, &format!("  extra:\n    run: {fail}\n"))
+        },
+    );
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(check(&out.report, "extra").status, CheckStatus::Fail);
+    assert_eq!(names(&out.report), ["ok"]);
+    assert_eq!(met(&out.report), Some(true));
+    assert!(!run_rules(&out.report).contains(&FROM_BASE));
+}
+
+#[test]
+fn an_unchanged_required_check_gets_no_finding() {
+    let repo = branched(base_gate, |r| format!("{}# same checks\n", base_gate(r)));
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(names(&out.report), ["ok", "gate"]);
+    assert!(!run_rules(&out.report).contains(&FROM_BASE));
+}
+
+#[test]
+fn a_required_check_renamed_on_the_head_is_required_by_its_base_name() {
+    let repo = branched(base_gate, |r| {
+        let ok = r.tool("ok", "exit 0");
+        config(
+            r,
+            POLICY,
+            &format!("  renamed:\n    run: {ok}\n    on: [ci]\n"),
+        )
+    });
+    let out = repo.run_at(Trigger::Ci);
+    assert_base_gate_ran(&out.report);
+    assert_eq!(check(&out.report, "renamed").status, CheckStatus::Pass);
+}
+
+#[test]
+fn a_named_run_uses_the_base_definition_of_a_required_check() {
+    let repo = branched(base_gate, |r| {
+        let ok = r.tool("ok", "exit 0");
+        config(
+            r,
+            POLICY,
+            &format!("  gate:\n    run: {ok}\n    on: [ci]\n"),
+        )
+    });
+    let out = repo.run_named(Trigger::Ci, &["gate"]);
+    assert_eq!(check(&out.report, "gate").status, CheckStatus::Fail);
+    assert_eq!(names(&out.report), ["gate"]);
+}
+
+#[test]
+fn at_commit_a_staged_edit_to_a_required_check_runs_as_the_last_commit_defines_it() {
+    let repo = Repo::new();
+    let fail = repo.tool("fail", "exit 1");
+    let ok = repo.tool("ok", "exit 0");
+    repo.config(&config(
+        &repo,
+        POLICY,
+        &format!("  gate:\n    run: {fail}\n"),
+    ));
+    repo.commit_all("base");
+    repo.config(&config(&repo, POLICY, &format!("  gate:\n    run: {ok}\n")));
+    repo.stage(&[".garita/config.yaml"]);
+    let out = repo.run();
+    assert_eq!(check(&out.report, "gate").status, CheckStatus::Fail);
+    assert_eq!(names(&out.report), ["ok", "gate"]);
+    assert!(run_rules(&out.report).contains(&FROM_BASE));
+}
