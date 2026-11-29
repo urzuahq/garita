@@ -132,10 +132,12 @@ checks:
   path as well as its new one, so moving a file out of a critical directory is a critical change.
 - **An unmatched path gets `default`.** `default` names a declared class; when it is omitted, an
   unmatched path gets the highest class. A path no rule names is never the cheapest case by accident.
-- **Protected paths are the highest class by construction.** `.garita/**` and the forge's CI
-  workflow files (`.github/workflows/**`) match the highest declared class whatever `match` says,
-  since a change to either can change the gate itself. `protected` adds paths to that set; nothing
-  removes one.
+- **Protected paths are the highest class by construction.** `.garita/**`, the forge's CI
+  workflow files (`.github/workflows/**`) and TLA+ and Quint specs (`**/*.[tT][lL][aA]`,
+  `**/*.[qQ][nN][tT]`, added by RFC-9 §2 on the maintainer's decision 344 of 2026-11-29) match the
+  highest declared class whatever `match` says, since a change to the first two can change the gate
+  itself, and a change to a spec changes what its checks are held to. `protected` adds paths to
+  that set; nothing removes one.
 - **One policy.** The `risk` section of `.garita/config.yaml` is the only policy. No file in a
   subdirectory can add to it or ask for less.
 - **The policy is read from the merge base.** A change cannot lower its own class: the `risk` section
@@ -341,6 +343,8 @@ Decided by the maintainer on 2026-11-26, answering this record's proposed amendm
 - **The amendment is written and brought for acceptance.**
 - **An omitted `default` gives an unmatched path the highest class.**
 - **The built-in protected set is `.garita/**` and the CI workflow files**, "fine for now".
+  On 2026-11-29 the maintainer's decision 344 grew it by `**/*.[tT][lL][aA]` and
+  `**/*.[qQ][nN][tT]` (RFC-9 §2).
 - **The class is read alone with its own command**, `garita risk`, not a flag on `run`.
 
 Decided by the maintainer on 2026-11-29, answering three questions on the required checks of a class:

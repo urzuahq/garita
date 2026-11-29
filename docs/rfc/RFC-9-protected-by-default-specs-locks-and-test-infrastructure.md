@@ -16,19 +16,20 @@ start: there is no template, no `garita init` and no example configuration. This
    `guarded`) and a `protected` list covering the files that define what "correct" means: specs,
    verification and acceptance locks, and the test infrastructure that decides which tests run. A
    test holds it to the schema and to `garita doctor`.
-2. **Two patterns added to the built-in protected set,** `**/*.tla` and `**/*.qnt`, whose names no
-   repository uses for anything else. That changes a decision RFC-3 records, so it is the
-   maintainer's.
+2. **Two patterns added to the built-in protected set,** `**/*.[tT][lL][aA]` and
+   `**/*.[qQ][nN][tT]`, whose names no repository uses for anything else. That changes a decision
+   RFC-3 records, so it is the maintainer's.
 
-Three questions are the maintainer's to decide: whether test files are protected, whether package
-lockfiles are built-in protected, and whether the built-in set grows at all. garita's
-recommendation on each is given and is open.
+Three questions were the maintainer's to decide: whether test files are protected, whether package
+lockfiles are built-in protected, and whether the built-in set grows at all. The maintainer answered
+them on 2026-11-29 (decisions 309 and 344): neither tests nor lockfiles are protected, and the
+built-in set grows by the two patterns.
 
 ## Amends
 
 - **RFC-3, "Decided so far", 2026-11-26:** "the built-in protected set is `.garita/**` and the CI
-  workflow files", "fine for now". §2 proposes growing that set, which amends the decision, and it
-  waits on the maintainer's answer to question 3.
+  workflow files", "fine for now". §2 grows that set, which amends the decision; the maintainer
+  approved it on 2026-11-29 (decision 344).
 
 ## Motivation
 
@@ -67,15 +68,15 @@ risk:
   enforce: false
   protected:
     - "specs/**"
-    - "**/*.tla"
-    - "**/*.qnt"
+    - "**/*.[tT][lL][aA]"
+    - "**/*.[qQ][nN][tT]"
     - "verification/**"
-    - "**/proofs/**"
+    - "proofs/**"
     - "**/verification.lock"
     - "**/acceptance.lock"
-    - ".gitattributes"
     - "**/.gitattributes"
     - "**/vitest.config.*"
+    - "**/vitest.workspace.*"
     - "**/jest.config.*"
     - "**/playwright.config.*"
     - "**/pytest.ini"
@@ -97,9 +98,9 @@ risk:
 
 | Group | Patterns | Why |
 |---|---|---|
-| Specs | `specs/**`, `*.tla`, `*.qnt`, verification-harness directories (`verification/**`, `**/proofs/**`) | What the code is meant to do, and the harnesses that prove it does |
+| Specs | `specs/` at the root, `.tla` and `.qnt` files in any case at any depth, verification-harness directories at the root (`verification/`, `proofs/`) | What the code is meant to do, and the harnesses that prove it does |
 | Locks | `verification.lock`, `acceptance.lock` | A verification's or an acceptance run's record of the commit it last matched; editing one claims a check passed that did not run |
-| Test infrastructure | `.gitattributes`, test-runner configuration | Which tests run, and the filters, line endings and diff drivers git applies to every file, tests included. RFC-7 does not depend on it: an attribute that hides a test file's diff makes it show as binary, which only escalates |
+| Test infrastructure | `.gitattributes`, dedicated test-runner configuration files | Which tests run, and the filters, line endings and diff drivers git applies to every file, tests included. RFC-7 does not depend on it: an attribute that hides a test file's diff makes it show as binary, which only escalates |
 
 **What the template leaves out, and why.**
 
@@ -110,6 +111,17 @@ risk:
   are left out. Adding a new test usually adds a snapshot or a fixture beside it, so protecting
   them would make adding a test need a person, which §3 says must stay cheap. Removing or editing
   expected output is RFC-7's: its `expected` list escalates a removed line in those files.
+- **Nested `specs/`, `verification/` and `proofs/` directories** are left out; the template
+  protects them at the root only. Test runners and application code use those names deeper in a
+  tree (`test/specs/login.e2e.js`, `e2e/specs/checkout.spec.ts`,
+  `app/services/verification/email.rb`, `src/proofs/merkle.ts`), and protecting them would make
+  those tests need a person, against decision 309, and that code too, though it is no spec. A `.tla` or `.qnt` spec is
+  protected at any depth by the built-in set; a repository that keeps other specs deeper adds its
+  own path.
+- **Shared configuration files** such as `pyproject.toml`, `setup.cfg` or `package.json` can
+  configure a test runner too, but they also change on every dependency bump, so protecting them
+  would make each bump need a person. The template covers dedicated runner configuration files
+  only; a repository that keeps its runner configuration in a shared file decides for itself.
 - **The lock names are the template's only.** `verification.lock` and `acceptance.lock` are names
   this record proposes. They stay out of the built-in set until agent-cli-kit names the file a
   verification writes (Open questions).
@@ -119,10 +131,10 @@ risk:
 
 - writes a `.gitignore` with garita's receipts line, since `doctor` warns when git does not ignore
   `.garita/receipts/` (`doctor/receipts-not-ignored`, `doctor.rs:283-290`);
-- puts the built `garita` on `PATH`, since `doctor` reports `doctor/garita-not-on-path` at `error`
-  otherwise (`doctor.rs:55-61`);
-- runs `garita hooks install`, since a missing hook is a `warning`;
-- runs `garita doctor` and fails on any finding above `info`. With no checks, doctor's only
+- puts a stub `garita` on the `PATH` doctor is given, since `doctor` reports
+  `doctor/garita-not-on-path` at `error` otherwise (`doctor.rs:55-61`);
+- installs the hooks with `hooks::install`, since a missing hook is a `warning`;
+- runs `doctor::doctor` and fails on any finding above `info`. With no checks, doctor's only
   remaining findings are `doctor/trigger-without-checks`, at `info`.
 
 The template therefore cannot drift from the schema, and it declares no check whose tool a machine
@@ -134,14 +146,20 @@ then it holds only the `risk` section.
 `BUILTIN_PROTECTED` gains two patterns:
 
 ```rust
-pub const BUILTIN_PROTECTED: [&str; 4] = [".garita/**", ".github/workflows/**", "**/*.tla", "**/*.qnt"];
+pub const BUILTIN_PROTECTED: [&str; 4] = [
+    ".garita/**",
+    ".github/workflows/**",
+    "**/*.[tT][lL][aA]",
+    "**/*.[qQ][nN][tT]",
+];
 ```
 
 - **Only names that mean one thing.** A `.tla` or `.qnt` file is a specification and nothing else.
   Protecting them costs nothing in a repository that has none and cannot misfire in one that does.
+  The patterns match the extension in any case, so `Gate.TLA` cannot get past them.
 - **It changes an accepted decision.** RFC-3 records the maintainer's answer of 2026-11-26: "the
   built-in protected set is `.garita/**` and the CI workflow files", "fine for now". Growing it
-  amends that, so it is the third question below and is not done without the maintainer's answer.
+  amends that, so it was the third question below; the maintainer's answer of 2026-11-29 is yes.
 - **It is visible.** A path protected by a built-in pattern names that pattern in `matched_by`
   (RFC-3 §6), so a repository whose class rose after upgrading garita can see why.
 - **It is a change in behaviour,** since a repository with such a file gets a higher class on
@@ -153,6 +171,14 @@ pub const BUILTIN_PROTECTED: [&str; 4] = [".garita/**", ".github/workflows/**", 
   the one change to a test that weakens it; adding a test strengthens the gate and should be cheap.
 - **Package lockfiles.** A lockfile is generated, so a stale or hand-edited one is RFC-8's to catch
   where it can be regenerated. Protecting it would make every dependency bump need a person.
+- **TLC model configurations.** A TLC `.cfg` file, such as `MC.cfg`, names the invariants and
+  properties a model check holds a `.tla` spec to, so dropping an `INVARIANT` from it weakens the
+  check without any `.tla` file changing. The built-in set leaves it out, because `**/*.cfg` would
+  misfire on files such as `setup.cfg`, and growing the set is the maintainer's call. A repository
+  protects its own model configurations, for example by protecting the directory beside its specs;
+  a `.cfg` kept under a root `specs/` is already covered by the template. The command that runs a
+  model check, such as Quint's or Apalache's `--invariant` flags in a Makefile or a package script,
+  is the repository's to protect too, like its `.cfg`.
 - **Files only a release writes,** such as a changelog a release workflow builds. A repository adds
   them to its own `protected` list; not every repository has one.
 
@@ -174,20 +200,26 @@ is `guarded`, so a person merges it.
 - **Phase 1:** the template and its test. Done when the test passes in CI.
 - **Phase 2:** garita's own protected list (§4). The template gains RFC-7's escalation and RFC-8's
   `regenerated` checks once builtins run.
-- **On the maintainer's answer to question 3:** the two built-in patterns, with a run report example
-  showing a `.tla` path matched by its built-in pattern.
+- **With Phase 1, on the maintainer's answer to question 3 (decision 344):** the two built-in
+  patterns, with a run report example showing a `.tla` path matched by its built-in pattern.
 
 ## Open questions, as the maintainer's decision
 
-1. **Should test files themselves be protected?** garita's recommendation, open: **no.** Every new
+Decided by the maintainer on 2026-11-29, who approved building this record (decision 345):
+
+1. **Should test files themselves be protected?** garita's recommendation was **no.** Every new
    test would need a person, which taxes the change a gate most wants. RFC-7 already routes
-   weakening to a person, and only weakening.
-2. **Should package lockfiles be built-in protected?** garita's recommendation, open: **no.** Leave
+   weakening to a person, and only weakening. The maintainer's answer of 2026-11-29 (decision 309):
+   "neither protected". **Test files are not protected by default.**
+2. **Should package lockfiles be built-in protected?** garita's recommendation was **no.** Leave
    them to each repository's choice in its template, since every dependency bump would otherwise
-   need a person, and RFC-8 can hold a lockfile to its manifest without one.
+   need a person, and RFC-8 can hold a lockfile to its manifest without one. The maintainer's answer
+   of 2026-11-29 (decision 309): "neither protected". **Lockfiles are not protected by default.**
 3. **Should the built-in protected set grow beyond `.garita/**` and the CI workflow files?** It
-   amends RFC-3's recorded decision. garita's recommendation, open: **yes, by `**/*.tla` and
+   amends RFC-3's recorded decision. garita's recommendation was **yes, by `**/*.tla` and
    `**/*.qnt` only**, the two patterns that cannot misfire; everything else stays in the template.
+   The maintainer's answer of 2026-11-29 (decision 344): "yes, protect them". **The built-in set
+   grows by `**/*.[tT][lL][aA]` and `**/*.[qQ][nN][tT]`, matching the extensions in any case.**
 
 ## Open questions
 
