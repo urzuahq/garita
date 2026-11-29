@@ -152,16 +152,16 @@ checks:
   or was killed at its timeout is a failure for that class, as if its `on_crash` were `fail`
   (RFC-1 §1). An error or a timeout never leaves a requirement met.
 - **A required check that examined nothing fails its class requirement.** A check that a class
-  requires and that ran but examined nothing is a failure for that class, not a pass. A check
-  examined nothing when it carries a `no-op` finding, because its tool reported examining none of
-  its inputs (RFC-1, "No silent no-ops"). An empty `examined` from an adapter that reports no count,
-  such as the exit-code adapter for a plain command, is not a no-op. Decided 2026-11-29, in answer
-  to "garita: should a required check that examined nothing fail its class requirement?": "yes, fail
-  it" (decision 349).
+  requires and that ran but examined nothing is a failure for that class, not a pass. Decided
+  2026-11-29, in answer to "garita: should a required check that examined nothing fail its class
+  requirement?": "yes, fail it" (decision 349). A check examined nothing when it carries a `no-op`
+  finding, because its tool reported examining none of its inputs (RFC-1, "No silent no-ops"). An
+  empty `examined` from an adapter that reports no count, such as the exit-code adapter for a plain
+  command, is not a no-op.
 - **A `no-input` skip counts as met only when the merge base selects no files.** A required check
   that was skipped with a `no-input` finding counts as met only when the merge base's own definition
-  of the check, with the trigger's scope it inherits (above), selected no files for the change. Any
-  other `no-input` skip leaves the requirement unmet. Decided 2026-11-29, in answer to "garita:
+  of the check, with the trigger's scope it inherits (above), selected no files for the change. A
+  skip caused by the head's edits to the check never counts. Decided 2026-11-29, in answer to "garita:
   should a required check skipped for having no input count as met?": "yes, with the base-definition
   condition" (decision 350).
 - **Observe before enforcing.** With `enforce: false` the class is matched and reported in full, and
@@ -379,11 +379,12 @@ Decided by the maintainer on 2026-11-29, answering three questions on the requir
    files, and a renamed file only on its new path (`rust/crates/garita-io/src/git.rs`), and the scope
    code keeps only paths that exist in the working tree (`rust/crates/garita-io/src/engine/scope.rs`,
    `existing`). A change that only deletes files a class covers still matches that class on the
-   deleted paths (§3), but at a trigger whose scope is `changed` or `staged` a required check with
-   `{files}` gets no input, and under the base definition that `no-input` skip counts as met. Should
+   deleted paths (§3), but at a trigger whose scope is `staged`, `changed` or `affected` a required
+   check with `{files}` gets no input, and under the base definition that `no-input` skip counts as met. Should
    it?
-10. **An unreadable base policy.** With no readable base policy there is no base definition. Should a
-    `no-input` skip of a check then count as met, or leave the requirement unmet?
+10. **An unreadable base policy.** With no readable base policy there is no base definition, so §3's
+    condition cannot hold. Should a `no-input` skip of a check then count as met, or leave the
+    requirement unmet?
 
 ## Non-goals
 
