@@ -410,10 +410,9 @@ fn unknown_error(picks: &[Pick<'_>]) -> Option<RunError> {
 }
 
 /// The checks the class counts, each with its status when it ran: every one the merge base
-/// requires, else every check that ran and is not advisory. Every one is System 0 until a check
-/// can declare a system.
-/// The required checks with their status; one that crashed or timed out has failed, even while
-/// the class is observed and its `crash` finding stays at the `on_crash` severity.
+/// requires, else every check that ran and is not advisory. One that crashed or timed out has
+/// failed, even while the class is observed and its `crash` finding stays at the `on_crash`
+/// severity. Every one is System 0 until a check can declare a system.
 fn required(
     checks: &Checks<'_>,
     entries: &[CheckEntry],
