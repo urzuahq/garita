@@ -412,18 +412,18 @@ fn unknown_error(picks: &[Pick<'_>]) -> Option<RunError> {
 }
 
 /// The checks the class counts, each with its status when it ran: every one the merge base
-/// requires, else every check that ran and is not advisory. One that crashed or timed out has
-/// failed, even while the class is observed and its `crash` finding stays at the `on_crash`
-/// severity. Every one is System 0 until a check can declare a system.
+/// requires, else every check that ran and is not advisory. One that crashed, timed out or
+/// examined nothing has failed, even while the class is observed and its `crash` or `no-op`
+/// finding keeps its own severity. Every one is System 0 until a check can declare a system.
 fn required(
     checks: &Checks<'_>,
     entries: &[CheckEntry],
     findings: &[Finding],
 ) -> Vec<RequiredCheck> {
-    let crashed = |name: &str| {
-        findings
-            .iter()
-            .any(|f| f.rule == "crash" && f.check.as_deref() == Some(name))
+    let failed = |name: &str| {
+        findings.iter().any(|f| {
+            matches!(f.rule.as_str(), "crash" | "no-op") && f.check.as_deref() == Some(name)
+        })
     };
     let names: Vec<&str> = match checks.required_names() {
         Some(names) => names.to_vec(),
@@ -439,7 +439,7 @@ fn required(
             check: name.to_string(),
             system: 0,
             status: match entries.iter().find(|e| e.name == name) {
-                Some(_) if crashed(name) => Some(CheckStatus::Fail),
+                Some(_) if failed(name) => Some(CheckStatus::Fail),
                 entry => entry.map(|e| e.status),
             },
         })
