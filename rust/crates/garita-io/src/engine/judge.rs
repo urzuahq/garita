@@ -208,7 +208,7 @@ impl Tally<'_> {
     }
 
     /// A tool that examined nothing is a finding, never a pass: an error when it also exited
-    /// non-zero, else a warning.
+    /// non-zero or the class requires and enforces the check, else a warning.
     fn nothing(&mut self, output: &ToolOutput<'_>, cwd: &str, given: Option<u64>) {
         let name = self.name().to_string();
         let place = if cwd.is_empty() {
@@ -228,7 +228,7 @@ impl Tally<'_> {
             ),
             (None, None) => format!("{name} examined nothing{place}"),
         };
-        let severity = if code.is_some() {
+        let severity = if code.is_some() || self.plan.required {
             Severity::Error
         } else {
             Severity::Warning

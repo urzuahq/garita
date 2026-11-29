@@ -36,7 +36,7 @@ pub struct Plan<'a> {
     pub findings: Vec<Finding>,
     pub timeout: Duration,
     pub trigger: Trigger,
-    /// The class requires and enforces the check, so a crash or timeout fails it whatever `on_crash` says.
+    /// The class requires and enforces the check, so a crash or timeout fails it whatever `on_crash` says, and a no-op is an error.
     pub required: bool,
     pub turbo: bool,
     pub env: Vec<(OsString, OsString)>,
