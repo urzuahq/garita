@@ -187,6 +187,14 @@ fn a_binary_change_is_reported() {
 }
 
 #[test]
+fn a_submodule_change_is_reported_as_unreadable() {
+    let all = examine(&settings(), "tests/sub", Change::Gitlink);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].rule, Rule::BinaryChanged);
+    assert!(all[0].message.contains("submodule"), "{}", all[0].message);
+}
+
+#[test]
 fn another_extension_gets_only_the_repository_patterns() {
     let hunks = "@@ -3 +3 @@\n-    assert(x)\n+    t.Skip()\n";
     assert!(found("tests/a_test.go", hunks).is_empty());

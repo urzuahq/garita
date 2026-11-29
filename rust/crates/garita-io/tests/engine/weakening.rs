@@ -342,3 +342,104 @@ fn without_a_merge_base_no_pass_runs() {
     assert!(weakenings(&report).is_empty(), "{:?}", report.findings);
     assert_eq!(risk(&report)["source"], "base-unreadable");
 }
+
+const SUB_BASE: &str = "1111111111111111111111111111111111111111";
+const SUB_HEAD: &str = "2222222222222222222222222222222222222222";
+
+fn set_gitlink(repo: &Repo, commit: &str) {
+    let info = format!("160000,{commit},tests/sub");
+    repo.git(&["update-index", "--add", "--cacheinfo", &info]);
+}
+
+/// `main` records `tests/sub` as a submodule at one commit; `feature` bumps it, after `head`.
+fn bumped(head: impl Fn(&Repo)) -> Report {
+    let repo = Repo::new();
+    repo.config(&config(&repo, RISK, ""));
+    repo.write("tests/a.rs", RUST_TEST);
+    repo.commit_all("base");
+    set_gitlink(&repo, SUB_BASE);
+    repo.git(&["commit", "-q", "-m", "sub"]);
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    head(&repo);
+    set_gitlink(&repo, SUB_HEAD);
+    repo.git(&["commit", "-q", "-m", "bump"]);
+    garita_io::engine::risk(&repo.root(), "0.1.0", None)
+}
+
+fn assert_gitlink_escalates(report: &Report) {
+    assert_eq!(
+        weakenings(report),
+        [w("binary-changed", "tests/sub", None)],
+        "{:?}",
+        report.findings
+    );
+    assert_escalated(report, "binary-changed", "tests/sub", None);
+}
+
+#[test]
+fn a_submodule_bump_under_tests_escalates() {
+    assert_gitlink_escalates(&bumped(|_| {}));
+}
+
+#[test]
+fn a_submodule_the_head_says_to_ignore_still_escalates() {
+    assert_gitlink_escalates(&bumped(|repo| {
+        repo.write(
+            ".gitmodules",
+            "[submodule \"sub\"]\n\tpath = tests/sub\n\turl = ./sub\n\tignore = all\n",
+        );
+        repo.stage(&[".gitmodules"]);
+    }));
+}
+
+#[test]
+fn a_submodule_the_repository_config_ignores_still_escalates() {
+    assert_gitlink_escalates(&bumped(|repo| {
+        repo.git(&["config", "diff.ignoreSubmodules", "all"]);
+    }));
+}
+
+/// Stages `content` at `path`, which need not be UTF-8, without touching the working tree.
+fn stage_bytes(repo: &Repo, path: &[u8], content: &str) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let piped = |args: &[&str], input: &[u8]| {
+        let mut child = Command::new("git")
+            .arg("-C")
+            .arg(repo.root())
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let blob = piped(&["hash-object", "-w", "--stdin"], content.as_bytes());
+    let mut entry = format!("100644 {}\t", blob.trim()).into_bytes();
+    entry.extend_from_slice(path);
+    entry.push(b'\n');
+    piped(&["update-index", "--index-info"], &entry);
+}
+
+#[test]
+fn a_test_file_whose_name_is_not_utf8_is_read() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, RISK, ""));
+    repo.commit_all("config");
+    stage_bytes(&repo, b"tests/\xff.rs", RUST_TEST);
+    repo.git(&["commit", "-q", "-m", "base"]);
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    stage_bytes(&repo, b"tests/\xff.rs", "#[test]\nfn adds() {\n}\n");
+    repo.git(&["commit", "-q", "-m", "strip"]);
+    let report = garita_io::engine::risk(&repo.root(), "0.1.0", None);
+    assert_eq!(
+        weakenings(&report),
+        [w("assertion-removed", "tests/\u{fffd}.rs", Some(3))],
+        "{:?}",
+        report.findings
+    );
+    assert_eq!(risk(&report)["class"], "guarded");
+}

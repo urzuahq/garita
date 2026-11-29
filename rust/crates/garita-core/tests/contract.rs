@@ -10,7 +10,7 @@ use garita_core::report::{
     Scope, ScopeKind, Severity, StageEntry, StageStatus, Trigger,
 };
 use garita_core::risk::{Escalated, Touched};
-use garita_core::weakening::{Change, examine};
+use garita_core::weakening::{Change, examine, unavailable};
 
 const COMMIT: &str = "1b29de5ea3f04c7d9a6b2e8f5c1d0a7b3e9f4c62";
 const TREE: &str = "9c1e4f2ab07d5e3c8f1a6b4d2e0c9f7a5b3d1e80";
@@ -187,6 +187,21 @@ fn risk_escalated_report() -> Report {
     let findings = found.iter().map(|f| f.weakening.finding()).collect();
     let mut report = Report::from_run(context(true), pass_report().checks, findings, None);
     let matched = policy.match_change(&[Touched::path("src/app.ts"), Touched::path(path)]);
+    let risk = policy.report(policy.escalate(matched, &found));
+    report.risk = Some(Some(risk.with_required(required(&report))));
+    report
+}
+
+/// The pass report of a change whose escalation pass could not run, which names no file.
+fn risk_escalated_unavailable_report() -> Report {
+    let policy = Config::parse(ESCALATE_POLICY).unwrap().risk.unwrap();
+    let found = [Escalated {
+        entry: 0,
+        weakening: unavailable("it ran past its timeout of 30.000s"),
+    }];
+    let findings = found.iter().map(|f| f.weakening.finding()).collect();
+    let mut report = Report::from_run(context(true), pass_report().checks, findings, None);
+    let matched = policy.match_change(&[Touched::path("tests/a.rs")]);
     let risk = policy.report(policy.escalate(matched, &found));
     report.risk = Some(Some(risk.with_required(required(&report))));
     report
@@ -455,6 +470,10 @@ fn cases() -> Vec<(&'static str, serde_json::Value)> {
             json(risk_protected_builtin_report()),
         ),
         ("run-report.risk-escalated", json(risk_escalated_report())),
+        (
+            "run-report.risk-escalated-unavailable",
+            json(risk_escalated_unavailable_report()),
+        ),
         ("run-report.risk-none", json(risk_none_report())),
         ("run-report.risk-read", json(risk_read_report())),
         (
