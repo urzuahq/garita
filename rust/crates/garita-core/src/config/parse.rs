@@ -6,7 +6,7 @@ use yaml_serde::{Mapping, Value};
 use super::{
     Budget, Budgets, Builtin, CONFIG_SCHEMA_VERSION, Check, CheckForm, Config, ConfigError,
     ConfigErrors, DEFAULT_PARSER, DEFAULT_RECEIPTS_KEEP, DEFAULT_TIMEOUT_FACTOR, DurationError,
-    EvidenceAccept, MergeConfig, MergeMode, OnCrash, OnExceed, Partition, Regression,
+    EvidenceAccept, MergeConfig, MergeMode, OnCrash, OnExceed, Partition, Regression, StageBudget,
     TriggerConfig, VersionReq, Worktree, parse_duration,
 };
 use crate::argv::{Arg, Command, Placeholder};
@@ -24,6 +24,7 @@ const TOP_KEYS: &[&str] = &[
     "merge",
     "evidence",
     "risk",
+    "stages",
     "checks",
 ];
 const RISK_KEYS: &[&str] = &["classes", "default", "protected", "enforce", "match"];
@@ -42,6 +43,7 @@ const CHECK_KEYS: &[&str] = &[
     "kind",
     "budget",
     "on_exceed",
+    "stage",
     "on",
     "advisory",
     "min_severity",
@@ -283,6 +285,7 @@ impl Walker {
             budgets: Budgets {
                 on_exceed: OnExceed::Warn,
                 regression: None,
+                stages: StageBudget::Run,
             },
             on_crash: OnCrash::Warn,
             timeout_factor: DEFAULT_TIMEOUT_FACTOR,
@@ -293,16 +296,91 @@ impl Walker {
             },
             evidence_accept: EvidenceAccept::Ci,
             risk: None,
+            stages: Vec::new(),
             checks: Vec::new(),
         };
         self.settings(&f, &mut config);
         if let Some(v) = f.get("risk") {
             config.risk = self.risk(v);
         }
+        let stages = f.get("stages").map(|v| self.stages(v));
         if let Some(v) = f.get("checks") {
             config.checks = self.checks(v);
         }
+        self.staged(&f, stages.as_ref(), &config.checks);
+        config.stages = stages.flatten().unwrap_or_default();
         Some(config)
+    }
+
+    /// The stage names, or `None` when any is missing, blank or repeated, or the list is empty.
+    fn stages(&mut self, value: &Value) -> Option<Vec<String>> {
+        let Some(items) = value.as_sequence() else {
+            self.wrong_type("stages", "a list of stage names, in the order they run");
+            return None;
+        };
+        if items.is_empty() {
+            self.invalid("stages", "list at least one stage, or remove `stages`");
+            return None;
+        }
+        let mut names: Vec<String> = Vec::new();
+        let mut ok = true;
+        for (i, item) in items.iter().enumerate() {
+            let path = format!("stages[{i}]");
+            match self.string(item, &path) {
+                Some(n) if n.trim().is_empty() => {
+                    self.invalid(&path, "a stage name is not blank");
+                    ok = false;
+                }
+                Some(n) => match names.iter().position(|e| *e == n) {
+                    Some(j) => {
+                        self.invalid(&path, format!("`{n}` is already the name of stages[{j}]"));
+                        ok = false;
+                    }
+                    None => names.push(n),
+                },
+                None => ok = false,
+            }
+        }
+        ok.then_some(names)
+    }
+
+    /// Each check's `stage` names a declared stage, and `budgets.stages` needs `stages`.
+    fn staged(&mut self, f: &Fields<'_>, stages: Option<&Option<Vec<String>>>, checks: &[Check]) {
+        if stages.is_none() {
+            let set = f
+                .get("budgets")
+                .and_then(|b| b.as_mapping())
+                .is_some_and(|b| b.contains_key("stages"));
+            if set {
+                self.invalid(
+                    "budgets.stages",
+                    "only a config that declares `stages` sets it",
+                );
+            }
+        }
+        let Some(stages) = stages else {
+            for check in checks.iter().filter(|c| c.stage.is_some()) {
+                let path = join(&join("checks", &check.name), "stage");
+                self.invalid(&path, "no `stages` is declared; list them at the top level");
+            }
+            return;
+        };
+        let Some(names) = stages else { return };
+        let known: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+        for check in checks {
+            let Some(stage) = check
+                .stage
+                .as_deref()
+                .filter(|s| !names.iter().any(|n| n == s))
+            else {
+                continue;
+            };
+            let message = format!(
+                "`{stage}` is not a stage in stages; the stages are {}",
+                known.join(", ")
+            );
+            self.invalid(&join(&join("checks", &check.name), "stage"), message);
+        }
     }
 
     fn schema_version(&mut self, value: Option<&Value>) {
@@ -604,7 +682,7 @@ impl Walker {
     }
 
     fn budgets(&mut self, value: &Value, budgets: &mut Budgets) {
-        let f = self.fields(value, "budgets", &["on_exceed", "regression"]);
+        let f = self.fields(value, "budgets", &["on_exceed", "regression", "stages"]);
         if let Some(v) = f.get("on_exceed") {
             budgets.on_exceed = self
                 .choice(v, "budgets.on_exceed", ON_EXCEED)
@@ -612,6 +690,12 @@ impl Walker {
         }
         if let Some(v) = f.get("regression") {
             budgets.regression = Some(self.regression(v));
+        }
+        if let Some(v) = f.get("stages") {
+            let options = [("run", StageBudget::Run), ("skip", StageBudget::Skip)];
+            budgets.stages = self
+                .choice(v, "budgets.stages", &options)
+                .unwrap_or(budgets.stages);
         }
     }
 
@@ -727,6 +811,9 @@ impl Walker {
         let on_exceed = f
             .get("on_exceed")
             .and_then(|v| self.choice(v, &join(&path, "on_exceed"), ON_EXCEED));
+        let stage = f
+            .get("stage")
+            .and_then(|v| self.string(v, &join(&path, "stage")));
         let on = self.on(f.get("on").copied(), &join(&path, "on"));
         let advisory = f
             .get("advisory")
@@ -747,6 +834,7 @@ impl Walker {
             kind,
             budget,
             on_exceed,
+            stage,
             on: on?,
             advisory,
             min_severity,

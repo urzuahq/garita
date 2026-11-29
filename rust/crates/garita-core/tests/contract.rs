@@ -7,7 +7,7 @@ use garita_core::describe::{CONTRACT_VERSION, describe};
 use garita_core::receipt::{RECEIPT_VERSION, Receipt, ReceiptCheck, ResultWord, Tool};
 use garita_core::report::{
     CheckEntry, CheckKind, CheckStatus, Finding, Report, RequiredCheck, Risk, RunContext, RunError,
-    Scope, ScopeKind, Severity, Trigger,
+    Scope, ScopeKind, Severity, StageEntry, StageStatus, Trigger,
 };
 use garita_core::risk::Touched;
 
@@ -259,6 +259,10 @@ fn fail_output_report() -> Report {
 
 /// A staged run: the static stage fails, so the test stage is skipped.
 fn staged_report() -> Report {
+    let staged = |entry: CheckEntry, stage: &str| CheckEntry {
+        stage: Some(stage.into()),
+        ..entry
+    };
     let test = CheckEntry {
         duration_ms: 0,
         examined: [].into(),
@@ -266,9 +270,15 @@ fn staged_report() -> Report {
         ..entry("test", CheckKind::Test, CheckStatus::Skipped, 0)
     };
     let checks = vec![
-        entry("format", CheckKind::Format, CheckStatus::Pass, 38),
-        entry("lint", CheckKind::Lint, CheckStatus::Fail, 38),
-        test,
+        staged(
+            entry("format", CheckKind::Format, CheckStatus::Pass, 38),
+            "static",
+        ),
+        staged(
+            entry("lint", CheckKind::Lint, CheckStatus::Fail, 38),
+            "static",
+        ),
+        staged(test, "test"),
     ];
     let blocked = Finding {
         rule: "stage-blocked".into(),
@@ -280,16 +290,24 @@ fn staged_report() -> Report {
         finding("lint", Severity::Error, Some("src/app.ts"), Some(1302)),
         blocked,
     ];
-    let report = Report::from_run(context(true), checks, findings, None);
-    let mut value = json(report);
-    value["stages"] = serde_json::json!([
-        { "name": "static", "status": "fail", "duration_ms": 1180, "checks": ["format", "lint"] },
-        { "name": "test", "status": "skipped", "skipped_by": "stage-blocked", "checks": ["test"] }
+    let mut report = Report::from_run(context(true), checks, findings, None);
+    report.stages = Some(vec![
+        StageEntry {
+            name: "static".into(),
+            status: StageStatus::Fail,
+            skipped_by: None,
+            duration_ms: Some(1180),
+            checks: vec!["format".into(), "lint".into()],
+        },
+        StageEntry {
+            name: "test".into(),
+            status: StageStatus::Skipped,
+            skipped_by: Some("stage-blocked".into()),
+            duration_ms: None,
+            checks: vec!["test".into()],
+        },
     ]);
-    for (i, stage) in ["static", "static", "test"].into_iter().enumerate() {
-        value["checks"][i]["stage"] = stage.into();
-    }
-    serde_json::from_value(value).unwrap()
+    report
 }
 
 fn receipt_check(

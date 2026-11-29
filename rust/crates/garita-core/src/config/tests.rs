@@ -481,6 +481,7 @@ fn check_with(budget: Option<u64>, on: Vec<Trigger>, on_exceed: Option<OnExceed>
             duration: Duration::from_secs(s),
         }),
         on_exceed,
+        stage: None,
         on,
         advisory: false,
         min_severity: Severity::Info,
@@ -944,8 +945,20 @@ fn invalid_at(yaml: &str) -> Vec<String> {
 #[test]
 fn stages_stage_and_budgets_stages_parse() {
     let c = ok(STAGED);
-    let json = format!("{c:?}");
-    assert!(json.contains("static"), "{json}");
+    assert_eq!(c.stages, ["static", "test"]);
+    assert_eq!(c.budgets.stages, StageBudget::Skip);
+    let stage = |name: &str| c.stage_of(c.check(name).unwrap());
+    assert_eq!(stage("format"), Some(0));
+    assert_eq!(stage("test"), Some(1));
+    assert_eq!(
+        stage("unplaced"),
+        Some(1),
+        "a check without `stage` runs last"
+    );
+    let plain = ok(&with_check("    run: x\n"));
+    assert!(plain.stages.is_empty());
+    assert_eq!(plain.budgets.stages, StageBudget::Run);
+    assert_eq!(plain.stage_of(plain.check("c").unwrap()), None);
 }
 
 #[test]

@@ -137,6 +137,7 @@ pub fn judge(plan: &Plan<'_>, executed: Executed) -> CheckResult {
         output: None,
         output_notable: tally.notable,
         suppressed: tally.suppressed,
+        stage: None,
     };
     let units: Vec<_> = executed.runs.iter().map(|r| r.unit.clone()).collect();
     let record = Record {

@@ -146,8 +146,10 @@ fn a_check_skipped_for_no_input_does_not_fail_a_stage() {
     staged(
         &repo,
         "",
-        "  lint:\n    run: \"{fail}\" {files}\n    stage: static\n  test:\n    run: \"{rec}\"\n    stage: test\n",
+        "  lint:\n    run: {fail} {files}\n    globs: ['**/*.ts']\n    stage: static\n  test:\n    run: \"{rec}\"\n    stage: test\n",
     );
+    repo.write("a.md", "x\n");
+    repo.stage(&["a.md"]);
     let out = repo.run();
     assert_eq!(rules(&out.report, "lint"), ["no-input"]);
     assert_eq!(repo.log("rec").len(), 1);
@@ -328,9 +330,11 @@ fn a_skipped_check_is_not_its_last_run_for_demotion() {
          gate:\n    run: {gate}\n    stage: static\n  sleepy:\n    run: {sleepy}\n    \
          stage: test\n    budget: {{ duration: 150ms }}\n    on: [commit, ci]\n"
     ));
-    repo.run();
+    let slow = repo.run();
+    assert_eq!(check(&slow.report, "sleepy").status, CheckStatus::Warn);
+    fs::write(&delay, "0").unwrap();
     fs::write(&flag, "").unwrap();
-    let blocked = repo.run();
+    let blocked = repo.run_named(Trigger::Commit, &["gate", "sleepy"]);
     assert_eq!(rules(&blocked.report, "sleepy"), ["stage-blocked"]);
     fs::remove_file(&flag).unwrap();
     let after = repo.run();
