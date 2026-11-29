@@ -1,5 +1,6 @@
 //! `garita run` end to end: config, scope, checks, verdict and receipt (RFC-1 §2–§5, §8).
 
+mod checks;
 mod exec;
 pub(crate) mod finding;
 mod judge;

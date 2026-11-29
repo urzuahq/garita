@@ -156,8 +156,14 @@ fn a_required_check_keeps_the_top_level_keys_it_inherits_from_the_base() {
     let out = repo.run_at(Trigger::Ci);
     assert_eq!(check(&out.report, "slow").status, CheckStatus::Fail);
     assert_eq!(met(&out.report), Some(false));
-    let f = finding(&out.report, FROM_BASE);
-    assert!(f.message.contains("`slow`"), "{}", f.message);
+    let edited: Vec<&str> = out
+        .report
+        .findings
+        .iter()
+        .filter(|f| f.rule == FROM_BASE)
+        .map(|f| f.message.as_str())
+        .collect();
+    assert!(edited.iter().any(|m| m.contains("`slow`")), "{edited:?}");
 }
 
 #[test]

@@ -12,6 +12,7 @@ use garita_core::report::{
     Severity, Trigger,
 };
 
+use super::checks::{self, Checks};
 use super::exec;
 use super::finding::{run_finding, seconds};
 use super::judge::{self, CheckResult, Record};
@@ -71,6 +72,8 @@ struct Session<'a> {
     /// The report's `risk`, judged as the run starts.
     risk: Option<Risk>,
     risk_findings: Vec<Finding>,
+    /// The merge base's config, whose definitions the required checks use.
+    base: Option<Config>,
 }
 
 impl<'a> Session<'a> {
@@ -106,6 +109,7 @@ impl<'a> Session<'a> {
             worktree,
             risk: None,
             risk_findings: Vec::new(),
+            base: None,
         })
     }
 
@@ -118,6 +122,12 @@ impl<'a> Session<'a> {
         );
         self.risk = judged.risk;
         self.risk_findings.extend(judged.finding);
+        self.base = judged.base;
+        if let Some(base) = &self.base {
+            let trigger = self.request.trigger;
+            let edited = checks::from_base(&self.loaded.config, base, trigger);
+            self.risk_findings.extend(edited);
+        }
         if let Some(error) = requires_error(&self.loaded.config, &self.request.version) {
             return self.finish(None, Vec::new(), Some(RunError::config(error)));
         }
@@ -132,8 +142,13 @@ impl<'a> Session<'a> {
                 .push(run_finding(Severity::Info, "receipts-unreadable", message));
             Listing::default()
         });
-        let config = &self.loaded.config;
-        let picks = select::select(config, self.request.trigger, &self.request.checks, &history);
+        let checks = self.checks();
+        let picks = select::select(
+            &checks,
+            self.request.trigger,
+            &self.request.checks,
+            &history,
+        );
         if picks.is_empty() && self.request.checks.is_empty() {
             let message = format!(
                 "no check is configured for the `{}` trigger",
@@ -148,15 +163,23 @@ impl<'a> Session<'a> {
         self.finish(Some(&scope), results, unknown)
     }
 
+    fn checks(&self) -> Checks<'_> {
+        Checks::new(
+            &self.loaded.config,
+            self.base.as_ref(),
+            self.request.trigger,
+        )
+    }
+
     fn results(&self, picks: &[Pick<'_>], scope: &Resolved) -> Vec<CheckResult> {
-        let config = &self.loaded.config;
         let mut slots: Vec<Option<CheckResult>> = Vec::new();
         let mut plans = Vec::new();
         let mut plan_slots = Vec::new();
         for pick in picks {
             let result = match pick {
-                Pick::Run(check) => {
-                    match plan::plan(&self.root, config, self.request.trigger, check, scope) {
+                Pick::Run(owned) => {
+                    let trigger = self.request.trigger;
+                    match plan::plan(&self.root, owned.config, trigger, owned.check, scope) {
                         Planned::Run(plan) => {
                             plan_slots.push(slots.len());
                             plans.push(plan);
@@ -207,7 +230,7 @@ impl<'a> Session<'a> {
         let executed = exec::run_all(&self.root, &self.run_id, &plans);
         for ((plan, done), slot) in plans.iter().zip(executed).zip(plan_slots) {
             if let Some(entry) = slots.get_mut(slot) {
-                *entry = Some(judge::judge(config, plan, done));
+                *entry = Some(judge::judge(plan, done));
             }
         }
         slots.into_iter().flatten().collect()
@@ -281,15 +304,12 @@ impl<'a> Session<'a> {
             tree: Some(self.tree.as_str().to_string()),
             scope: scope.map(Resolved::report_scope),
             receipt: receipt_path,
-            without_files: without_files(&self.loaded.config),
+            without_files: without_files(&self.checks()),
         };
         let entries = results.iter().map(|r| r.entry.clone()).collect();
         let mut report = Report::from_run(context, entries, findings, error);
-        report.risk = Some(
-            self.risk
-                .clone()
-                .map(|risk| risk.with_required(required(&self.loaded.config, &report.checks))),
-        );
+        let required = required(&self.checks(), &report.checks);
+        report.risk = Some(self.risk.clone().map(|risk| risk.with_required(required)));
         let finished_at = crate::clock::rfc3339(self.clock.now());
         let facts = RunFacts {
             run_id: &self.run_id,
@@ -362,11 +382,12 @@ fn unknown_error(picks: &[Pick<'_>]) -> Option<RunError> {
     Some(RunError::usage(message))
 }
 
-/// The checks that ran and can block; every one is System 0 until a check can declare a system.
-fn required(config: &Config, entries: &[CheckEntry]) -> Vec<RequiredCheck> {
+/// The checks that ran and the class counts; every one is System 0 until a check can declare a
+/// system.
+fn required(checks: &Checks<'_>, entries: &[CheckEntry]) -> Vec<RequiredCheck> {
     entries
         .iter()
-        .filter(|e| !config.check(&e.name).is_some_and(|c| c.advisory))
+        .filter(|e| checks.is_required(&e.name))
         .map(|e| RequiredCheck {
             check: e.name.clone(),
             system: 0,
@@ -376,15 +397,14 @@ fn required(config: &Config, entries: &[CheckEntry]) -> Vec<RequiredCheck> {
 }
 
 /// The `run` checks whose command has no `{files}`.
-fn without_files(config: &Config) -> BTreeSet<String> {
-    config
-        .checks
+fn without_files(checks: &Checks<'_>) -> BTreeSet<String> {
+    checks
         .iter()
-        .filter(|check| match &check.form {
+        .filter(|o| match &o.check.form {
             CheckForm::Run { command, .. } => !command.placeholders().contains(&Placeholder::Files),
             _ => false,
         })
-        .map(|check| check.name.clone())
+        .map(|o| o.check.name.clone())
         .collect()
 }
 

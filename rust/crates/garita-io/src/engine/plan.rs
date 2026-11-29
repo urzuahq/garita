@@ -25,6 +25,8 @@ pub struct Unit {
 #[derive(Debug, Clone)]
 pub struct Plan<'a> {
     pub check: &'a Check,
+    /// The config whose top-level keys the check inherits.
+    pub config: &'a Config,
     pub adapter: Adapter,
     pub units: Vec<Unit>,
     /// The check's input, repository-relative.
@@ -54,7 +56,7 @@ pub enum Planned<'a> {
 
 pub fn plan<'a>(
     root: &Path,
-    config: &Config,
+    config: &'a Config,
     trigger: Trigger,
     check: &'a Check,
     scope: &Resolved,
@@ -70,7 +72,7 @@ pub fn plan<'a>(
 
 fn try_plan<'a>(
     root: &Path,
-    config: &Config,
+    config: &'a Config,
     trigger: Trigger,
     check: &'a Check,
     scope: &Resolved,
@@ -154,6 +156,7 @@ fn try_plan<'a>(
     };
     Ok(Planned::Run(Plan {
         check,
+        config,
         adapter,
         units,
         files,
