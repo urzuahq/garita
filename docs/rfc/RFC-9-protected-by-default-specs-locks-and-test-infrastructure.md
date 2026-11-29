@@ -115,7 +115,7 @@ risk:
   protects them at the root only. Test runners and application code use those names deeper in a
   tree (`test/specs/login.e2e.js`, `e2e/specs/checkout.spec.ts`,
   `app/services/verification/email.rb`, `src/proofs/merkle.ts`), and protecting them would make
-  those tests and that code need a person, against decision 309. A `.tla` or `.qnt` spec is
+  those tests need a person, against decision 309, and that code too, though it is no spec. A `.tla` or `.qnt` spec is
   protected at any depth by the built-in set; a repository that keeps other specs deeper adds its
   own path.
 - **Shared configuration files** such as `pyproject.toml`, `setup.cfg` or `package.json` can
