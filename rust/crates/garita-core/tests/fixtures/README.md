@@ -31,3 +31,13 @@ cd workspace && pnpm install --frozen-lockfile && cd ..
 `record.sh` deletes `recordings/` and rewrites it, and removes its build output and turbo caches when
 it ends. It sets `NO_COLOR` and unsets the variables that make oxlint change its default format when
 it detects an agent.
+
+## Weakening diffs
+
+`weakening/pr-23.diff` is the test-file diff of #23 against its merge base, recorded with the
+command the `test-weakening` pass runs (RFC-7 §3):
+
+```sh
+git -c core.fsmonitor=false diff --no-renames --no-ext-diff --no-textconv --text \
+  --ignore-space-change -U0 0bee246^ 0bee246 -- rust/crates/garita-cli/tests rust/crates/garita-io/tests/engine
+```

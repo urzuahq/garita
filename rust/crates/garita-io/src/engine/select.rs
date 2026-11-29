@@ -59,7 +59,7 @@ fn supported(owned: Owned<'_>) -> Pick<'_> {
     let form = match &check.form {
         CheckForm::Run { .. } => return Pick::Run(owned),
         CheckForm::Native { tool } => format!("`native: {tool}`"),
-        CheckForm::Builtin { builtin } => format!("`builtin: {}`", builtin.as_str()),
+        CheckForm::Builtin { builtin, .. } => format!("`builtin: {}`", builtin.as_str()),
     };
     Pick::NotRun {
         check,

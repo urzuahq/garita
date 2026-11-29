@@ -12,6 +12,7 @@ mod select;
 pub(crate) mod session;
 mod stages;
 mod turbo;
+mod weakening;
 
 use std::path::PathBuf;
 use std::time::SystemTime;

@@ -413,12 +413,21 @@ pub enum RiskSource {
     Default,
     /// The merge base's policy could not be read, so the change has no class.
     BaseUnreadable,
+    /// An escalation set the class above the one the paths match.
+    Escalated,
 }
 
-/// A touched path that set the change's class.
+/// A touched path, or an escalation's finding, that set the change's class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchedBy {
+    /// The escalation's finding rule; absent on a path's entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    /// Empty only for an escalation whose finding names no file.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<NonZeroU64>,
     pub pattern: String,
     pub class: String,
 }

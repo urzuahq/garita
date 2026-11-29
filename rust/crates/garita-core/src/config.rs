@@ -118,14 +118,25 @@ pub enum Worktree {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
     CleanTree,
+    TestWeakening,
 }
 
 impl Builtin {
-    pub const ALL: [Builtin; 1] = [Builtin::CleanTree];
+    pub const ALL: [Builtin; 2] = [Builtin::CleanTree, Builtin::TestWeakening];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Builtin::CleanTree => "clean-tree",
+            Builtin::TestWeakening => crate::weakening::BUILTIN,
+        }
+    }
+
+    /// Whether it reads only git objects and the config, runs nothing but git and writes
+    /// nothing, so it may escalate a class (RFC-7 §1).
+    pub fn is_pure(self) -> bool {
+        match self {
+            Builtin::CleanTree => false,
+            Builtin::TestWeakening => true,
         }
     }
 }
@@ -181,6 +192,8 @@ pub enum CheckForm {
     },
     Builtin {
         builtin: Builtin,
+        /// A `test-weakening` check's settings; `None` for every other builtin.
+        settings: Option<crate::weakening::Settings>,
     },
 }
 

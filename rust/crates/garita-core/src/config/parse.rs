@@ -11,7 +11,8 @@ use super::{
 };
 use crate::argv::{Arg, Command, Placeholder};
 use crate::report::{CheckKind, ScopeKind, Severity, Trigger};
-use crate::risk::{MatchRule, RiskClass, RiskPolicy};
+use crate::risk::{Escalation, MatchRule, RiskClass, RiskPolicy};
+use crate::weakening::{self, Pattern, Rule, Settings};
 
 const TOP_KEYS: &[&str] = &[
     "schema_version",
@@ -27,7 +28,25 @@ const TOP_KEYS: &[&str] = &[
     "stages",
     "checks",
 ];
-const RISK_KEYS: &[&str] = &["classes", "default", "protected", "enforce", "match"];
+const RISK_KEYS: &[&str] = &[
+    "classes",
+    "default",
+    "protected",
+    "enforce",
+    "match",
+    "escalate",
+];
+const WEAKENING_KEYS: &[&str] = &["tests", "expected", "skip_markers", "assertions"];
+const ESCALATE_KEYS: &[&str] = &[
+    "rule",
+    "class",
+    "tests",
+    "expected",
+    "skip_markers",
+    "assertions",
+    "timeout",
+];
+const ESCALATE_TIMEOUT: Duration = Duration::from_secs(30);
 const CLASS_KEYS: &[&str] = &["name", "requires", "approvals", "author_counts", "evidence"];
 const HIGHEST_SYSTEM: u64 = 2;
 const CHECK_KEYS: &[&str] = &[
@@ -47,8 +66,13 @@ const CHECK_KEYS: &[&str] = &[
     "on",
     "advisory",
     "min_severity",
+    "tests",
+    "expected",
+    "skip_markers",
+    "assertions",
 ];
 const BUILTIN_FORBIDS: &[&str] = &["parser", "globs", "partition", "via", "exclude", "cwd"];
+const NOT_WEAKENING: &str = "only a `test-weakening` check reads test files";
 pub(super) const VIA_TURBO: &str = "turbo";
 const MIN_SEVERITY: &[(&str, Severity)] = &[
     ("error", Severity::Error),
@@ -465,6 +489,10 @@ impl Walker {
             .get("match")
             .map(|v| self.match_rules(v, &join(path, "match"), &names))
             .unwrap_or_default();
+        let escalate = f
+            .get("escalate")
+            .map(|v| self.escalations(v, &join(path, "escalate"), &names))
+            .unwrap_or_default();
         let classes: Option<Vec<RiskClass>> = classes.into_iter().collect();
         Some(RiskPolicy {
             classes: classes.filter(|c| !c.is_empty())?,
@@ -472,6 +500,7 @@ impl Walker {
             protected,
             enforce,
             rules: rules.into_iter().collect::<Option<_>>()?,
+            escalate: escalate.into_iter().collect::<Option<_>>()?,
         })
     }
 
@@ -637,6 +666,156 @@ impl Walker {
             );
         }
         rules
+    }
+
+    fn escalations(
+        &mut self,
+        value: &Value,
+        path: &str,
+        names: &[Option<&str>],
+    ) -> Vec<Option<Escalation>> {
+        let Some(items) = value.as_sequence() else {
+            self.wrong_type(
+                path,
+                "a list of escalations such as { rule: test-weakening, class: guarded, tests: [\"tests/**\"] }",
+            );
+            return vec![None];
+        };
+        items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| self.escalation(item, &format!("{path}[{i}]"), names))
+            .collect()
+    }
+
+    fn escalation(
+        &mut self,
+        value: &Value,
+        path: &str,
+        names: &[Option<&str>],
+    ) -> Option<Escalation> {
+        let f = self.fields(value, path, ESCALATE_KEYS);
+        if !value.is_mapping() {
+            return None;
+        }
+        let rule = match f.get("rule") {
+            Some(v) => self.escalation_rule(v, &join(path, "rule")),
+            None => {
+                self.missing(
+                    &join(path, "rule"),
+                    "name the builtin, such as test-weakening",
+                );
+                None
+            }
+        };
+        let class = match f.get("class") {
+            Some(v) => self.class_ref(v, &join(path, "class"), names),
+            None => {
+                self.missing(
+                    &join(path, "class"),
+                    "name the class a finding escalates to",
+                );
+                None
+            }
+        };
+        let settings = self.weakening(&f, path);
+        let timeout = match f.get("timeout") {
+            Some(v) => self.duration(v, &join(path, "timeout")),
+            None => Some(ESCALATE_TIMEOUT),
+        };
+        let (rule, only) = rule?;
+        Some(Escalation {
+            rule,
+            only,
+            class: class?,
+            settings: settings?,
+            timeout: timeout?,
+        })
+    }
+
+    /// A pure builtin's name, optionally with one of its rule ids after a `/`.
+    fn escalation_rule(&mut self, value: &Value, path: &str) -> Option<(String, Option<Rule>)> {
+        let text = self.string(value, path)?;
+        let (name, id) = match text.split_once('/') {
+            Some((name, id)) => (name, Some(id)),
+            None => (text.as_str(), None),
+        };
+        let pure: Vec<&str> = Builtin::ALL
+            .iter()
+            .filter(|b| b.is_pure())
+            .map(|b| b.as_str())
+            .collect();
+        let message = match Builtin::ALL.into_iter().find(|b| b.as_str() == name) {
+            None => format!(
+                "`{name}` is not a builtin; the builtins that may escalate are {}",
+                pure.join(", ")
+            ),
+            Some(b) if !b.is_pure() => format!(
+                "only a pure builtin may escalate, and `{name}` reads the working tree; the builtins that may are {}",
+                pure.join(", ")
+            ),
+            Some(_) => match id {
+                None => return Some((text, None)),
+                Some(id) => match Rule::ALL.into_iter().find(|r| r.id() == id) {
+                    Some(rule) => return Some((text, Some(rule))),
+                    None => {
+                        let ids: Vec<&str> = Rule::ALL.iter().map(|r| r.id()).collect();
+                        format!(
+                            "`{id}` is not a rule of {}; its rules are {}",
+                            weakening::BUILTIN,
+                            ids.join(", ")
+                        )
+                    }
+                },
+            },
+        };
+        self.invalid(path, message);
+        None
+    }
+
+    /// The `test-weakening` keys of an escalation or a check at `path`.
+    fn weakening(&mut self, f: &Fields<'_>, path: &str) -> Option<Settings> {
+        let tests_path = join(path, "tests");
+        let tests = match f.get("tests") {
+            Some(v) => self.strings(v, &tests_path).filter(|t| {
+                if t.is_empty() {
+                    self.invalid(&tests_path, "list at least one glob naming the test files");
+                }
+                !t.is_empty()
+            }),
+            None => {
+                self.missing(&tests_path, "list the globs naming the test files it reads");
+                None
+            }
+        };
+        let expected = match f.get("expected") {
+            Some(v) => self.strings(v, &join(path, "expected")),
+            None => Some(Vec::new()),
+        };
+        let skip_markers =
+            self.patterns(f.get("skip_markers").copied(), &join(path, "skip_markers"));
+        let assertions = self.patterns(f.get("assertions").copied(), &join(path, "assertions"));
+        Some(Settings {
+            tests: tests?,
+            expected: expected?,
+            skip_markers: skip_markers?,
+            assertions: assertions?,
+        })
+    }
+
+    fn patterns(&mut self, value: Option<&Value>, path: &str) -> Option<Vec<Pattern>> {
+        let Some(value) = value else {
+            return Some(Vec::new());
+        };
+        let sources = self.strings(value, path)?;
+        let mut out = Vec::new();
+        for (i, source) in sources.iter().enumerate() {
+            match Pattern::new(source) {
+                Ok(p) => out.push(p),
+                Err(e) => self.invalid(&format!("{path}[{i}]"), e),
+            }
+        }
+        (out.len() == sources.len()).then_some(out)
     }
 
     fn requires(&mut self, value: &Value) -> Option<VersionReq> {
@@ -886,17 +1065,21 @@ impl Walker {
             present.as_slice(),
             f.get(present.first().copied().unwrap_or("run")),
         ) {
-            (["run"], Some(run)) => self.run_form(run, f.get("parser").copied(), path),
+            (["run"], Some(run)) => {
+                self.forbid(f, path, WEAKENING_KEYS, NOT_WEAKENING);
+                self.run_form(run, f.get("parser").copied(), path)
+            }
             (["native"], Some(native)) => {
                 let note = "a native check reads the tool's report itself";
                 self.forbid(f, path, &["parser"], note);
+                self.forbid(f, path, WEAKENING_KEYS, NOT_WEAKENING);
                 let tool = self.string(native, &join(path, "native"))?;
                 Some(CheckForm::Native { tool })
             }
             (["builtin"], Some(builtin)) => {
                 let note = "a builtin check takes no parser and no input";
                 self.forbid(f, path, BUILTIN_FORBIDS, note);
-                self.builtin(builtin, &join(path, "builtin"))
+                self.builtin(builtin, f, path)
             }
             ([], _) => {
                 let hint = "a check needs `run` (with an optional `parser`), `native` or `builtin`";
@@ -921,10 +1104,21 @@ impl Walker {
         }
     }
 
-    fn builtin(&mut self, value: &Value, path: &str) -> Option<CheckForm> {
+    fn builtin(&mut self, value: &Value, f: &Fields<'_>, check: &str) -> Option<CheckForm> {
+        let path = &join(check, "builtin");
         let name = self.string(value, path)?;
         match Builtin::ALL.into_iter().find(|b| b.as_str() == name) {
-            Some(builtin) => Some(CheckForm::Builtin { builtin }),
+            Some(Builtin::TestWeakening) => Some(CheckForm::Builtin {
+                builtin: Builtin::TestWeakening,
+                settings: Some(self.weakening(f, check)?),
+            }),
+            Some(builtin) => {
+                self.forbid(f, check, WEAKENING_KEYS, NOT_WEAKENING);
+                Some(CheckForm::Builtin {
+                    builtin,
+                    settings: None,
+                })
+            }
             None => {
                 let known: Vec<&str> = Builtin::ALL.iter().map(|b| b.as_str()).collect();
                 let message = format!(

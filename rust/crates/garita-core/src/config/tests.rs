@@ -102,7 +102,8 @@ fn rfc1_example_parses_as_written() {
     assert_eq!(
         clean.form,
         CheckForm::Builtin {
-            builtin: Builtin::CleanTree
+            builtin: Builtin::CleanTree,
+            settings: None,
         }
     );
     assert_eq!(clean.on, [Trigger::Push, Trigger::Ci, Trigger::Merge]);
@@ -562,7 +563,8 @@ fn a_builtin_check_parses() {
     assert_eq!(
         c.checks[0].form,
         CheckForm::Builtin {
-            builtin: Builtin::CleanTree
+            builtin: Builtin::CleanTree,
+            settings: None,
         }
     );
     assert_eq!(c.checks[0].kind, Some(CheckKind::Other));
@@ -1014,4 +1016,188 @@ fn budgets_stages_is_run_or_skip_and_needs_stages() {
         ["type budgets.stages"]
     );
     ok("schema_version: 1\nstages: [a]\nbudgets: { stages: run }\n");
+}
+
+const ESCALATE_EXAMPLE: &str = r#"
+schema_version: 1
+risk:
+  classes:
+    - { name: routine,  approvals: 0 }
+    - { name: standard, approvals: 0 }
+    - { name: guarded,  approvals: 1 }
+  default: standard
+  match:
+    - { paths: ["docs/**", "**/*.md"], class: routine }
+    - { paths: ["src/**", "tests/**"], class: standard }
+  escalate:
+    - rule: test-weakening
+      class: guarded
+      tests: ["**/tests/**", "**/*_test.rs", "**/*.test.{ts,tsx,js}", "**/test_*.py"]
+      expected: ["**/tests/contract/examples/**", "**/__snapshots__/**"]
+      skip_markers: ['#\[cfg\(any\(\)\)\]']
+      assertions: ['\bensure!\(']
+"#;
+
+fn with_escalate(entry: &str) -> String {
+    format!(
+        "schema_version: 1\nrisk:\n  classes: [{{ name: low }}, {{ name: high }}]\n  escalate:\n    - {entry}\n"
+    )
+}
+
+#[test]
+fn the_rfc7_escalation_parses_as_written() {
+    let risk = ok(ESCALATE_EXAMPLE).risk.unwrap();
+    assert_eq!(risk.escalate.len(), 1);
+    let e = &risk.escalate[0];
+    assert_eq!(e.rule, "test-weakening");
+    assert_eq!(e.only, None);
+    assert_eq!(e.class, 2);
+    assert_eq!(e.settings.tests.len(), 4);
+    assert_eq!(
+        e.settings.expected,
+        ["**/tests/contract/examples/**", "**/__snapshots__/**"]
+    );
+    assert_eq!(e.settings.skip_markers[0].as_str(), r"#\[cfg\(any\(\)\)\]");
+    assert_eq!(e.settings.assertions[0].as_str(), r"\bensure!\(");
+    assert_eq!(e.timeout, Duration::from_secs(30));
+}
+
+#[test]
+fn an_escalation_may_name_one_rule_and_a_timeout() {
+    let risk = ok(&with_escalate(
+        "{ rule: test-weakening/skip-added, class: high, tests: [\"t/**\"], timeout: 5s }",
+    ))
+    .risk
+    .unwrap();
+    let e = &risk.escalate[0];
+    assert_eq!(e.rule, "test-weakening/skip-added");
+    assert_eq!(e.only, Some(crate::weakening::Rule::SkipAdded));
+    assert_eq!(e.class, 1);
+    assert_eq!(e.timeout, Duration::from_secs(5));
+    assert!(e.settings.expected.is_empty());
+}
+
+#[test]
+fn an_escalation_needs_a_pure_known_builtin_and_a_known_rule() {
+    let e = errs(&with_escalate(
+        "{ rule: clean-tree, class: high, tests: [\"t/**\"] }",
+    ));
+    assert_eq!(e[0].path(), "risk.escalate[0].rule");
+    assert!(e[0].to_string().contains("pure"), "{e:?}");
+    let e = errs(&with_escalate(
+        "{ rule: tidy, class: high, tests: [\"t/**\"] }",
+    ));
+    assert_eq!(e[0].path(), "risk.escalate[0].rule");
+    assert!(e[0].to_string().contains("test-weakening"), "{e:?}");
+    let e = errs(&with_escalate(
+        "{ rule: test-weakening/gone, class: high, tests: [\"t/**\"] }",
+    ));
+    assert_eq!(e[0].path(), "risk.escalate[0].rule");
+    assert!(e[0].to_string().contains("skip-added"), "{e:?}");
+}
+
+#[test]
+fn an_escalation_needs_a_rule_a_declared_class_and_tests() {
+    assert_eq!(
+        paths(&with_escalate("{ class: high, tests: [\"t/**\"] }")),
+        ["risk.escalate[0].rule"]
+    );
+    assert_eq!(
+        paths(&with_escalate(
+            "{ rule: test-weakening, tests: [\"t/**\"] }"
+        )),
+        ["risk.escalate[0].class"]
+    );
+    assert_eq!(
+        paths(&with_escalate(
+            "{ rule: test-weakening, class: top, tests: [\"t/**\"] }"
+        )),
+        ["risk.escalate[0].class"]
+    );
+    assert_eq!(
+        paths(&with_escalate("{ rule: test-weakening, class: high }")),
+        ["risk.escalate[0].tests"]
+    );
+    assert_eq!(
+        paths(&with_escalate(
+            "{ rule: test-weakening, class: high, tests: [] }"
+        )),
+        ["risk.escalate[0].tests"]
+    );
+    assert_eq!(
+        paths(&with_escalate(
+            "{ rule: test-weakening, class: high, tests: [\"t/**\"], run: x }"
+        )),
+        ["risk.escalate[0].run"]
+    );
+    assert_eq!(
+        paths(&with_escalate(
+            "{ rule: test-weakening, class: high, tests: [\"t/**\"], timeout: 0s }"
+        )),
+        ["risk.escalate[0].timeout"]
+    );
+    assert_eq!(
+        paths("schema_version: 1\nrisk:\n  classes: [{ name: a }]\n  escalate: x\n"),
+        ["risk.escalate"]
+    );
+}
+
+#[test]
+fn a_pattern_that_does_not_compile_is_an_error_at_its_key() {
+    let found = paths(&with_escalate(
+        "{ rule: test-weakening, class: high, tests: [\"t/**\"], skip_markers: [ok, \"(\"], assertions: ['(a)\\1'] }",
+    ));
+    assert_eq!(
+        found,
+        [
+            "risk.escalate[0].skip_markers[1]",
+            "risk.escalate[0].assertions[0]"
+        ]
+    );
+}
+
+#[test]
+fn a_test_weakening_check_takes_the_escalation_keys_but_timeout() {
+    let c = ok(&with_check(
+        "    builtin: test-weakening\n    tests: [\"tests/**\"]\n    expected: [\"golden/**\"]\n    skip_markers: [x]\n    assertions: [y]\n    min_severity: error\n    on: [ci]\n",
+    ));
+    let check = &c.checks[0];
+    let CheckForm::Builtin {
+        builtin,
+        settings: Some(settings),
+    } = &check.form
+    else {
+        panic!("{:?}", check.form);
+    };
+    assert_eq!(*builtin, Builtin::TestWeakening);
+    assert_eq!(settings.tests, ["tests/**"]);
+    assert_eq!(settings.expected, ["golden/**"]);
+    assert_eq!(
+        paths(&with_check("    builtin: test-weakening\n")),
+        ["checks.c.tests"]
+    );
+    assert_eq!(
+        paths(&with_check(
+            "    builtin: test-weakening\n    tests: [a]\n    timeout: 5s\n"
+        )),
+        ["checks.c.timeout"]
+    );
+    assert_eq!(
+        paths(&with_check(
+            "    builtin: test-weakening\n    tests: [a]\n    assertions: [\"(\"]\n"
+        )),
+        ["checks.c.assertions[0]"]
+    );
+}
+
+#[test]
+fn only_test_weakening_takes_its_keys() {
+    assert_eq!(
+        paths(&with_check("    builtin: clean-tree\n    tests: [a]\n")),
+        ["checks.c.tests"]
+    );
+    assert_eq!(
+        paths(&with_check("    run: x\n    assertions: [a]\n")),
+        ["checks.c.assertions"]
+    );
 }
