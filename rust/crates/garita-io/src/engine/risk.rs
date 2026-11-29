@@ -60,6 +60,7 @@ fn required_at_ci(config: &Config) -> Vec<RequiredCheck> {
             check: c.name.clone(),
             system: 0,
             status: None,
+            met_by: None,
         })
         .collect()
 }
@@ -71,6 +72,8 @@ pub(crate) struct Judged {
     pub findings: Vec<Finding>,
     /// The merge base's config, when it declares a readable policy; its required checks are used.
     pub base: Option<Config>,
+    /// Every path the class was matched on, both sides of a rename and deleted paths among them.
+    pub touched: Vec<String>,
 }
 
 impl Judged {
@@ -80,6 +83,7 @@ impl Judged {
             risk: Some(Risk::base_unreadable()),
             findings: vec![run_finding(Severity::Info, "risk-unreadable", message)],
             base: None,
+            touched: Vec::new(),
         }
     }
 
@@ -87,6 +91,7 @@ impl Judged {
         risk: None,
         findings: Vec::new(),
         base: None,
+        touched: Vec::new(),
     };
 }
 
@@ -113,21 +118,36 @@ pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool, head_declares
         _ => return Judged::NO_POLICY,
     };
     match at_merge_base(root, &merge_base, staged) {
-        Ok(Some((risk, base, findings))) => Judged {
+        Ok(Some(AtBase {
+            risk,
+            base,
+            findings,
+            touched,
+        })) => Judged {
             risk: Some(risk),
             findings,
             base: Some(base),
+            touched,
         },
         Ok(None) => Judged::NO_POLICY,
         Err(why) => Judged::unreadable(&why),
     }
 }
 
+/// The class judged by the merge base's policy, the policy's config, the escalation pass's
+/// findings, and every path the class was matched on.
+struct AtBase {
+    risk: Risk,
+    base: Config,
+    findings: Vec<Finding>,
+    touched: Vec<String>,
+}
+
 fn at_merge_base(
     root: &Path,
     merge_base: &ObjectId,
     staged: bool,
-) -> Result<Option<(Risk, Config, Vec<Finding>)>, String> {
+) -> Result<Option<AtBase>, String> {
     let path = config_file::PATH;
     let at = format!("{path} at the merge base {}", short(merge_base));
     let text = match git::show_file(root, merge_base.as_str(), path) {
@@ -152,7 +172,17 @@ fn at_merge_base(
             findings.push(finding);
         }
     }
-    Ok(Some((policy.report(matched), config, findings)))
+    let paths = touched
+        .into_iter()
+        .flat_map(|t| [Some(t.path), t.from])
+        .flatten()
+        .collect();
+    Ok(Some(AtBase {
+        risk: policy.report(matched),
+        base: config,
+        findings,
+        touched: paths,
+    }))
 }
 
 fn short(id: &ObjectId) -> &str {

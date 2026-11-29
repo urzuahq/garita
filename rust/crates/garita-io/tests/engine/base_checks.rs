@@ -75,6 +75,7 @@ fn garita_risk_lists_a_required_check_the_head_drops() {
         check: "gate".into(),
         system: 0,
         status: None,
+        met_by: None,
     };
     assert!(risk.required.contains(&gate), "{risk:?}");
     assert_eq!(risk.met, None);

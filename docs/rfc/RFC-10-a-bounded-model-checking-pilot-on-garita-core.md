@@ -1,10 +1,14 @@
 ---
 Stable-Id: 01M8M18K5ZQAEPDWSR6PHD0B47
-Status: Draft
+Status: Accepted
 Date: 2026-11-29
+Accepted-on: 2026-11-29
 Author: beauwilliams
 ---
 # 10 — A bounded model-checking pilot on garita-core
+
+> **Accepted, 2026-11-29.** The maintainer accepted this record, in answer to "Mark garita's
+> RFCs 6-10 Accepted?": "accept all five now" (decision 388).
 
 ## Summary
 

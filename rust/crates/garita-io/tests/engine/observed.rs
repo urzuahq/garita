@@ -309,8 +309,9 @@ fn a_commit_run_with_no_base_ref_reports_no_risk_finding() {
 }
 
 #[test]
-fn a_required_check_skipped_for_want_of_a_file_is_named_with_its_status() {
-    let gate = "  gate:\n    run: sh gate.sh {files}\n    on: [ci]\n    globs: ['src/**']\n";
+fn a_required_check_skipped_for_want_of_a_file_is_not_named_beside_a_failure() {
+    let gate = "  gate:\n    run: sh gate.sh {files}\n    on: [ci]\n    globs: ['src/**']\n  \
+                lint:\n    run: sh gate.sh\n    on: [ci]\n";
     let top = "triggers:\n  ci: { scope: changed }\n";
     let repo = branched(
         &cfg(OBSERVED, top, gate),
@@ -324,16 +325,12 @@ fn a_required_check_skipped_for_want_of_a_file_is_named_with_its_status() {
     let found = risk_findings(&out);
     assert_eq!(found.len(), 1, "{:#?}", out.findings);
     assert!(
-        found[0].message.contains("`gate` (skipped)"),
+        found[0].message.ends_with("`lint` (fail)"),
         "{}",
         found[0].message
     );
-    assert!(
-        !found[0].message.contains("did not pass"),
-        "{}",
-        found[0].message
-    );
-    assert_eq!(out.exit_code(), 0);
+    assert!(!found[0].message.contains("`gate`"), "{}", found[0].message);
+    assert_eq!(out.exit_code(), 1);
 }
 
 #[test]

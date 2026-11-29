@@ -119,6 +119,7 @@ fn required(report: &Report) -> Vec<RequiredCheck> {
             check: c.name.clone(),
             system: 0,
             status: Some(c.status),
+            met_by: None,
         })
         .collect()
 }
@@ -206,6 +207,7 @@ fn risk_read_report() -> Report {
             check: check.into(),
             system: 0,
             status: None,
+            met_by: None,
         })
         .collect();
     let risk = policy.report(policy.match_change(&[Touched::path("docs/a.md")]));

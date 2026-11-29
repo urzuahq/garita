@@ -98,6 +98,7 @@ fn a_matched_class_reports_its_properties_and_required_checks() {
             check: "ok".into(),
             system: 0,
             status: Some(CheckStatus::Pass),
+            met_by: None,
         }]
     );
 }
