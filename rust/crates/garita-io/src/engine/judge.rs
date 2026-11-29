@@ -77,8 +77,10 @@ struct Tally<'a> {
     not_run: Option<RunError>,
     suppressed: BTreeMap<Severity, u64>,
     notable: Vec<String>,
-    /// Errors raised only because the class requires the check, which say nothing of the tool's own exit.
-    required_errors: usize,
+    /// Each unit's `no-op` finding and whether its tool exited zero, settled once every unit ran.
+    no_ops: Vec<(usize, bool)>,
+    /// The units judged: runs, turbo tasks, and runs killed before they could be read.
+    units: usize,
 }
 
 pub fn judge(plan: &Plan<'_>, executed: Executed) -> CheckResult {
@@ -90,7 +92,8 @@ pub fn judge(plan: &Plan<'_>, executed: Executed) -> CheckResult {
         not_run: None,
         suppressed: BTreeMap::new(),
         notable: Vec::new(),
-        required_errors: 0,
+        no_ops: Vec::new(),
+        units: 0,
     };
     for run in &executed.runs {
         match &run.outcome {
@@ -105,6 +108,7 @@ pub fn judge(plan: &Plan<'_>, executed: Executed) -> CheckResult {
             Ok(Outcome::Ran(finished)) => tally.unit(run, finished),
         }
     }
+    tally.settle_no_ops();
     tally.budget(executed.duration);
     let check = plan.check;
     if check.advisory {
@@ -163,6 +167,9 @@ impl Tally<'_> {
     }
 
     fn unit(&mut self, run: &UnitRun, finished: &Finished) {
+        if finished.timed_out || finished.signal.is_some() {
+            self.units += 1;
+        }
         if finished.timed_out {
             let why = format!(
                 "timed out after {} and was killed",
@@ -190,6 +197,7 @@ impl Tally<'_> {
     fn parsed(&mut self, output: &ToolOutput<'_>, cwd: &str, given: Option<u64>) {
         let context = ParseContext { cwd, files: given };
         let parsed = self.plan.adapter.parse(output, &context);
+        self.units += 1;
         for (unit, count) in parsed.examined {
             let sum = self.examined.entry(unit).or_insert(0);
             *sum = sum.saturating_add(count);
@@ -212,14 +220,10 @@ impl Tally<'_> {
     }
 
     /// A tool that examined nothing is a finding, never a pass: an error when it also exited
-    /// non-zero or the class requires and enforces the check, else a warning.
+    /// non-zero, else a warning, until [`Self::settle_no_ops`] weighs the whole check.
     fn nothing(&mut self, output: &ToolOutput<'_>, cwd: &str, given: Option<u64>) {
         let name = self.name().to_string();
-        let place = if cwd.is_empty() {
-            String::new()
-        } else {
-            format!(" in {cwd}")
-        };
+        let place = place(cwd);
         let code = output.exit_code.filter(|c| *c != 0);
         let message = match (code, given.filter(|n| *n > 0)) {
             (Some(code), _) => {
@@ -232,25 +236,44 @@ impl Tally<'_> {
             ),
             (None, None) => format!("{name} examined nothing{place}"),
         };
-        let severity = if code.is_some() {
-            Severity::Error
+        self.no_op(code.is_none(), message);
+    }
+
+    fn no_op(&mut self, zero_exit: bool, message: String) {
+        let name = self.name().to_string();
+        let severity = if zero_exit {
+            Severity::Warning
         } else {
-            self.zero_exit_no_op()
+            Severity::Error
         };
+        self.no_ops.push((self.findings.len(), zero_exit));
         self.findings
             .push(finding(&name, severity, "no-op", message));
     }
 
-    fn zero_exit_no_op(&mut self) -> Severity {
-        if !self.plan.required {
-            return Severity::Warning;
+    /// A unit's no-op is `no-op` only when the whole check examined nothing (RFC-1 §5, RFC-3 §3),
+    /// and only then does a required, enforced check fail on a zero exit; otherwise it is
+    /// `empty-unit`. The check examined nothing when its summed counts are all zero, or when
+    /// every unit was itself a no-op; an empty `examined` from a run that reports no count is not one.
+    fn settle_no_ops(&mut self) {
+        let required = self.plan.required;
+        let counted_zero = !self.examined.is_empty() && self.examined.values().all(|n| *n == 0);
+        let examined_nothing = counted_zero || self.units == self.no_ops.len();
+        for &(i, zero_exit) in &self.no_ops {
+            let Some(f) = self.findings.get_mut(i) else {
+                continue;
+            };
+            if !examined_nothing {
+                f.rule = "empty-unit".to_string();
+                f.fingerprint = Some(fingerprint(&f.rule, f.file.as_deref(), &f.message));
+            } else if zero_exit && required {
+                f.severity = Severity::Error;
+            }
         }
-        self.required_errors += 1;
-        Severity::Error
     }
 
     fn turbo(&mut self, tasks: &Result<Vec<TaskLog>, String>, finished: &Finished) {
-        let errors_before = self.turbo_errors();
+        let errors_before = self.errors();
         match tasks {
             Ok(tasks) => {
                 for task in tasks {
@@ -270,7 +293,7 @@ impl Tally<'_> {
             }
         }
         let code = finished.exit_code.unwrap_or_default();
-        if code != 0 && self.turbo_errors() == errors_before {
+        if code != 0 && self.errors() == errors_before {
             self.note(notable(&finished.stderr, &finished.stdout));
             self.unrecognized(format!(
                 "turbo exited with code {code} but no task reported an error"
@@ -310,17 +333,14 @@ impl Tally<'_> {
 
     /// A task with no log file wrote its output only to turbo's own, so that is the detail.
     fn task_without_log(&mut self, task: &TaskLog, finished: &Finished) {
+        self.units += 1;
         let failed = match task.exit_code {
             Some(code) => code != 0,
             None => finished.exit_code != Some(0),
         };
         if !failed {
             if task.exit_code.is_none() {
-                let name = self.name().to_string();
-                let message = format!("{} has no execution record", task.task);
-                let severity = self.zero_exit_no_op();
-                self.findings
-                    .push(finding(&name, severity, "no-op", message));
+                self.no_op(true, format!("{} has no execution record", task.task));
             }
             return;
         }
@@ -353,10 +373,6 @@ impl Tally<'_> {
             .iter()
             .filter(|f| f.severity == Severity::Error)
             .count()
-    }
-
-    fn turbo_errors(&self) -> usize {
-        self.errors().saturating_sub(self.required_errors)
     }
 
     fn unrecognized(&mut self, message: String) {
@@ -402,6 +418,14 @@ impl Tally<'_> {
         let name = check.name.clone();
         self.findings
             .push(finding(&name, severity, "budget", message));
+    }
+}
+
+fn place(cwd: &str) -> String {
+    if cwd.is_empty() {
+        String::new()
+    } else {
+        format!(" in {cwd}")
     }
 }
 
