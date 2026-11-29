@@ -164,6 +164,18 @@ impl<'a> Session<'a> {
         self.base.as_ref().unwrap_or(&self.loaded.config)
     }
 
+    /// Whether the change's class requires `check`: the merge base's required checks when its
+    /// policy is readable, otherwise the change's own blocking checks; none without a class.
+    fn requires(&self, check: &Check) -> bool {
+        if self.risk.is_none() {
+            return false;
+        }
+        match self.checks().required_names() {
+            Some(names) => names.contains(&check.name.as_str()),
+            None => !check.advisory,
+        }
+    }
+
     fn checks(&self) -> Checks<'_> {
         Checks::new(
             &self.loaded.config,
@@ -180,7 +192,15 @@ impl<'a> Session<'a> {
             let result = match pick {
                 Pick::Run(owned) => {
                     let trigger = self.request.trigger;
-                    match plan::plan(&self.root, owned.config, trigger, owned.check, scope) {
+                    let required = self.requires(owned.check);
+                    match plan::plan(
+                        &self.root,
+                        owned.config,
+                        trigger,
+                        owned.check,
+                        scope,
+                        required,
+                    ) {
                         Planned::Run(plan) => {
                             plan_slots.push(slots.len());
                             plans.push(plan);

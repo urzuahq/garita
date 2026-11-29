@@ -459,7 +459,11 @@ fn with_an_unreadable_base_policy_a_crashed_head_check_fails_the_class() {
         |r| config(r, broken, ""),
         |r| {
             let dies = r.tool("dies", "kill -9 $$");
-            config(r, POLICY, &format!("  gate:\n    run: {dies}\n    on: [ci]\n"))
+            config(
+                r,
+                POLICY,
+                &format!("  gate:\n    run: {dies}\n    on: [ci]\n"),
+            )
         },
     );
     assert_crash_fails_the_class(&repo);

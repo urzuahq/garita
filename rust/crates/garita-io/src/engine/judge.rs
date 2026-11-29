@@ -354,6 +354,7 @@ impl Tally<'_> {
 
     fn crash(&mut self, why: &str) {
         let severity = match self.config.on_crash {
+            _ if self.plan.required => Severity::Error,
             OnCrash::Fail => Severity::Error,
             OnCrash::Warn => Severity::Warning,
         };

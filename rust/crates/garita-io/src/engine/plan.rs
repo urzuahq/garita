@@ -36,6 +36,8 @@ pub struct Plan<'a> {
     pub findings: Vec<Finding>,
     pub timeout: Duration,
     pub trigger: Trigger,
+    /// The class requires the check, so a crash or timeout fails it whatever `on_crash` says.
+    pub required: bool,
     pub turbo: bool,
     pub env: Vec<(OsString, OsString)>,
 }
@@ -60,8 +62,9 @@ pub fn plan<'a>(
     trigger: Trigger,
     check: &'a Check,
     scope: &Resolved,
+    required: bool,
 ) -> Planned<'a> {
-    match try_plan(root, config, trigger, check, scope) {
+    match try_plan(root, config, trigger, check, scope, required) {
         Ok(planned) => planned,
         Err(reason) => Planned::NotRun {
             check,
@@ -76,6 +79,7 @@ fn try_plan<'a>(
     trigger: Trigger,
     check: &'a Check,
     scope: &Resolved,
+    required: bool,
 ) -> Result<Planned<'a>, RunError> {
     let CheckForm::Run {
         command, parser, ..
@@ -164,6 +168,7 @@ fn try_plan<'a>(
         findings,
         timeout: config.timeout(check, trigger),
         trigger,
+        required,
         turbo,
         env,
     }))
@@ -376,8 +381,15 @@ mod tests {
         );
         let (_, missing) =
             check_named("schema_version: 1\nchecks:\n  a:\n    run: x\n    cwd: nope\n");
-        let git = plan(&dir, &config, Trigger::Commit, &partitioned, &resolved());
-        let cwd = plan(&dir, &config, Trigger::Commit, &missing, &resolved());
+        let git = plan(
+            &dir,
+            &config,
+            Trigger::Commit,
+            &partitioned,
+            &resolved(),
+            false,
+        );
+        let cwd = plan(&dir, &config, Trigger::Commit, &missing, &resolved(), false);
         std::fs::remove_dir_all(&dir).unwrap();
         let (Planned::NotRun { reason: git, .. }, Planned::NotRun { reason: cwd, .. }) = (git, cwd)
         else {
