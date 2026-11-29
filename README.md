@@ -16,7 +16,7 @@ decision-model checks garita can run, such as whether an agent's turn is really 
 
 ## Status
 
-In development: the RFCs are in draft. Releases are on the
+In development: RFC-1 to RFC-4 are accepted. Releases are on the
 [releases page](https://github.com/urzuahq/garita/releases), for Linux x86_64 and macOS on Apple
 Silicon.
 
