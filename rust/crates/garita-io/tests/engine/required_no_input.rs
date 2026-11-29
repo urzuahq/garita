@@ -195,3 +195,82 @@ fn a_no_input_skip_without_a_policy_changes_nothing() {
     assert_eq!(r.status, RunStatus::Pass);
     assert_receipt_agrees(&repo, r);
 }
+
+/// A config whose `rust` check runs at `on` over `src/**` with `extra`, the `ci` trigger seeing
+/// the change's files and `commit` the staged ones.
+fn rust_at(repo: &Repo, on: &str, extra: &str) -> String {
+    let fail = repo.tool("fail", "exit 1");
+    let rust = format!(
+        "  rust:\n    run: {fail} {{files}}\n    globs: ['src/**']\n    on: [{on}]\n{extra}"
+    );
+    config(ENFORCED, &rust)
+}
+
+/// `main` holds `src/a.rs` and `docs/a.md` under `rust_at(on, extra)`; the `feature` branch
+/// commits what `head` writes.
+fn feature(on: &str, extra: &str, head: impl Fn(&Repo)) -> Repo {
+    let repo = Repo::new();
+    repo.config(&rust_at(&repo, on, extra));
+    repo.write("src/a.rs", "a\n");
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    head(&repo);
+    repo.commit_all("head");
+    repo
+}
+
+fn assert_not_counted(repo: &Repo, report: &Report) {
+    let risk = risk(report);
+    assert_eq!(required(&risk, "rust").met_by, None, "{risk:#?}");
+    assert_eq!((risk.met, risk.reached), (Some(false), None));
+    assert_receipt_agrees(repo, report);
+}
+
+#[test]
+fn files_flag_cannot_narrow_a_covered_change_into_a_no_input_pass() {
+    let repo = feature("ci", "", |r| r.write("src/a.rs", "edited\n"));
+    let mut request = repo.request(Trigger::Ci);
+    request.files = Some(vec!["docs/a.md".into()]);
+    let out = repo.run_request(&request);
+    assert_eq!(rules(&out.report, "rust"), ["no-input"]);
+    assert_not_counted(&repo, &out.report);
+    assert_eq!(out.exit_code(), 1);
+}
+
+#[test]
+fn a_staged_covered_edit_whose_working_file_is_removed_does_not_meet_at_commit() {
+    let repo = feature("commit", "", |r| r.write("docs/b.md", "b\n"));
+    repo.write("src/a.rs", "staged\n");
+    repo.stage(&["src/a.rs"]);
+    std::fs::remove_file(repo.root().join("src/a.rs")).unwrap();
+    let out = repo.run_at(Trigger::Commit);
+    assert_eq!(rules(&out.report, "rust"), ["no-input"]);
+    assert_not_counted(&repo, &out.report);
+}
+
+#[test]
+fn a_committed_covered_edit_missing_from_the_worktree_does_not_meet_at_ci() {
+    let repo = feature("ci", "", |r| r.write("src/a.rs", "edited\n"));
+    std::fs::remove_file(repo.root().join("src/a.rs")).unwrap();
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(rules(&out.report, "rust"), ["no-input"]);
+    assert_not_counted(&repo, &out.report);
+}
+
+#[test]
+fn a_staged_docs_change_beside_an_unstaged_rust_edit_meets_at_commit() {
+    let repo = feature("commit", "", |r| r.write("docs/b.md", "b\n"));
+    repo.write("docs/a.md", "staged\n");
+    repo.stage(&["docs/a.md"]);
+    repo.write("src/a.rs", "unstaged\n");
+    assert_counted(&repo, &repo.run_at(Trigger::Commit).report);
+}
+
+#[test]
+fn files_only_in_a_directory_the_base_excludes_meet_the_class() {
+    let repo = feature("ci", "    exclude: ['src/gen/**']\n", |r| {
+        r.write("src/gen/x.rs", "x\n");
+    });
+    assert_counted(&repo, &repo.run_at(Trigger::Ci).report);
+}

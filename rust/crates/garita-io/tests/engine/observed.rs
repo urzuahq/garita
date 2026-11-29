@@ -329,6 +329,7 @@ fn a_required_check_skipped_for_want_of_a_file_is_not_named_beside_a_failure() {
         "{}",
         found[0].message
     );
+    assert!(!found[0].message.contains("`gate`"), "{}", found[0].message);
     assert_eq!(out.exit_code(), 1);
 }
 
