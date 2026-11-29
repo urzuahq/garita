@@ -79,8 +79,8 @@ struct Tally<'a> {
     notable: Vec<String>,
     /// Each unit's `no-op` finding and whether its tool exited zero, settled once every unit ran.
     no_ops: Vec<(usize, bool)>,
-    /// Some unit reported a count above zero, or gave other evidence that it examined something.
-    examined_something: bool,
+    /// The units judged: runs, turbo tasks, and runs killed before they could be read.
+    units: usize,
 }
 
 pub fn judge(plan: &Plan<'_>, executed: Executed) -> CheckResult {
@@ -93,7 +93,7 @@ pub fn judge(plan: &Plan<'_>, executed: Executed) -> CheckResult {
         suppressed: BTreeMap::new(),
         notable: Vec::new(),
         no_ops: Vec::new(),
-        examined_something: false,
+        units: 0,
     };
     for run in &executed.runs {
         match &run.outcome {
@@ -167,6 +167,9 @@ impl Tally<'_> {
     }
 
     fn unit(&mut self, run: &UnitRun, finished: &Finished) {
+        if finished.timed_out || finished.signal.is_some() {
+            self.units += 1;
+        }
         if finished.timed_out {
             let why = format!(
                 "timed out after {} and was killed",
@@ -194,8 +197,7 @@ impl Tally<'_> {
     fn parsed(&mut self, output: &ToolOutput<'_>, cwd: &str, given: Option<u64>) {
         let context = ParseContext { cwd, files: given };
         let parsed = self.plan.adapter.parse(output, &context);
-        let examined = examined_something(self.plan.adapter, &parsed);
-        self.examined_something |= examined;
+        self.units += 1;
         for (unit, count) in parsed.examined {
             let sum = self.examined.entry(unit).or_insert(0);
             *sum = sum.saturating_add(count);
@@ -211,10 +213,6 @@ impl Tally<'_> {
             }
         }
         match parsed.outcome {
-            Parsed::Clean if !examined => {
-                let message = format!("{name} gave no count of what it examined{}", place(cwd));
-                self.no_op(true, message);
-            }
             Parsed::Clean | Parsed::Findings => {}
             Parsed::Crashed { reason } => self.crash(&reason),
             Parsed::Nothing => self.nothing(output, cwd, given),
@@ -253,15 +251,19 @@ impl Tally<'_> {
             .push(finding(&name, severity, "no-op", message));
     }
 
-    /// A unit's no-op is `no-op` only when the whole check examined nothing (RFC-3 §3), and only
-    /// then does a required, enforced check fail on a zero exit; otherwise it is `empty-unit`.
+    /// A unit's no-op is `no-op` only when the whole check examined nothing (RFC-1 §5, RFC-3 §3),
+    /// and only then does a required, enforced check fail on a zero exit; otherwise it is
+    /// `empty-unit`. The check examined nothing when its summed counts are all zero, or when
+    /// every unit was itself a no-op; an empty `examined` from a run that reports no count is not one.
     fn settle_no_ops(&mut self) {
         let required = self.plan.required;
+        let counted_zero = !self.examined.is_empty() && self.examined.values().all(|n| *n == 0);
+        let examined_nothing = counted_zero || self.units == self.no_ops.len();
         for &(i, zero_exit) in &self.no_ops {
             let Some(f) = self.findings.get_mut(i) else {
                 continue;
             };
-            if self.examined_something {
+            if !examined_nothing {
                 f.rule = "empty-unit".to_string();
                 f.fingerprint = Some(fingerprint(&f.rule, f.file.as_deref(), &f.message));
             } else if zero_exit && required {
@@ -331,6 +333,7 @@ impl Tally<'_> {
 
     /// A task with no log file wrote its output only to turbo's own, so that is the detail.
     fn task_without_log(&mut self, task: &TaskLog, finished: &Finished) {
+        self.units += 1;
         let failed = match task.exit_code {
             Some(code) => code != 0,
             None => finished.exit_code != Some(0),
@@ -424,24 +427,6 @@ fn place(cwd: &str) -> String {
     } else {
         format!(" in {cwd}")
     }
-}
-
-/// A unit with no count examined something when it found something, or when its adapter never
-/// counts on its own; silent output from one that does count proves nothing.
-fn examined_something(adapter: Adapter, parsed: &garita_core::adapter::Parsed) -> bool {
-    if parsed.examined.values().any(|n| *n > 0) {
-        return true;
-    }
-    let counts = match adapter {
-        Adapter::Oxlint | Adapter::Oxfmt => true,
-        Adapter::Tsc | Adapter::ExitCode => false,
-    };
-    parsed.examined.is_empty()
-        && match parsed.outcome {
-            Parsed::Findings => true,
-            Parsed::Clean => !counts,
-            Parsed::Crashed { .. } | Parsed::Nothing => false,
-        }
 }
 
 pub fn status_of(findings: &[Finding]) -> CheckStatus {
