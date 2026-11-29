@@ -51,6 +51,7 @@ script verifies, and how to build from source.
 - [RFC-2](docs/rfc/RFC-2-adapters-and-native-tools.md): adapters and native tools.
 - [RFC-3](docs/rfc/RFC-3-systems-and-risk-classes.md): systems and risk classes; matching and
   reporting a class works, and the systems above 0 are a later phase.
+- [RFC-4](docs/rfc/RFC-4-ci-and-releases.md): CI, changesets and releases.
 
 garita's output follows the contract in
 [agent-cli-kit](https://github.com/urzuahq/agent-cli-kit).
