@@ -77,6 +77,8 @@ struct Tally<'a> {
     not_run: Option<RunError>,
     suppressed: BTreeMap<Severity, u64>,
     notable: Vec<String>,
+    /// Errors raised only because the class requires the check, which say nothing of the tool's own exit.
+    required_errors: usize,
 }
 
 pub fn judge(plan: &Plan<'_>, executed: Executed) -> CheckResult {
@@ -88,6 +90,7 @@ pub fn judge(plan: &Plan<'_>, executed: Executed) -> CheckResult {
         not_run: None,
         suppressed: BTreeMap::new(),
         notable: Vec::new(),
+        required_errors: 0,
     };
     for run in &executed.runs {
         match &run.outcome {
@@ -228,17 +231,25 @@ impl Tally<'_> {
             ),
             (None, None) => format!("{name} examined nothing{place}"),
         };
-        let severity = if code.is_some() || self.plan.required {
+        let severity = if code.is_some() {
             Severity::Error
         } else {
-            Severity::Warning
+            self.zero_exit_no_op()
         };
         self.findings
             .push(finding(&name, severity, "no-op", message));
     }
 
+    fn zero_exit_no_op(&mut self) -> Severity {
+        if !self.plan.required {
+            return Severity::Warning;
+        }
+        self.required_errors += 1;
+        Severity::Error
+    }
+
     fn turbo(&mut self, tasks: &Result<Vec<TaskLog>, String>, finished: &Finished) {
-        let errors_before = self.errors();
+        let errors_before = self.turbo_errors();
         match tasks {
             Ok(tasks) => {
                 for task in tasks {
@@ -258,7 +269,7 @@ impl Tally<'_> {
             }
         }
         let code = finished.exit_code.unwrap_or_default();
-        if code != 0 && self.errors() == errors_before {
+        if code != 0 && self.turbo_errors() == errors_before {
             self.note(notable(&finished.stderr, &finished.stdout));
             self.unrecognized(format!(
                 "turbo exited with code {code} but no task reported an error"
@@ -306,8 +317,9 @@ impl Tally<'_> {
             if task.exit_code.is_none() {
                 let name = self.name().to_string();
                 let message = format!("{} has no execution record", task.task);
+                let severity = self.zero_exit_no_op();
                 self.findings
-                    .push(finding(&name, Severity::Warning, "no-op", message));
+                    .push(finding(&name, severity, "no-op", message));
             }
             return;
         }
@@ -340,6 +352,10 @@ impl Tally<'_> {
             .iter()
             .filter(|f| f.severity == Severity::Error)
             .count()
+    }
+
+    fn turbo_errors(&self) -> usize {
+        self.errors() - self.required_errors
     }
 
     fn unrecognized(&mut self, message: String) {
