@@ -1,8 +1,11 @@
 //! Risk classes and how a change is matched to one (RFC-3 §3).
 
+use std::time::Duration;
+
 use crate::config::EvidenceAccept;
 use crate::glob;
 use crate::report::{MatchedBy, Risk, RiskSource};
+use crate::weakening::{Rule, Settings, Weakening};
 
 /// Paths that match the highest class whatever the policy says, since a change to them can
 /// change the gate itself or the spec its checks are held to.
@@ -30,6 +33,34 @@ pub struct MatchRule {
     pub class: usize,
 }
 
+/// A `risk.escalate` entry: a pure builtin whose findings raise the class (RFC-7 §1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Escalation {
+    /// As written, such as `test-weakening/skip-added`.
+    pub rule: String,
+    /// The one rule that escalates; `None` escalates on every finding.
+    pub only: Option<Rule>,
+    /// An index into [`RiskPolicy::classes`].
+    pub class: usize,
+    pub settings: Settings,
+    pub timeout: Duration,
+}
+
+impl Escalation {
+    /// Whether a finding of `rule` escalates; a pass that could not run always does.
+    pub fn escalates(&self, rule: Rule) -> bool {
+        rule == Rule::Unavailable || self.only.is_none_or(|only| only == rule)
+    }
+}
+
+/// A finding of the pass an escalation ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Escalated {
+    /// An index into [`RiskPolicy::escalate`].
+    pub entry: usize,
+    pub weakening: Weakening,
+}
+
 /// The `risk` section of a config; parsing guarantees every index names a class.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RiskPolicy {
@@ -41,6 +72,7 @@ pub struct RiskPolicy {
     pub protected: Vec<String>,
     pub enforce: bool,
     pub rules: Vec<MatchRule>,
+    pub escalate: Vec<Escalation>,
 }
 
 /// A path a change touches; a rename or copy also names the path it came from.
@@ -134,7 +166,9 @@ impl RiskPolicy {
                     .into_iter()
                     .filter(|(_, class, _)| *class == top)
                     .map(|(path, class, pattern)| MatchedBy {
+                        rule: None,
                         path,
+                        line: None,
                         pattern,
                         class: self.classes[class].name.clone(),
                     })
@@ -151,6 +185,45 @@ impl RiskPolicy {
                 matched_by: Vec::new(),
             },
         }
+    }
+
+    /// The class `matched` raised to the highest class an escalating finding names: a floor, so
+    /// never lowered. The findings that set it join `matched_by`.
+    pub fn escalate(&self, matched: Matched, found: &[Escalated]) -> Matched {
+        let hits: Vec<(&Escalation, &Weakening)> = found
+            .iter()
+            .filter_map(|f| Some((self.escalate.get(f.entry)?, &f.weakening)))
+            .filter(|(e, w)| e.escalates(w.rule))
+            .collect();
+        let Some(top) = hits.iter().map(|(e, _)| e.class).max() else {
+            return matched;
+        };
+        if top < matched.class {
+            return matched;
+        }
+        let mut out = if top > matched.class {
+            Matched {
+                class: top,
+                source: RiskSource::Escalated,
+                matched_by: Vec::new(),
+            }
+        } else {
+            matched
+        };
+        let name = &self.classes[top].name;
+        for (e, w) in hits.into_iter().filter(|(e, _)| e.class == top) {
+            let entry = MatchedBy {
+                rule: Some(w.rule.rule_id()),
+                path: w.file.clone().unwrap_or_default(),
+                line: w.line,
+                pattern: e.rule.clone(),
+                class: name.clone(),
+            };
+            if !out.matched_by.contains(&entry) {
+                out.matched_by.push(entry);
+            }
+        }
+        out
     }
 
     /// The report's `risk` for a match, with no required checks yet.
@@ -520,7 +593,10 @@ mod tests {
         let found = [weakened(0, Rule::Unavailable, None, 0)];
         let m = p.escalate(m, &found);
         assert_eq!((m.class, m.source), (2, RiskSource::Escalated));
-        assert_eq!(m.matched_by[0].rule.as_deref(), Some("test-weakening/unavailable"));
+        assert_eq!(
+            m.matched_by[0].rule.as_deref(),
+            Some("test-weakening/unavailable")
+        );
         assert_eq!(m.matched_by[0].path, "");
         assert_eq!(m.matched_by[0].pattern, "test-weakening/skip-added");
     }

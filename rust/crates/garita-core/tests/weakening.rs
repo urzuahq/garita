@@ -60,7 +60,8 @@ fn an_edited_assertion_is_one_removed_assertion() {
 
 #[test]
 fn every_removed_rust_test_attribute_is_a_deleted_test() {
-    let hunks = "@@ -1,2 +0,0 @@\n-#[test]\n-fn adds() {}\n@@ -9,0 +8,2 @@\n+#[test]\n+fn other() {}\n";
+    let hunks =
+        "@@ -1,2 +0,0 @@\n-#[test]\n-fn adds() {}\n@@ -9,0 +8,2 @@\n+#[test]\n+fn other() {}\n";
     assert_eq!(found("tests/a.rs", hunks), [(Rule::DeletedTest, Some(1))]);
     let hunks = "@@ -4 +3,0 @@\n-  #[tokio::test]\n";
     assert_eq!(found("tests/a.rs", hunks), [(Rule::DeletedTest, Some(4))]);
@@ -194,7 +195,10 @@ fn another_extension_gets_only_the_repository_patterns() {
     s.skip_markers = patterns(&[r"\bt\.Skip\(\)"]);
     assert_eq!(
         found_with(&s, "tests/a_test.go", hunks),
-        [(Rule::AssertionRemoved, Some(3)), (Rule::SkipAdded, Some(3))]
+        [
+            (Rule::AssertionRemoved, Some(3)),
+            (Rule::SkipAdded, Some(3))
+        ]
     );
 }
 
@@ -285,6 +289,6 @@ fn the_diff_of_pr_23_weakens_its_tests() {
         .iter()
         .filter(|w| w.rule == Rule::AssertionRemoved)
         .count();
-    assert!(removed >= 20, "{removed} assertions: {all:#?}");
+    assert_eq!(removed, 29, "RFC-7 counts 29 for #23: {all:#?}");
     assert!(all.iter().all(|w| w.file.is_some() && w.line.is_some()));
 }

@@ -122,7 +122,7 @@ impl<'a> Session<'a> {
             self.loaded.config.risk.is_some(),
         );
         self.risk = judged.risk;
-        self.risk_findings.extend(judged.finding);
+        self.risk_findings.extend(judged.findings);
         self.base = judged.base;
         if let Some(error) = requires_error(&self.loaded.config, &self.request.version) {
             return self.finish(None, Ran::default(), Some(RunError::config(error)));
@@ -704,7 +704,7 @@ fn declared_command(check: &Check) -> String {
     match &check.form {
         CheckForm::Run { run, .. } => run.clone(),
         CheckForm::Native { tool } => format!("native: {tool}"),
-        CheckForm::Builtin { builtin } => format!("builtin: {}", builtin.as_str()),
+        CheckForm::Builtin { builtin, .. } => format!("builtin: {}", builtin.as_str()),
     }
 }
 

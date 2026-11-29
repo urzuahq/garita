@@ -178,7 +178,10 @@ fn risk_escalated_report() -> Report {
     );
     let found: Vec<Escalated> = examine(&policy.escalate[0].settings, path, Change::Patch(&patch))
         .into_iter()
-        .map(|weakening| Escalated { entry: 0, weakening })
+        .map(|weakening| Escalated {
+            entry: 0,
+            weakening,
+        })
         .collect();
     let findings = found.iter().map(|f| f.weakening.finding()).collect();
     let mut report = Report::from_run(context(true), pass_report().checks, findings, None);

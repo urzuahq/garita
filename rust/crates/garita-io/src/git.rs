@@ -288,6 +288,74 @@ pub fn touched_since(
     Ok(touched)
 }
 
+/// A `git diff` of HEAD, or the index when `staged`, against `merge_base`, that no diff driver,
+/// text conversion or filesystem monitor configured in the repository can change.
+fn plain_diff(root: &Path, merge_base: &ObjectId, staged: bool, args: &[&str]) -> Command {
+    let mut cmd = command(root);
+    cmd.args([
+        "-c",
+        "core.fsmonitor=false",
+        "diff",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+    ])
+    .args(args);
+    if staged {
+        cmd.arg("--cached");
+    }
+    cmd.arg(merge_base.as_str());
+    if !staged {
+        cmd.arg("HEAD");
+    }
+    cmd.arg("--");
+    cmd
+}
+
+fn literal(path: &str) -> String {
+    format!(":(literal){path}")
+}
+
+/// Each of `paths` that differs from `merge_base`, and whether git reports it as binary.
+pub fn numstat(
+    root: &Path,
+    merge_base: &ObjectId,
+    staged: bool,
+    paths: &[String],
+) -> Result<Vec<(String, bool)>, GitError> {
+    let mut cmd = plain_diff(root, merge_base, staged, &["--numstat", "-z"]);
+    cmd.args(paths.iter().map(|p| literal(p)));
+    let out = run_cmd(cmd)?;
+    let mut changed = Vec::new();
+    for record in out.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        let text = String::from_utf8_lossy(record);
+        let mut fields = text.splitn(3, '\t');
+        let (Some(added), Some(_), Some(path)) = (fields.next(), fields.next(), fields.next())
+        else {
+            return Err(GitError::Unexpected {
+                args: "diff --numstat".into(),
+                output: text.into_owned(),
+            });
+        };
+        changed.push((path.to_string(), added == "-"));
+    }
+    Ok(changed)
+}
+
+/// The `-U0` patch of one path against `merge_base`, read as text whatever its attributes say,
+/// with changes in the amount of whitespace ignored.
+pub fn patch(
+    root: &Path,
+    merge_base: &ObjectId,
+    staged: bool,
+    path: &str,
+) -> Result<String, GitError> {
+    let args = ["--text", "--ignore-space-change", "-U0", "--no-color"];
+    let mut cmd = plain_diff(root, merge_base, staged, &args);
+    cmd.arg(literal(path));
+    run_cmd(cmd).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
 /// The text of `path` in commit `rev`, or `None` when the commit has no such file.
 pub fn show_file(root: &Path, rev: &str, path: &str) -> Result<Option<String>, GitError> {
     let spec = format!("{rev}:{path}");

@@ -638,6 +638,9 @@ fn risk_runs_the_escalation_pass_and_still_answers_pass() {
             "class": "core",
         }])
     );
-    assert_eq!(printed["findings"][0]["rule"], "test-weakening/deleted-file");
+    assert_eq!(
+        printed["findings"][0]["rule"],
+        "test-weakening/deleted-file"
+    );
     assert_eq!(printed["findings"][0]["severity"], "info");
 }

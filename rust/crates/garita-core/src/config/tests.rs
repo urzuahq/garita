@@ -1079,10 +1079,14 @@ fn an_escalation_may_name_one_rule_and_a_timeout() {
 
 #[test]
 fn an_escalation_needs_a_pure_known_builtin_and_a_known_rule() {
-    let e = errs(&with_escalate("{ rule: clean-tree, class: high, tests: [\"t/**\"] }"));
+    let e = errs(&with_escalate(
+        "{ rule: clean-tree, class: high, tests: [\"t/**\"] }",
+    ));
     assert_eq!(e[0].path(), "risk.escalate[0].rule");
     assert!(e[0].to_string().contains("pure"), "{e:?}");
-    let e = errs(&with_escalate("{ rule: tidy, class: high, tests: [\"t/**\"] }"));
+    let e = errs(&with_escalate(
+        "{ rule: tidy, class: high, tests: [\"t/**\"] }",
+    ));
     assert_eq!(e[0].path(), "risk.escalate[0].rule");
     assert!(e[0].to_string().contains("test-weakening"), "{e:?}");
     let e = errs(&with_escalate(
@@ -1099,11 +1103,15 @@ fn an_escalation_needs_a_rule_a_declared_class_and_tests() {
         ["risk.escalate[0].rule"]
     );
     assert_eq!(
-        paths(&with_escalate("{ rule: test-weakening, tests: [\"t/**\"] }")),
+        paths(&with_escalate(
+            "{ rule: test-weakening, tests: [\"t/**\"] }"
+        )),
         ["risk.escalate[0].class"]
     );
     assert_eq!(
-        paths(&with_escalate("{ rule: test-weakening, class: top, tests: [\"t/**\"] }")),
+        paths(&with_escalate(
+            "{ rule: test-weakening, class: top, tests: [\"t/**\"] }"
+        )),
         ["risk.escalate[0].class"]
     );
     assert_eq!(
@@ -1111,7 +1119,9 @@ fn an_escalation_needs_a_rule_a_declared_class_and_tests() {
         ["risk.escalate[0].tests"]
     );
     assert_eq!(
-        paths(&with_escalate("{ rule: test-weakening, class: high, tests: [] }")),
+        paths(&with_escalate(
+            "{ rule: test-weakening, class: high, tests: [] }"
+        )),
         ["risk.escalate[0].tests"]
     );
     assert_eq!(

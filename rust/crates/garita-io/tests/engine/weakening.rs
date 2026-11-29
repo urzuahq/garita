@@ -97,7 +97,10 @@ fn a_change_that_only_adds_tests_does_not_escalate() {
         "tests/a.rs",
         &format!("{RUST_TEST}\n#[test]\nfn more() {{\n    assert!(true);\n}}\n"),
     );
-    repo.write("tests/c.test.ts", "it('new', () => {\n  expect(1).toBe(1);\n});\n");
+    repo.write(
+        "tests/c.test.ts",
+        "it('new', () => {\n  expect(1).toBe(1);\n});\n",
+    );
     let report = push(&repo);
     assert_eq!(report.status, RunStatus::Pass);
     assert!(weakenings(&report).is_empty(), "{:?}", report.findings);
@@ -137,7 +140,10 @@ fn a_removed_assertion_escalates_and_the_run_still_passes() {
 fn each_kind_of_weakening_is_reported() {
     let repo = repo();
     fs::remove_file(repo.root().join("tests/b.test.ts")).unwrap();
-    repo.write("tests/a.rs", "#[ignore]\nfn adds() {\n    assert_eq!(1 + 1, 2);\n}\n");
+    repo.write(
+        "tests/a.rs",
+        "#[ignore]\nfn adds() {\n    assert_eq!(1 + 1, 2);\n}\n",
+    );
     repo.write("golden/out.txt", "one\n2\n");
     let report = push(&repo);
     assert_eq!(
@@ -160,7 +166,10 @@ fn sorted<T: Ord>(mut v: Vec<T>) -> Vec<T> {
 #[test]
 fn a_reindented_assertion_is_not_an_edit() {
     let repo = repo();
-    repo.write("tests/a.rs", "#[test]\nfn adds() {\n        assert_eq!(1 + 1,  2);\n}\n");
+    repo.write(
+        "tests/a.rs",
+        "#[test]\nfn adds() {\n        assert_eq!(1 + 1,  2);\n}\n",
+    );
     let report = push(&repo);
     assert!(weakenings(&report).is_empty(), "{:?}", report.findings);
     assert_eq!(risk(&report)["class"], "standard");
@@ -193,7 +202,8 @@ fn a_test_file_git_calls_binary_escalates() {
 
 #[test]
 fn a_head_config_that_drops_the_escalation_and_the_check_still_escalates() {
-    let base_check = "  weakening:\n    builtin: test-weakening\n    tests: [\"tests/**\"]\n    on: [ci]\n";
+    let base_check =
+        "  weakening:\n    builtin: test-weakening\n    tests: [\"tests/**\"]\n    on: [ci]\n";
     let repo = repo_with(base_check);
     let risk_only = RISK.split("  escalate:").next().unwrap();
     repo.config(&config(&repo, risk_only, ""));
@@ -208,7 +218,8 @@ fn a_head_config_that_drops_the_escalation_and_the_check_still_escalates() {
 
 #[test]
 fn a_head_config_that_narrows_tests_or_quiets_the_check_still_escalates() {
-    let base_check = "  weakening:\n    builtin: test-weakening\n    tests: [\"tests/**\"]\n    on: [ci]\n";
+    let base_check =
+        "  weakening:\n    builtin: test-weakening\n    tests: [\"tests/**\"]\n    on: [ci]\n";
     let repo = repo_with(base_check);
     let narrowed = RISK.replace("tests: [\"tests/**\"]", "tests: [\"nothing/**\"]");
     assert_ne!(narrowed, RISK);
@@ -291,7 +302,10 @@ fn a_pass_that_cannot_read_a_blob_escalates_as_unavailable() {
 #[test]
 fn a_rule_scoped_escalation_reports_every_finding_but_escalates_on_its_own() {
     let repo = Repo::new();
-    let scoped = RISK.replace("rule: test-weakening\n", "rule: test-weakening/skip-added\n");
+    let scoped = RISK.replace(
+        "rule: test-weakening\n",
+        "rule: test-weakening/skip-added\n",
+    );
     repo.config(&config(&repo, &scoped, ""));
     repo.write("tests/a.rs", RUST_TEST);
     repo.commit_all("base");
@@ -305,7 +319,16 @@ fn a_rule_scoped_escalation_reports_every_finding_but_escalates_on_its_own() {
     assert_eq!(risk(&report)["class"], "standard");
     repo.write("tests/a.rs", "#[test]\n#[ignore]\nfn adds() {\n}\n");
     let report = push(&repo);
-    assert_escalated(&report, "skip-added", "tests/a.rs", Some(2));
+    assert_eq!(
+        risk(&report)["matched_by"],
+        json!([{
+            "rule": "test-weakening/skip-added",
+            "path": "tests/a.rs",
+            "line": 2,
+            "pattern": "test-weakening/skip-added",
+            "class": "guarded",
+        }])
+    );
 }
 
 #[test]
