@@ -77,8 +77,10 @@ struct Tally<'a> {
     not_run: Option<RunError>,
     suppressed: BTreeMap<Severity, u64>,
     notable: Vec<String>,
-    /// The zero-exit `no-op` findings, which fail a required check only when the whole check examined nothing.
-    no_ops: Vec<usize>,
+    /// Each unit's `no-op` finding and whether its tool exited zero, settled once every unit ran.
+    no_ops: Vec<(usize, bool)>,
+    /// A unit reported a count above zero, or was judged without reporting one.
+    examined_something: bool,
 }
 
 pub fn judge(plan: &Plan<'_>, executed: Executed) -> CheckResult {
@@ -91,6 +93,7 @@ pub fn judge(plan: &Plan<'_>, executed: Executed) -> CheckResult {
         suppressed: BTreeMap::new(),
         notable: Vec::new(),
         no_ops: Vec::new(),
+        examined_something: false,
     };
     for run in &executed.runs {
         match &run.outcome {
@@ -191,6 +194,9 @@ impl Tally<'_> {
     fn parsed(&mut self, output: &ToolOutput<'_>, cwd: &str, given: Option<u64>) {
         let context = ParseContext { cwd, files: given };
         let parsed = self.plan.adapter.parse(output, &context);
+        let uncounted = parsed.examined.is_empty()
+            && matches!(parsed.outcome, Parsed::Clean | Parsed::Findings);
+        self.examined_something |= uncounted || parsed.examined.values().any(|n| *n > 0);
         for (unit, count) in parsed.examined {
             let sum = self.examined.entry(unit).or_insert(0);
             *sum = sum.saturating_add(count);
@@ -213,7 +219,7 @@ impl Tally<'_> {
     }
 
     /// A tool that examined nothing is a finding, never a pass: an error when it also exited
-    /// non-zero, else a warning until [`Self::settle_no_ops`] weighs the whole check.
+    /// non-zero, else a warning, until [`Self::settle_no_ops`] weighs the whole check.
     fn nothing(&mut self, output: &ToolOutput<'_>, cwd: &str, given: Option<u64>) {
         let name = self.name().to_string();
         let place = if cwd.is_empty() {
@@ -233,28 +239,35 @@ impl Tally<'_> {
             ),
             (None, None) => format!("{name} examined nothing{place}"),
         };
-        if code.is_some() {
-            self.findings
-                .push(finding(&name, Severity::Error, "no-op", message));
-        } else {
-            self.zero_exit_no_op(message);
-        }
+        self.no_op(code.is_none(), message);
     }
 
-    fn zero_exit_no_op(&mut self, message: String) {
+    fn no_op(&mut self, zero_exit: bool, message: String) {
         let name = self.name().to_string();
-        self.no_ops.push(self.findings.len());
+        let severity = if zero_exit {
+            Severity::Warning
+        } else {
+            Severity::Error
+        };
+        self.no_ops.push((self.findings.len(), zero_exit));
         self.findings
-            .push(finding(&name, Severity::Warning, "no-op", message));
+            .push(finding(&name, severity, "no-op", message));
     }
 
-    /// A required, enforced check fails on its no-ops only when its units together examined nothing (RFC-3 §3).
+    /// A unit's no-op is `no-op` only when the whole check examined nothing (RFC-3 §3), and only
+    /// then does a required, enforced check fail on a zero exit; otherwise it is `empty-unit`.
     fn settle_no_ops(&mut self) {
-        if !self.plan.required || self.examined.values().any(|n| *n > 0) {
-            return;
-        }
-        for &i in &self.no_ops {
-            self.findings[i].severity = Severity::Error;
+        let required = self.plan.required;
+        for &(i, zero_exit) in &self.no_ops {
+            let Some(f) = self.findings.get_mut(i) else {
+                continue;
+            };
+            if self.examined_something {
+                f.rule = "empty-unit".to_string();
+                f.fingerprint = Some(fingerprint(&f.rule, f.file.as_deref(), &f.message));
+            } else if zero_exit && required {
+                f.severity = Severity::Error;
+            }
         }
     }
 
@@ -325,7 +338,7 @@ impl Tally<'_> {
         };
         if !failed {
             if task.exit_code.is_none() {
-                self.zero_exit_no_op(format!("{} has no execution record", task.task));
+                self.no_op(true, format!("{} has no execution record", task.task));
             }
             return;
         }
