@@ -663,8 +663,9 @@ fn unknown_error(picks: &[Pick<'_>]) -> Option<RunError> {
 
 /// The checks the class counts, each with its status when it ran: every one the merge base
 /// requires, else every check that ran and is not advisory. One that crashed, timed out or
-/// examined nothing has failed, even while the class is observed and its `crash` or `no-op`
-/// finding keeps its own severity. One the merge base's `{files}` definition skipped for no
+/// carries a `no-op`, which judging raises only when the whole check examined nothing, has
+/// failed, even while the class is observed and its `crash` or `no-op` finding keeps its own
+/// severity. One the merge base's `{files}` definition skipped for no
 /// input is met (RFC-3 §3), unless `--files` set the scope or the definition selects a path the
 /// class was matched on. Every one is System 0 until a check can declare a system.
 fn required(
