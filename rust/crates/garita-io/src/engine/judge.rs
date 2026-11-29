@@ -353,10 +353,10 @@ impl Tally<'_> {
     }
 
     fn crash(&mut self, why: &str) {
-        let severity = match self.config.on_crash {
-            _ if self.plan.required => Severity::Error,
-            OnCrash::Fail => Severity::Error,
-            OnCrash::Warn => Severity::Warning,
+        let severity = if self.plan.required || self.config.on_crash == OnCrash::Fail {
+            Severity::Error
+        } else {
+            Severity::Warning
         };
         let name = self.name().to_string();
         let message = format!("{name} {why}; it gave no verdict of its own");

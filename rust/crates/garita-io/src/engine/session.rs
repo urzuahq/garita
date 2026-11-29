@@ -164,10 +164,11 @@ impl<'a> Session<'a> {
         self.base.as_ref().unwrap_or(&self.loaded.config)
     }
 
-    /// Whether the change's class requires `check`: the merge base's required checks when its
-    /// policy is readable, otherwise the change's own blocking checks; none without a class.
+    /// Whether the change's class requires `check` and enforces it: the merge base's required
+    /// checks when its policy is readable, otherwise the change's own blocking checks; none
+    /// without a policy, or while the class is only observed.
     fn requires(&self, check: &Check) -> bool {
-        if self.risk.is_none() {
+        if self.risk.as_ref().is_none_or(|r| r.enforced == Some(false)) {
             return false;
         }
         match self.checks().required_names() {
@@ -334,7 +335,7 @@ impl<'a> Session<'a> {
         };
         let entries = results.iter().map(|r| r.entry.clone()).collect();
         let mut report = Report::from_run(context, entries, findings, error);
-        let required = required(&self.checks(), &report.checks);
+        let required = required(&self.checks(), &report.checks, &report.findings);
         report.risk = Some(self.risk.clone().map(|risk| risk.with_required(required)));
         let finished_at = crate::clock::rfc3339(self.clock.now());
         let facts = RunFacts {
@@ -411,7 +412,18 @@ fn unknown_error(picks: &[Pick<'_>]) -> Option<RunError> {
 /// The checks the class counts, each with its status when it ran: every one the merge base
 /// requires, else every check that ran and is not advisory. Every one is System 0 until a check
 /// can declare a system.
-fn required(checks: &Checks<'_>, entries: &[CheckEntry]) -> Vec<RequiredCheck> {
+/// The required checks with their status; one that crashed or timed out has failed, even while
+/// the class is observed and its `crash` finding stays at the `on_crash` severity.
+fn required(
+    checks: &Checks<'_>,
+    entries: &[CheckEntry],
+    findings: &[Finding],
+) -> Vec<RequiredCheck> {
+    let crashed = |name: &str| {
+        findings
+            .iter()
+            .any(|f| f.rule == "crash" && f.check.as_deref() == Some(name))
+    };
     let names: Vec<&str> = match checks.required_names() {
         Some(names) => names.to_vec(),
         None => entries
@@ -425,7 +437,10 @@ fn required(checks: &Checks<'_>, entries: &[CheckEntry]) -> Vec<RequiredCheck> {
         .map(|name| RequiredCheck {
             check: name.to_string(),
             system: 0,
-            status: entries.iter().find(|e| e.name == name).map(|e| e.status),
+            status: match entries.iter().find(|e| e.name == name) {
+                Some(_) if crashed(name) => Some(CheckStatus::Fail),
+                entry => entry.map(|e| e.status),
+            },
         })
         .collect()
 }
