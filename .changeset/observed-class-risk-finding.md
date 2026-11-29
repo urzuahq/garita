@@ -4,4 +4,4 @@ default: patch
 
 An observed class that misses a requirement reports a `risk` finding.
 
-While a class is observed (`enforce: false`) and `risk.met` is `false`, the run carries one run-level `risk` finding at `info` naming the class and the required checks that failed, crashed or were not run, in the report and in the receipt. The run's status and exit code do not change, and an enforced class, a `met` of `true` or `null`, and a repository without a `risk` policy emit no such finding.
+While a class is observed (`enforce: false`) and `risk.met` is `false`, the run carries one run-level `risk` finding at `info` saying the class's required checks were not met, in the report and in the receipt. It names each check that did not pass with its status: `fail` (a crashed or timed-out check counts as `fail`), `not-run`, or `skipped`, so a required check demoted at commit or given no file in scope is named as `skipped`. The run's status and exit code do not change, and an enforced class, a `met` of `true` or `null`, and a repository without a `risk` policy emit no such finding.
