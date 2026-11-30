@@ -266,6 +266,9 @@ pub struct Finding {
     /// `fix` as its arguments; present exactly when `fix` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix_argv: Option<Vec<String>>,
+    /// The argv that re-runs the check and prints the same finding; garita's own key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repro_argv: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
 }
@@ -921,6 +924,7 @@ mod tests {
             message: "m".into(),
             fix: None,
             fix_argv: None,
+            repro_argv: None,
             fingerprint: None,
         }
     }

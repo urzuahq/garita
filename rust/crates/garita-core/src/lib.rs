@@ -7,6 +7,7 @@ pub mod describe;
 pub mod glob;
 pub mod object_id;
 pub mod receipt;
+pub mod regenerate;
 pub mod report;
 pub mod risk;
 pub mod weakening;

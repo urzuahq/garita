@@ -119,15 +119,21 @@ pub enum Worktree {
 pub enum Builtin {
     CleanTree,
     TestWeakening,
+    Regenerated,
 }
 
 impl Builtin {
-    pub const ALL: [Builtin; 2] = [Builtin::CleanTree, Builtin::TestWeakening];
+    pub const ALL: [Builtin; 3] = [
+        Builtin::CleanTree,
+        Builtin::TestWeakening,
+        Builtin::Regenerated,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Builtin::CleanTree => "clean-tree",
             Builtin::TestWeakening => crate::weakening::BUILTIN,
+            Builtin::Regenerated => crate::regenerate::BUILTIN,
         }
     }
 
@@ -135,7 +141,7 @@ impl Builtin {
     /// nothing, so it may escalate a class (RFC-7 §1).
     pub fn is_pure(self) -> bool {
         match self {
-            Builtin::CleanTree => false,
+            Builtin::CleanTree | Builtin::Regenerated => false,
             Builtin::TestWeakening => true,
         }
     }
@@ -194,6 +200,8 @@ pub enum CheckForm {
         builtin: Builtin,
         /// A `test-weakening` check's settings; `None` for every other builtin.
         settings: Option<crate::weakening::Settings>,
+        /// A `regenerated` check's generator and paths; `None` for every other builtin.
+        regenerate: Option<crate::regenerate::Spec>,
     },
 }
 

@@ -12,12 +12,13 @@ use garita_core::report::{
     RunContext, RunError, RunStatus, Severity, StageEntry, Trigger, rerun_argv,
 };
 
-use super::checks::{self, Checks};
+use super::checks::{self, Checks, Owned};
 use super::exec;
 use super::finding::{run_finding, seconds};
 use super::judge::{self, CheckResult, Record};
 use super::plan::{self, Planned};
 use super::record::{self, RunFacts};
+use super::regenerate;
 use super::risk;
 use super::scope::{self, Resolved};
 use super::select::{self, Pick};
@@ -223,7 +224,9 @@ impl<'a> Session<'a> {
                             Pick::NotRun { check, .. } => Some(self.stage_skip(check, stop)),
                             other => match self.prepare(other, scope) {
                                 Prepared::Done(result) => Some(*result),
-                                Prepared::Plan(_) | Prepared::Nothing => None,
+                                Prepared::Plan(_) | Prepared::Regenerate(_) | Prepared::Nothing => {
+                                    None
+                                }
                             },
                         };
                     }
@@ -335,6 +338,7 @@ impl<'a> Session<'a> {
     ) {
         let mut plans = Vec::new();
         let mut plan_slots = Vec::new();
+        let mut builtins = Vec::new();
         for &i in members {
             let Some(pick) = picks.get(i) else { continue };
             match self.prepare(pick, scope) {
@@ -342,6 +346,7 @@ impl<'a> Session<'a> {
                     plan_slots.push(i);
                     plans.push(plan);
                 }
+                Prepared::Regenerate(job) => builtins.push((i, job)),
                 Prepared::Nothing => {}
                 Prepared::Done(result) => {
                     if let Some(slot) = slots.get_mut(i) {
@@ -356,6 +361,32 @@ impl<'a> Session<'a> {
                 *entry = Some(judge::judge(plan, done));
             }
         }
+        for (slot, job) in builtins {
+            if let Some(entry) = slots.get_mut(slot) {
+                *entry = Some(regenerate::run(&job));
+            }
+        }
+    }
+
+    /// A `regenerated` check's job, judged on the run's tree.
+    fn regenerate_job<'p>(&'p self, owned: Owned<'p>) -> Option<regenerate::Job<'p>> {
+        let CheckForm::Builtin {
+            regenerate: Some(spec),
+            ..
+        } = &owned.check.form
+        else {
+            return None;
+        };
+        Some(regenerate::Job {
+            root: &self.root,
+            run_id: &self.run_id,
+            config: owned.config,
+            check: owned.check,
+            spec,
+            tree: &self.tree,
+            trigger: self.request.trigger,
+            required: self.requires(owned.check),
+        })
     }
 
     fn prepare<'p>(&'p self, pick: &Pick<'p>, scope: &Resolved) -> Prepared<'p> {
@@ -363,6 +394,21 @@ impl<'a> Session<'a> {
             Box::new(self.unrun(&check.name, Some(check), status, findings, reason, files))
         };
         match pick {
+            Pick::Run(owned) if matches!(owned.check.form, CheckForm::Builtin { .. }) => {
+                match self.regenerate_job(*owned) {
+                    Some(job) => Prepared::Regenerate(Box::new(job)),
+                    None => Prepared::Done(unrun(
+                        owned.check,
+                        CheckStatus::NotRun,
+                        Vec::new(),
+                        Some(RunError::internal(format!(
+                            "checks.{}: this builtin has no settings to run with",
+                            owned.check.name
+                        ))),
+                        Vec::new(),
+                    )),
+                }
+            }
             Pick::Run(owned) => {
                 let required = self.requires(owned.check);
                 let trigger = self.request.trigger;
@@ -558,6 +604,7 @@ impl<'a> Session<'a> {
 /// What a pick comes to before anything runs.
 enum Prepared<'a> {
     Plan(plan::Plan<'a>),
+    Regenerate(Box<regenerate::Job<'a>>),
     /// The result of a check that will not run.
     Done(Box<CheckResult>),
     /// A name that is not a check.

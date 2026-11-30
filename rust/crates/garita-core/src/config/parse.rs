@@ -10,6 +10,7 @@ use super::{
     TriggerConfig, VersionReq, Worktree, parse_duration,
 };
 use crate::argv::{Arg, Command, Placeholder};
+use crate::regenerate::{self, Spec};
 use crate::report::{CheckKind, ScopeKind, Severity, Trigger};
 use crate::risk::{Escalation, MatchRule, RiskClass, RiskPolicy};
 use crate::weakening::{self, Pattern, Rule, Settings};
@@ -70,7 +71,12 @@ const CHECK_KEYS: &[&str] = &[
     "expected",
     "skip_markers",
     "assertions",
+    "generate",
+    "paths",
+    "env",
 ];
+const REGENERATED_KEYS: &[&str] = &["generate", "paths", "env"];
+const NOT_REGENERATED: &str = "only a `regenerated` check runs a generator";
 const BUILTIN_FORBIDS: &[&str] = &["parser", "globs", "partition", "via", "exclude", "cwd"];
 const NOT_WEAKENING: &str = "only a `test-weakening` check reads test files";
 pub(super) const VIA_TURBO: &str = "turbo";
@@ -751,7 +757,12 @@ impl Walker {
                 pure.join(", ")
             ),
             Some(b) if !b.is_pure() => format!(
-                "only a pure builtin may escalate, and `{name}` reads the working tree; the builtins that may are {}",
+                "only a pure builtin may escalate, and `{name}` {}; the builtins that may are {}",
+                if b == Builtin::Regenerated {
+                    "runs a program"
+                } else {
+                    "reads the working tree"
+                },
                 pure.join(", ")
             ),
             Some(_) => match id {
@@ -1067,12 +1078,14 @@ impl Walker {
         ) {
             (["run"], Some(run)) => {
                 self.forbid(f, path, WEAKENING_KEYS, NOT_WEAKENING);
+                self.forbid(f, path, REGENERATED_KEYS, NOT_REGENERATED);
                 self.run_form(run, f.get("parser").copied(), path)
             }
             (["native"], Some(native)) => {
                 let note = "a native check reads the tool's report itself";
                 self.forbid(f, path, &["parser"], note);
                 self.forbid(f, path, WEAKENING_KEYS, NOT_WEAKENING);
+                self.forbid(f, path, REGENERATED_KEYS, NOT_REGENERATED);
                 let tool = self.string(native, &join(path, "native"))?;
                 Some(CheckForm::Native { tool })
             }
@@ -1108,15 +1121,29 @@ impl Walker {
         let path = &join(check, "builtin");
         let name = self.string(value, path)?;
         match Builtin::ALL.into_iter().find(|b| b.as_str() == name) {
-            Some(Builtin::TestWeakening) => Some(CheckForm::Builtin {
-                builtin: Builtin::TestWeakening,
-                settings: Some(self.weakening(f, check)?),
-            }),
+            Some(Builtin::TestWeakening) => {
+                self.forbid(f, check, REGENERATED_KEYS, NOT_REGENERATED);
+                Some(CheckForm::Builtin {
+                    builtin: Builtin::TestWeakening,
+                    settings: Some(self.weakening(f, check)?),
+                    regenerate: None,
+                })
+            }
+            Some(Builtin::Regenerated) => {
+                self.forbid(f, check, WEAKENING_KEYS, NOT_WEAKENING);
+                Some(CheckForm::Builtin {
+                    builtin: Builtin::Regenerated,
+                    settings: None,
+                    regenerate: Some(self.regenerated(f, check)?),
+                })
+            }
             Some(builtin) => {
                 self.forbid(f, check, WEAKENING_KEYS, NOT_WEAKENING);
+                self.forbid(f, check, REGENERATED_KEYS, NOT_REGENERATED);
                 Some(CheckForm::Builtin {
                     builtin,
                     settings: None,
+                    regenerate: None,
                 })
             }
             None => {
@@ -1129,6 +1156,79 @@ impl Walker {
                 None
             }
         }
+    }
+
+    fn regenerated(&mut self, f: &Fields<'_>, check: &str) -> Option<Spec> {
+        let generate_path = join(check, "generate");
+        let generate = match f.get("generate") {
+            Some(v) => self.generator(v, &generate_path),
+            None => {
+                self.missing(
+                    &generate_path,
+                    "give the generator's argv, such as [sh, -c, \"...\"]",
+                );
+                None
+            }
+        };
+        let paths_path = join(check, "paths");
+        let paths = match f.get("paths") {
+            Some(v) => self.strings(v, &paths_path).filter(|p| {
+                let empty = p.is_empty();
+                if empty {
+                    self.invalid(
+                        &paths_path,
+                        "list at least one glob naming a generated file",
+                    );
+                }
+                !empty
+            }),
+            None => {
+                self.missing(&paths_path, "list the globs naming the generated files");
+                None
+            }
+        };
+        let env_path = join(check, "env");
+        let env = match f.get("env") {
+            Some(v) => self.strings(v, &env_path).filter(|names| {
+                let bad = names.iter().find_map(|n| regenerate::bad_env_name(n));
+                if let Some(why) = bad {
+                    self.invalid(&env_path, why);
+                }
+                bad.is_none()
+            }),
+            None => Some(Vec::new()),
+        };
+        Some(Spec {
+            generate: generate?,
+            paths: paths?,
+            env: env?,
+        })
+    }
+
+    /// A generator's argv: a list, or a string split as a `run` string is, with no placeholder.
+    fn generator(&mut self, value: &Value, path: &str) -> Option<Vec<String>> {
+        let words = match value.as_str() {
+            Some(text) => match crate::argv::split(text) {
+                Ok(words) => words,
+                Err(e) => {
+                    self.invalid(path, e.to_string());
+                    return None;
+                }
+            },
+            None => self.strings(value, path)?,
+        };
+        let message = if words.first().is_none_or(String::is_empty) {
+            "give the generator's argv, starting with a program"
+        } else if words
+            .iter()
+            .any(|w| Placeholder::ALL.iter().any(|p| w.contains(p.as_str())))
+        {
+            "a generator takes no placeholder; it reads the whole tree"
+        } else {
+            return Some(words);
+        };
+        self.invalid(path, message);
+        None
     }
 
     fn run_form(&mut self, run: &Value, parser: Option<&Value>, path: &str) -> Option<CheckForm> {

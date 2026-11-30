@@ -398,27 +398,28 @@ impl Tally<'_> {
     }
 
     fn budget(&mut self, took: Duration) {
-        let check = self.plan.check;
-        let Some(budget) = check.budget.map(|b| b.duration) else {
-            return;
-        };
-        if took <= budget {
-            return;
-        }
-        let severity = match self.config.on_exceed(check) {
-            OnExceed::Fail => Severity::Error,
-            OnExceed::Warn | OnExceed::Demote => Severity::Warning,
-        };
-        let message = format!(
-            "{} took {}, over its budget of {}",
-            check.name,
-            seconds(took),
-            seconds(budget)
-        );
-        let name = check.name.clone();
         self.findings
-            .push(finding(&name, severity, "budget", message));
+            .extend(budget_finding(self.config, self.plan.check, took));
     }
+}
+
+/// The `budget` finding for a check that took longer than its own budget.
+pub fn budget_finding(config: &Config, check: &Check, took: Duration) -> Option<Finding> {
+    let budget = check.budget.map(|b| b.duration)?;
+    if took <= budget {
+        return None;
+    }
+    let severity = match config.on_exceed(check) {
+        OnExceed::Fail => Severity::Error,
+        OnExceed::Warn | OnExceed::Demote => Severity::Warning,
+    };
+    let message = format!(
+        "{} took {}, over its budget of {}",
+        check.name,
+        seconds(took),
+        seconds(budget)
+    );
+    Some(finding(&check.name, severity, "budget", message))
 }
 
 fn place(cwd: &str) -> String {

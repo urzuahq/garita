@@ -5,6 +5,7 @@ mod hooks;
 mod observed;
 mod outcomes;
 mod receipts;
+mod regenerated;
 mod required_no_input;
 mod required_noop;
 mod risk;
