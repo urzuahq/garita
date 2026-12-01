@@ -5,6 +5,12 @@ risk:
     - { name: standard, approvals: 0 }
     - { name: guarded, approvals: 1 }
   default: standard
+  protected:
+    - "docs/rfc/**"
+    - "CHANGELOG.md"
+    - "rust/crates/garita-core/tests/contract/VERSION"
+    - "rust/crates/garita-core/tests/contract/SHA256SUMS"
+    - "rust/crates/garita-core/tests/contract/*.schema.json"
   match:
     - { paths: ["docs/**", "**/*.md", ".changeset/**", "scripts/*-test.sh"], class: routine }
     - { paths: ["rust/**", "scripts/**", "Makefile"], class: standard }
