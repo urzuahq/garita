@@ -1,0 +1,304 @@
+---
+Stable-Id: 01M8SQ84T15M7CKDJG58GT00ME
+Status: Draft
+Date: 2026-12-01
+Author: beauwilliams
+---
+# 11 — Approvals belong to the forge
+
+## Summary
+
+garita never counts approvals. The forge's required reviews do, set by rulesets or branch
+protection on the target branch. garita's part is to say which change needs a person
+(`needs_person`), to refuse to merge such a change itself, and to have `garita doctor` check that
+the target branch really requires the reviews each class asks for.
+
+Decided by the maintainer on 2026-12-01, in answer to "garita #83: who should count approvals,
+garita or GitHub?": "c: GitHub counts" (decision 643). This record replaces the closed pull
+request #83, a draft RFC-5 that was never merged, in which garita counted approvals from a file a
+workflow wrote.
+
+## Amends
+
+- **RFC-3 §3, "The policy is read from the merge base".** From Phase 1, with #87's fix (PR #90),
+  `needs_person` comes from the stricter of the merge base's and the target tip's policy (§2).
+- **RFC-3 §3, "A broken policy on the target branch has a way back".** "a person must approve it"
+  becomes: the `garita/needs-person` status fails, and only a ruleset bypass held by a team listed
+  in `risk.people` clears it (§6).
+- **RFC-3 §3, "Observe before enforcing".** "its requirements decide nothing" holds for every
+  requirement but one: `garita/needs-person` fails in a policy with `enforce: false` too (§6).
+- **RFC-3 §3, `author_counts`.** It is reported only. garita does not apply it; the forge's own
+  exclusions apply instead: GitHub never counts the opener's approval, and last-push approval
+  excludes the last pusher (§5).
+- **RFC-3 §3, "Who may merge".** "garita cannot see who approves on the forge" stays true, and is
+  now the design rather than a gap. In the table, `approvals: 1` is met by required code-owner
+  review on owned paths; `approvals` of 2 or more needs a review count the forge enforces for
+  those paths (§4).
+- **RFC-1 §7 and RFC-3 §3, "Who may merge".** `garita merge` refuses `merge.mode: auto` and
+  `admin` for every change until #87's stricter-of-two rule is in (§7).
+- **RFC-3 §6, `approved`.** It stays `null` in every report and means "garita does not count
+  approvals". RFC-3's "RFC-5 is to make it the number of seats" points to the draft in #83, which
+  was never merged; no record makes it a number.
+- **RFC-3, Non-goals, "Verifying who approved a change on the forge".** It stays a non-goal for
+  good. RFC-3's "RFC-5 is to decide how garita reads approvals" points to the draft in #83, which
+  this record replaces.
+- **RFC-7, "Its findings do not block".** While open question 1 is open, an escalation to a class
+  that needs a person fails `garita/needs-person` whenever it exists (§6).
+- **RFC-9 §1 and References.** RFC-9's mentions of "RFC-5" point to the approvals record that was
+  never merged (#83), which this record replaces. §1's note that under that draft a missing
+  approval would be information no longer applies: garita reports no missing approval. §1's
+  "Nothing blocks on the class" gains the same exception as RFC-3 §3: `garita/needs-person` fails
+  under `enforce: false` (§6).
+
+## Motivation
+
+#83 had garita count approvals from a file a target-branch workflow wrote, with its own rules for
+who fills a seat. Six review rounds kept finding holes in that model: the change's author under a
+second account, machine users the forge types as people, earlier pushers, approvals given before
+the latest push, merge queues whose commit no reviewer saw. Each fix rebuilt a piece of what the
+forge already enforces, outside the forge, where it is harder to get right and harder to audit.
+
+The forge already counts. Its required reviews read CODEOWNERS from the base branch, dismiss stale
+approvals, and can require approval of the most recent push. What it cannot know is which changes
+garita's classes say need a person, and whether the rulesets match the classes. That is the gap
+this record fills.
+
+## Proposal
+
+### 1. Counting
+
+garita never counts approvals. The forge does, through settings on the target branch: CODEOWNERS,
+required approving reviews, dismissal of stale reviews, and approval of the most recent push. The
+forge reads CODEOWNERS from the base branch, so a change cannot edit its own reviewers.
+
+`risk.approved` stays `null` and means "garita does not count approvals" (RFC-3 §6). No
+`--approvals` flag is built, and garita reads no approvals file.
+
+### 2. `needs_person`
+
+garita reports `needs_person` from the policy it judges. Today that is the merge base's (RFC-3
+§3), and a change with no merge base has no class and needs a person (#85, fixed by #86). In
+Phase 1, with #87's fix (PR #90), it is the stricter of the merge base's and the target tip's
+policy. That is garita's whole role in approvals: it says which change needs a person, never
+whether one approved.
+
+### 3. `garita doctor` checks the forge enforces it
+
+**What it judges.** `doctor` reads the `risk` section at the target branch's tip, not the working
+tree. The target branch is `--base`, else the base RFC-1 §2 picks. `doctor` always checks the
+forge's default branch as well, and reports a base that names another branch as
+`doctor/base-not-default`, a `warning`. Pull requests into any other branch are not judged. A class
+"needs a person" when its `approvals` is 1 or more.
+
+**What it reads.** The rules that apply to the branch, from
+`GET /repos/{o}/{r}/rules/branches/{branch}`; then each `ruleset_id` they name, from
+`GET /repos/{o}/{r}/rulesets/{id}`, or `GET /orgs/{org}/rulesets/{id}` for an organization
+ruleset. Only rulesets whose `enforcement` is `active` count. Since the branch endpoint may list
+active rules only, inactive ones come from `GET /repos/{o}/{r}/rulesets?includes_parents=true`: a
+rule found only in an `evaluate` or `disabled` ruleset is `doctor/ruleset-not-active`. Branch
+protection is read after `GET /repos/{o}/{r}/branches/{branch}`; a protection 404 that its
+`protected` field does not explain is unreadable. Each of these is `doctor/rulesets-unreadable`: a
+readable ruleset without `bypass_actors` or `enforcement`, which the API omits for a token without
+admin access; a `ruleset_source_type` other than `Repository` or `Organization`; and an
+unexplained 404.
+
+**`risk.people`.** A key in the `risk` section (RFC-3 §3), read from the target tip. It lists the
+bypass actors the repository names as people, typed as the rulesets API types them,
+`{actor_type, actor_id}`, and limited to `Team` and `OrganizationAdmin`. `OrganizationAdmin` is
+matched by its type alone. It applies only to the ruleset that requires `garita/needs-person`
+(§6). An empty or missing list accepts no bypass. A team's bypass may reach members of its child
+teams, so the listed teams' child teams must hold people too; `doctor` does not check this. It is
+new beyond decision 643, so it is the maintainer's to confirm. Phase 1 adds it: the `risk` section
+rejects unknown keys today, so a policy that sets it earlier is unreadable, which fails closed.
+
+**What it requires,** for the classes that need a person:
+
+| Requirement | Finding when missing |
+|---|---|
+| a pull request before merging | `doctor/review-pr-not-required` |
+| review from code owners, set by a ruleset; classic protection alone, with a review count of 0, is not accepted, since whether it still asks code owners is not settled | `doctor/review-codeowners-not-required` |
+| dismissal of stale reviews on push | `doctor/review-stale-kept` |
+| approval of the most recent push | `doctor/review-last-push-not-required` |
+| for every class with `approvals` of 2 or more, per-path `required_reviewers` naming a team with that minimum, whose `file_patterns` cover every pattern of the class (§4) | `doctor/review-count-low`, always `error` |
+| no bypass at all on the rules above, on the rules below, or on any ruleset that requires a garita status, except §6's: no bypass actor, `bypass_pull_request_allowances` empty, `enforce_admins` on | `doctor/review-bypassable` |
+| branch deletion and force pushes blocked: the `deletion` and `non_fast_forward` rules, or `allow_deletions` and `allow_force_pushes` false | `doctor/branch-rewritable` |
+| an active ruleset or branch protection requiring `garita/needs-person`; the ruleset that requires it holds no other rule, and its bypass actors are all in `risk.people` | `doctor/needs-person-not-required` |
+| `garita/needs-person` judged against the current target tip: `strict_required_status_checks_policy: true` on its ruleset, or a merge queue on the target branch, or a poster that re-judges open pull requests on each push to the target | `doctor/needs-person-stale` |
+| CODEOWNERS covering every path of every such class (below) | `doctor/codeowners-gap` |
+| no CODEOWNERS line the forge ignores, and the file under 3 MB, the size above which the forge ignores it; a file over that counts as absent | `doctor/codeowners-ignored` |
+| all three CODEOWNERS locations (`.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`) owned in the active file and in a class that needs a person, whether or not each file exists | `doctor/codeowners-unprotected` |
+| every required garita status pinned to an App whose credentials agents don't hold (a ruleset's `integration_id`, or `app_id` in branch protection), never GitHub Actions (integration 15368), with its key as §6 says | `doctor/status-unpinned`, always `error` |
+| Actions not allowed to approve pull requests (`can_approve_pull_request_reviews` false, from `GET /repos/{o}/{r}/actions/permissions/workflow`) | `doctor/actions-can-approve` |
+| no App installation but the pinned status App holds write on `administration`, `organization_administration` or `members`, or on `repository_custom_properties` or `organization_custom_properties` when an applicable ruleset targets repositories by property (from `GET /orgs/{org}/installations`) | `doctor/rules-editable-by-app`, always `error` |
+
+It also reports an owned path that no class needing a person matches, as `doctor/codeowners-drift`.
+These finding ids are garita's extended contract (RFC-1 §5), not the shared contract.
+
+**Rules that can be edited.** `doctor` sees the rules at one moment. An App that can write
+administration settings can add a bypass, disable a ruleset or widen an environment, merge, and
+put them back. One that can write custom properties can move a repository out of a ruleset that
+targets by property, and one that can write members can add itself to an owning team or a team in
+`risk.people`. `doctor/rules-editable-by-app` reports such an installation. When the installations
+cannot be read, that is `doctor/rulesets-unreadable`. Organization rulesets, which a repository's
+administration permission cannot change, are preferred over repository rulesets.
+
+**Coverage.** Coverage is decided by patterns, not by the files that exist today, so a path added
+later is covered too. A class's patterns are its `match` paths; the highest class's also include
+the built-in protected set (`.garita/**`, `.github/workflows/**`, `**/*.[tT][lL][aA]`,
+`**/*.[qQ][nN][tT]`) and the configured `protected` entries; and a class an RFC-7 `escalate` entry
+names includes that entry's `tests` and `expected` globs.
+
+CODEOWNERS is read the way GitHub reads it: the last matching line wins, a matching line with no
+owners removes ownership, matching is case-sensitive, and there are no `[ ]` ranges, no `!`
+negation and no escaped `#`. A line using that syntax matches nothing, so it covers nothing: no
+such line covers `**/*.[tT][lL][aA]`. For each pattern of a class that needs a person, an owned
+line must cover it, and no later line may take any path it may match: a later line with no owners,
+or with other owners, is a gap unless it is provably disjoint from the class pattern, for example
+by a literal prefix. A pattern `doctor` cannot decide is a gap.
+
+The `default` class, or the highest class when `default` is omitted, is judged only against paths
+no `match` rule names: when it needs a person, CODEOWNERS must have an owned `*` line, and a later
+line counts against it only where it may match such a path. Lines that
+`GET /repos/{o}/{r}/codeowners/errors?ref=<target>` returns are treated as absent.
+
+**Severity and report shape.** Except where the table says always `error`, a finding is an `error`
+in a policy with `enforce: true` and a `warning` in a policy with `enforce: false`. A forge read
+that fails (no token, a token the API refuses, or one source readable and another not, such as
+branch protection without organization rulesets) is a `doctor/rulesets-unreadable` finding at
+`error` naming what could not be read. The checks that need the missing source are not reported as
+passing. The run's other checks still report, so the whole run is not `not-run`.
+
+### 4. `approvals` and the review count
+
+A branch-wide review count applies to every path, including those of classes with `approvals: 0`.
+The preferred setup is a ruleset count of 0 with code-owner review required: owned paths then need
+an owner's approval and other paths need none. Required code-owner review meets `approvals: 1`.
+
+`approvals` of 2 or more is met only by per-path `required_reviewers` rules that name a team and
+give the class its count as the minimum, where the forge offers them. Their `file_patterns` must
+cover every pattern of the class under §3's overlap rule, and a pattern `doctor` cannot decide is a
+gap. How those rules match paths is open question 2. A branch-wide count does not meet it: any
+account with write access fills those seats, Apps included.
+
+### 5. What the forge's review proves, and what it does not
+
+A forge review proves that an account with the access the rules ask for approved the current head.
+It does not prove:
+
+- that the account is a person. A code owner, or a member of an owning team, that is the agents'
+  App or a machine user fills a seat. Keeping those accounts out of CODEOWNERS and owning teams is
+  the organization's job, through the agents' App identity and its rulesets. Members of a child
+  team count as code owners for its parent team, so a machine user in a child team fills the
+  parent's seats.
+- that the approver is not the change's author in every sense. The forge excludes the opener and,
+  with last-push approval, the last pusher. An earlier pusher, the commit author and an author's
+  second account can still approve.
+
+garita does not try to close these.
+
+### 6. Needs with no static path
+
+Some changes need a person for reasons no CODEOWNERS line expresses: an escalation for weakened
+tests (RFC-7), a class garita cannot read, a change with no merge base, a change whose class needs a
+person only through the old path of a file it renames or deletes, since whether the forge asks that
+path's owners is not settled, and a change whose class needs a person under the merge base's policy
+but not under the target tip's, since `doctor` checks coverage against the tip only. For these
+garita posts a required status, `garita/needs-person`. While open question 1 is open, it fails
+whenever such a need exists, whatever `enforce` says. Only a ruleset bypass held by a team listed in
+`risk.people` clears it. A bypass covers a whole ruleset, so the ruleset requiring the status holds
+no other rule, and the review rules in §3 have no bypass at all.
+
+**Who can post it.** A status is only as strong as the credentials that can post it:
+
+- It is pinned to an App other than GitHub Actions. Pinned to integration 15368, any branch's
+  `on: push` workflow with `statuses: write` can post success to another pull request's head.
+- The App's key lives only in an environment whose deployment-branch policy allows only the target
+  branch, or outside Actions. A key kept as a repository secret is readable by any workflow a branch
+  adds. `doctor` reads `GET /repos/{o}/{r}/environments/{env}` and
+  `GET /repos/{o}/{r}/environments/{env}/deployment-branch-policies`, and requires a non-null
+  `deployment_branch_policy` with `protected_branches: false` and `custom_branch_policies: true`,
+  and exactly one policy, of type `branch`, naming the target branch with no glob.
+- The job that posts it runs no code from the head: it reads the change's paths from git, not from
+  the pull request files API, which stops at 3000 files, and the target tip's policy. It takes the
+  base and target branch from its own configuration, never from the triggering run's payload
+  (`head_branch`, `pull_requests`).
+- A commit status belongs to a commit, not a pull request, so the job judges a commit against the
+  target branch only. A commit proposed into two branches is judged for one.
+
+`doctor` cannot verify a key kept outside Actions, or that the job runs no head code (open
+question 5). Until that is answered, `doctor/status-unpinned` is an `error` whenever any of these
+cannot be verified, whatever `enforce` says. So until open question 5 is answered `doctor` is never
+clean on any repository, one in observe mode included, and Phase 1 is not done.
+
+**Merge queues.** The status must also be posted on the queue's `merge_group` commit (RFC-1 §7).
+That commit's branch, `gh-readonly-queue/...`, is not one the environment allows, so the status is
+posted from a `workflow_run` workflow or from outside Actions. A `workflow_run` workflow runs at
+the default branch's ref, so the environment admits it only when the target is the default branch
+(open question 5). When nothing posts it, the queue blocks, which fails closed.
+
+### 7. `garita merge`
+
+No `garita merge` command exists yet; RFC-1 §7 plans it. When it is built, it refuses
+`merge.mode: auto` and `admin` for any change that needs a person (RFC-3 §3, "Who may merge"), and
+refuses both modes for every change until #87's stricter-of-two rule is in. In `status` mode it
+posts its status and leaves the merge to the forge's review rules.
+
+### 8. Chat approvals and other evidence
+
+An in-session chat approval (planned in a later record) can clear an agent's session gate only. It
+never fills a forge review seat. Signed approvals that another tool's decider rule accepts in CI do
+not fill a forge review seat either. On a code-owned path a forge review is still needed.
+
+## Phases
+
+- **Phase 1:** #87's stricter-of-two rule (PR #90); §3's checks in `garita doctor`; §6's
+  `garita/needs-person` status in its fail-closed form. It is not done until open question 5 is
+  answered.
+- **Phase 2:** whatever open question 1 decides.
+
+## Open questions
+
+1. **Needs with no static path.** The options for §6:
+   - (a) the status fails only when such a need exists and none of the change's paths has a code
+     owner, cleared by a bypass a team in `risk.people` holds;
+   - (b) generated CODEOWNERS entries for paths that can escalate, such as test globs;
+   - (c) accept the gap and report it.
+
+   Until it is answered, §6's fail-closed form holds.
+2. **Per-path required reviewers.** Whether the forge's per-path `required_reviewers` rules are
+   available on the plans of all five of the organization's repositories, and how their
+   `file_patterns` match paths. Until both are settled, any class with `approvals` of 2 or more is
+   `doctor/review-count-low` at `error`.
+3. **CODEOWNERS in the protected set.** Whether `CODEOWNERS`, `.github/CODEOWNERS` and
+   `docs/CODEOWNERS` join the built-in protected set (RFC-3 §3, RFC-9 §2), which this record
+   prefers. It changes a decision RFC-9 records, so it is the maintainer's. Either way,
+   `doctor/codeowners-unprotected` requires all three to be owned, whether or not each exists, since
+   a file added at a higher-precedence location replaces the one in use.
+4. **The kit's approvals file.** #83 cited agent-cli-kit RFC-5, the approvals file (at commit
+   ab3fc805). garita will not read it. Whether anyone else still needs it is open.
+5. **Verifying who posts `garita/needs-person`.** How `doctor` learns which environment holds the
+   posting App's key, and how it can verify a key kept outside Actions, a posting job that runs no
+   head code and takes nothing from the triggering payload, and whether a `workflow_run` job passes
+   the environment's branch policy. One App and one poster per target branch is assumed. Until it is
+   answered, §6's default holds: `doctor/status-unpinned` at `error`, and Phase 1 is not done.
+
+## Non-goals
+
+- Counting approvals, reading reviews, or deciding who fills a seat.
+- Deciding from an account's name or type that it is a person.
+- Replacing the forge's branch protection or rulesets.
+
+## References
+
+- RFC-3 §3 ("Who may merge"), §5 and §6: classes, `approvals`, `needs_person`, `approved`, and
+  `doctor`'s check of required statuses.
+- RFC-1 §2, §5 and §7: the base, the extended contract, `garita doctor`, merge queues and the
+  planned `garita merge`.
+- RFC-7: escalation for weakened tests.
+- RFC-9 §1 and §2: `enforce: false` and the built-in protected set.
+- Pull request #83 (https://github.com/urzuahq/garita/pull/83): the draft RFC-5 this record
+  replaces, closed by decision 643.
+- Issue #85 (https://github.com/urzuahq/garita/issues/85), fixed by #86: no merge base.
+- Issue #87 (https://github.com/urzuahq/garita/issues/87) and pull request #90
+  (https://github.com/urzuahq/garita/pull/90): the stricter of the merge base's and the tip's
+  policy.
