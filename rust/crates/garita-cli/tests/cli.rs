@@ -686,3 +686,40 @@ fn a_regenerated_generator_sees_no_git_variable_and_no_unlisted_token() {
     assert!(names.contains(&"LISTED_TOKEN"), "{env}");
     assert!(!names.contains(&"UNLISTED_TOKEN"), "{env}");
 }
+
+#[test]
+fn garita_run_passes_clean_tree_on_a_clean_tree_and_fails_it_on_a_dirty_one() {
+    let t = Temp::new();
+    let repo = t.repo();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    t.write(".gitignore", ".garita/receipts/\n");
+    t.write(
+        ".garita/config.yaml",
+        "schema_version: 1\nchecks:\n  clean:\n    builtin: clean-tree\n    on: [ci]\n",
+    );
+    t.write("a.txt", "a\n");
+    git(&repo, &["add", "-A"]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "base",
+        ],
+    );
+    let clean = garita(&repo, &["run", "--trigger", "ci"]);
+    assert_eq!(clean.status.code(), Some(0), "{}", stderr(&clean));
+    assert_eq!(report_of(&clean).status, RunStatus::Pass);
+    t.write("a.txt", "edited\n");
+    let dirty = garita(&repo, &["run", "--trigger", "ci"]);
+    assert_eq!(dirty.status.code(), Some(1), "{}", stderr(&dirty));
+    let report = report_of(&dirty);
+    assert_eq!(report.status, RunStatus::Fail);
+    assert_eq!(report.findings[0].rule, "clean-tree/dirty");
+    assert_eq!(report.findings[0].file.as_deref(), Some("a.txt"));
+}

@@ -223,8 +223,8 @@ fn advisory_caps_a_checks_findings_at_warning() {
 }
 
 #[test]
-fn native_and_builtin_checks_are_not_run_by_this_version() {
-    for body in ["    native: urzua\n", "    builtin: clean-tree\n"] {
+fn native_checks_are_not_run_by_this_version() {
+    for body in ["    native: urzua\n"] {
         let repo = Repo::new();
         repo.config(&format!("schema_version: 1\nchecks:\n  c:\n{body}"));
         let out = repo.run();

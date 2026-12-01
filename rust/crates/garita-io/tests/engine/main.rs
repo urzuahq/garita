@@ -1,5 +1,6 @@
 mod base_checks;
 mod budgets;
+mod builtins;
 mod doctor;
 mod hooks;
 mod observed;
