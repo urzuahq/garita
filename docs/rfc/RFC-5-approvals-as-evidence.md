@@ -25,16 +25,27 @@ and where it blocks.
   filled (§4). RFC-3 says it is `null` in every report, and `null` also when `class` is `null`.
   This record keeps `null` only for a report with no approvals file, which includes every
   `garita run` and `garita merge` report, and drops the `null` for a change with no class.
-- **RFC-3 §6, the `risk` key.** It gains `approvals_met`, `seats` and `approvals_file` (§4),
-  garita's extended contract (RFC-1 §5), not the shared contract.
+- **RFC-3 §6, the `risk` key.** It gains `required_approvals`, `approvals_met`, `seats`,
+  `sides` and `approvals_file` (§4), garita's extended contract (RFC-1 §5), not the shared
+  contract. Under `--approvals` its `approvals`, `author_counts`, `enforced` and `needs_person`
+  carry the stricter of the two policies' values (§2).
 - **RFC-3 §6, `garita risk`.** It takes `--approvals`, and with it answers `fail` when approvals
   are not met (§5). RFC-3 says it answers `pass` or `not-run`. It still runs no checks and writes
   nothing; the file's digest goes in the report (§4).
+- **RFC-3 §6 and RFC-1 §2, `garita risk`'s base ref.** RFC-3 says `garita risk` picks its base
+  ref as `garita run` does, from `--base` or RFC-1 §2's default list. With `--approvals` it takes
+  `--base` only, and without it the run is `not-run` (§1).
 - **RFC-3 §3, a class's fields.** A class gains `requester_counts` (§3), `true` when omitted.
-- **RFC-3 §3, the policy read from the merge base.** For the seats, `garita risk --approvals` also
-  reads the policy at the target branch's tip and judges by the stricter of the two (§2). The
-  author picks the merge base, so a branch cut before the policy existed, or before a class's
-  `approvals` was raised, escapes it today (issue #87).
+- **RFC-3 §3, the policy read from the merge base.** For the seats and `enforce`,
+  `garita risk --approvals` also reads the policy at the target branch's tip and judges by the
+  stricter of the two (§2). The author picks the merge base, so a branch cut before the policy
+  existed, before a class's `approvals` was raised, or before `enforce` was turned on, escapes it
+  today (issue #87).
+- **RFC-1 §7 and RFC-3 §3, `garita merge` and a person.** `garita merge` decides whether a change
+  needs a person by the same two policies and the same no-class rule (§2, §5), not the merge base
+  alone, and refuses `merge.mode: auto` and `admin` when either policy, or the lack of a class,
+  needs one. `admin` bypasses required checks (RFC-1 §7), so a weaker merge base must not let it
+  merge a change the target branch says needs a person.
 - **RFC-3 §3, "Who may merge".** "garita cannot see who approves on the forge" no longer holds for
   `garita risk --approvals` in the target branch's workflow (§6), and only there. `garita run` and
   `garita merge` take no approvals file, and their statuses never judge approvals (§5).
@@ -45,12 +56,13 @@ and where it blocks.
   Earlier pushers and a git commit's author are not compared (§2). Which identities "the author"
   covers is the maintainer's call, not settled by this record.
 - **RFC-3 §3, a broken policy.** "A person must approve it" gets a rule: a change with no class
-  needs one seat, filled under §2's rules, before `garita risk --approvals` passes it (§5).
+  needs at least one seat, and as many as any readable policy's matched class asks, filled under
+  §2's rules, before `garita risk --approvals` passes it (§5).
 - **No merge base.** At `ci` and `merge`, and in `garita risk --approvals`, a change with no merge
-  base has no class (`needs_person: true`, one seat), whatever the head declares (§2). Today garita
-  reports no policy at all when there is no merge base and the head declares no `risk` section, so
-  a shallow clone of a pull request that deletes `risk:` gets no class; this record changes that
-  (issue #85).
+  base has no class (`needs_person: true`, at least one seat), whatever the head declares (§2).
+  Today garita reports no policy at all when there is no merge base and the head declares no
+  `risk` section, so a shallow clone of a pull request that deletes `risk:` gets no class; this
+  record changes that (issue #85).
 - **RFC-3, Non-goals, "Verifying who approved a change on the forge".** garita still reads nothing
   from the forge, but `garita risk --approvals` verifies who approved from §6's file.
 - **RFC-1 §7 and RFC-3 §5, `garita doctor`.** Its check that the target branch requires garita's
@@ -138,11 +150,13 @@ The class, the trailers (§3) and the merge base are those of the judged commit.
 A merge queue's commit is neither, so a run on a queue's commit is `not-run` until open question 3
 is answered.
 
-**The target branch.** With `--approvals`, garita takes the target branch's tip from `--base`,
-which §6 sets to the pull request's base commit, or, when HEAD is the forge's merge commit, from
-HEAD's first parent. It never guesses a default branch (RFC-1 §2's list of base refs), since a
-pull request into a release branch must be judged by that branch. With neither, or with both
-naming different commits, the run is `not-run` with `error_kinds: ["usage"]`.
+**The target branch.** With `--approvals`, garita takes the target branch's tip from `--base`
+only, which §6 sets to the base branch's current tip, resolved inside the run. It never guesses
+a default branch (RFC-1 §2's list of base refs), since a pull request into a release branch must
+be judged by that branch, and it never takes the tip from a merge commit's first parent or an
+event's base commit, either of which can be stale. Without `--base` the run is `not-run` with
+`error_kinds: ["usage"]`. When HEAD is a merge commit the forge made against an older tip, the
+rule above still judges its second parent as the head; the policy's tip is `--base`.
 
 ### 2. Who fills a seat
 
@@ -187,19 +201,27 @@ with no merge base has no class too, whatever the head declares, with `source: b
 otherwise a shallow clone of a pull request that deletes its `risk` section would be judged by no
 policy at all. This changes what garita does today, which is to report no policy when there is
 no merge base and the head declares no `risk` section (issue #85). A change with no class needs
-one seat, filled under the rules above with `author_counts: false`, since there is no policy to
-say otherwise. `approvals` stays `null`, as RFC-3 §6 reports it, and `approvals_met` is
-`approved >= 1`.
+at least one seat, filled under the rules above with `author_counts: false`, and more when a
+readable policy's matched class asks for more (below). `approvals` stays `null`, as RFC-3 §6
+reports it, and `approvals_met` is `approved >= required_approvals` (§4).
 
 **Which policy decides the seats.** The author of a change picks its merge base. A branch cut
 before the `risk` section or the configuration existed, or before a class's `approvals` was
 raised, would be judged by no policy or a weaker one; garita does this today (issue #87). So
 `garita risk --approvals` reads the policy at the merge base and at the target branch's tip (§1),
-matches the change against each, and judges by the stricter: the larger `approvals`, and
-`author_counts` or `requester_counts` `false` when either says `false`. When the tip declares a
-`risk` section and the merge base does not, or either policy cannot be read, the change has no
-class and `needs_person` is `true`. The tip is the target branch's own commit, so a pull request
-cannot alter it. Which checks a class requires in `garita run` is outside this record.
+matches the change against each, and judges by the stricter:
+
+- the larger `approvals` of the two matched classes;
+- `author_counts` and `requester_counts` `false` when either says `false`;
+- `enforce` `true` when either says `true`.
+
+When the tip declares a `risk` section and the merge base does not, either policy cannot be read,
+or there is no merge base, the change has no class and `needs_person` is `true`. It then needs
+the larger of 1 and the `approvals` of each readable policy's matched class, with
+`author_counts: false`. When the merge base declares a `risk` section and the tip does not, the
+merge base's policy applies, as RFC-3 §3 says. The tip is the target branch's own commit, so a
+pull request cannot alter it. Which checks a class requires in `garita run` is outside this
+record.
 
 **When agents act under a person's account.** If agents open and push pull requests with a
 person's own account and token, that person is the author and the pusher of every change. The
@@ -236,9 +258,16 @@ The `risk` key (RFC-3 §6, garita's extended contract) gains:
 | Key | Value |
 |---|---|
 | `approved` | Seats filled, or `null` only when no approvals file was given, whatever the class; always `null` from `garita run` and `garita merge` |
-| `approvals_met` | `approved >= approvals`, or `approved >= 1` when `class` is `null` (§2); `null` when `approved` is `null` |
+| `required_approvals` | Seats needed after §2's stricter and no-class rules: the stricter `approvals`, or for a `null` class the larger of 1 and each readable side's `approvals` |
+| `approvals_met` | `approved >= required_approvals`; `null` when `approved` is `null` |
 | `seats` | Each counted approval's account and the commit, and each approval that did not count with the rule it failed (`stale`, `not-a-person`, `author`, `pusher`, `requester`) or could not be judged by (`author-unknown`, `pusher-unknown`) |
 | `approvals_file` | The file judged: `path` as resolved, and `sha256` of its bytes; `null` when no file was given |
+| `sides` | `merge_base` and `tip`, each with its commit, `class`, `source`, `matched_by`, `approvals`, `author_counts`, `requester_counts` and `enforced`, or `null` for a side with no policy |
+
+Under `--approvals`, the report's own `approvals`, `author_counts`, `requester_counts`,
+`enforced` and `needs_person` are the stricter values of §2, and `class` is the class whose
+`approvals` was taken, or `null` under the no-class rule. `sides` shows both classes and why each
+matched, so a reader can see which side decided.
 
 `met` keeps its meaning: every system the class requires was reached. A change is cleared for its
 class only when two required statuses pass together: `garita run`'s at `ci` or `garita/merge`,
@@ -254,12 +283,14 @@ approval; it reads the forge's required `garita risk` status.
 
 - **`garita risk --approvals`, in §6's workflow:** a change whose class needs a person, with
   `enforce: true`, and with `approvals_met` false, gets a `risk` finding at `error` naming how many
-  seats are filled and how many are needed, and garita answers `fail`, exit 1. With
-  `enforce: false` the same finding is at `info`. A repository that does not want garita to
-  enforce approvals leaves `enforce: false` or sets `approvals: 0`.
+  seats are filled and how many are needed, and garita answers `fail`, exit 1. `enforce` is
+  `true` when either policy says `true` (§2); only when both say `false` is the same finding at
+  `info`. A repository that does not want garita to enforce approvals leaves `enforce: false` or
+  sets `approvals: 0`, on the target branch.
 - **With no class:** a change whose `class` is `null` gets the same finding at `error` from
-  `garita risk --approvals` until its one seat is filled (§2). No policy was read, so no
-  `enforce: false` or `approvals: 0` applies, and the change blocks until a person approves.
+  `garita risk --approvals` until its `required_approvals` are filled (§2). No single policy
+  decides, so no `enforce: false` or `approvals: 0` applies, and the change blocks until a person
+  approves.
 - **`garita risk` without `--approvals`** answers as RFC-3 §6 says, `pass` or `not-run`.
 - **`garita run` at every trigger, and `garita merge`:** they never judge approvals. They report
   `approved: null`, and for a change that needs a person a `risk` finding at `info` saying that
@@ -267,15 +298,17 @@ approval; it reads the forge's required `garita risk` status.
   therefore never says a person approved. Branch protection must require §6's `garita risk`
   status for a repository whose classes need a person, and `garita merge` still never merges such
   a change itself in any `merge.mode` (RFC-3 §3): it posts its status and leaves the merge to a
-  person, who can merge once the forge's required statuses are green.
+  person, who can merge once the forge's required statuses are green. `garita merge` decides that
+  a change needs a person by the merge base's and the target branch's policies together, under
+  §2's stricter and no-class rules, and refuses `auto` and `admin` when either needs one.
 - **At `commit` and `push`, and in an agent's session:** garita reports the class and
   `needs_person` as information and never blocks on approvals. An approval cannot exist before a
   pull request does.
 
-The policy that decides the seats, `approvals`, `author_counts` and `requester_counts`, is read
-from the merge base like the rest of the `risk` section (RFC-3 §3), and also from the target
-branch's tip (§2). A change cannot edit either, but the merge base alone is not enough, since the
-author chooses it; the stricter of the two decides.
+The policy that decides the seats and their enforcement, `approvals`, `author_counts`,
+`requester_counts` and `enforce`, is read from the merge base like the rest of the `risk` section
+(RFC-3 §3), and also from the target branch's tip (§2). A change cannot edit either, but the
+merge base alone is not enough, since the author chooses it; the stricter of the two decides.
 
 This is the one part of RFC-3's Phase 2 enforcement brought forward: the `risk` finding at `error`
 for a missed approval. Enforcement of Systems 1 and 2 stays where RFC-3 puts it.
@@ -289,16 +322,20 @@ needs only that:
 - it is defined on the target branch, so a pull request cannot change it, and runs under an event
   that takes its workflow from the target branch and runs with the target branch's permissions.
   On GitHub that is `pull_request_target` for pushes, and a target-branch `workflow_run` chained
-  from a workflow that `pull_request_review` triggers, for reviews. A `pull_request_review`
-  workflow does not qualify itself, since its workflow comes from the pull request's merge ref;
+  from a workflow that `pull_request_review` triggers, for reviews (see the bindings below for
+  what that `workflow_run` does). A `pull_request_review` workflow does not qualify itself, since
+  its workflow comes from the pull request's merge ref;
+- it takes nothing from the triggering run's payload or artifacts except the pull request's
+  number, and reads everything else from the forge inside the run;
 - it writes the file for the commit the run judges, outside the checkout (§1);
 - it checks out the pull request's head commit, or the forge's merge commit whose second parent
   is that head, with enough history to reach the merge base, as `fetch-depth: 0` does. A checkout
   of anything else, such as `pull_request_target`'s default checkout of the base, makes the run
   `not-run` (§1), and a history too shallow to reach the merge base gives no class (§2);
-- it passes `--base` as the pull request's base commit from the event, or omits it when HEAD is
-  the forge's merge commit, whose first parent is that base (§1); it never relies on a default
-  branch;
+- it resolves the base branch's current tip inside the run, by the base branch's name read from
+  the forge, and passes that commit as `--base` (§1). The event's `pull_request.base.sha` and the
+  forge's merge ref can both be stale, so neither stands in for it, and it never relies on a
+  default branch;
 - it runs `garita risk --approvals`, which runs no checks, with a released garita and the policy
   at the merge base and the tip (§2), and never a command the pull request supplies;
 - it posts the status to the file's `head_sha` only;
@@ -311,9 +348,13 @@ by anything holding a token that may write statuses or checks: a workflow the pu
 defines, the pull request's test code in a run with that permission, or the agents' App. The
 repository binds the status to §6's workflow in one of two ways:
 
-- a ruleset that requires the target branch's workflow file itself to pass; or
+- a ruleset that requires the target branch's workflow file itself to pass. A separate
+  `workflow_run` on the target branch does not satisfy that rule, so on a review the chained
+  `workflow_run` only re-runs the required `pull_request_target` run for the pull request's head,
+  which writes the file and judges it; or
 - a required check pinned to an App whose credentials neither the agents nor any workflow a pull
-  request runs hold.
+  request runs hold. The chained `workflow_run` may then judge the change itself and post the
+  check as that App.
 
 `garita doctor`, which already reports a target branch that does not require garita's status
 (RFC-1 §7, RFC-3 §5), gains a finding for a required `garita risk` status bound by name alone.
@@ -331,7 +372,10 @@ repository in that state keeps `enforce: false` or accepts the block.
 
 - **Phase 1 of this RFC:** `garita risk --approvals`, §2's seat rules without `Requested-by`, the
   null class with no merge base, the stricter of the merge base's and the tip's policy, §4's keys,
-  §5's findings, and `garita doctor`'s finding for an unbound status (§6).
+  §5's findings, `garita merge`'s refusal of `auto` and `admin` under either policy, and
+  `garita doctor`'s finding for an unbound status (§6). While open questions 1 and 6 are open, a
+  machine user's approval and an earlier pusher's approval fill a seat, so Phase 1 does not ship
+  until the maintainer answers both.
 - **Phase 2:** `Requested-by` and `requester_counts`, once the approvals file carries an email
   for each reviewer and open question 5 is answered. It does not ship before then.
 
@@ -349,7 +393,8 @@ Decided by the maintainer on 2026-11-28:
 1. **A person with two accounts, and accounts that never count.** Ids tell accounts apart, not
    people. Whether a repository can declare that two accounts are one person, so an author's
    second account fills no seat, and declare account ids that never fill a seat, such as the
-   machine users its agents sign in as, which the forge types as people.
+   machine users its agents sign in as, which the forge types as people. Until it is answered
+   such an approval fills a seat, so Phase 1 waits on the answer.
 2. **Approvals from a team.** Whether a class can require that a seat be filled by a member of a
    named team, which needs the file to carry membership.
 3. **Merge queues.** A queue tests a merged result whose commit no reviewer saw. Whether garita
@@ -367,7 +412,8 @@ Decided by the maintainer on 2026-11-28:
 6. **Earlier pushers.** `author_counts: false` excludes the opener and the latest pusher only
    (§2). Whether the kit's file should carry every account that pushed since the merge base, so a
    person who pushed earlier cannot approve their own work, and whether a commit author's email
-   should be matched too (question 5's mapping).
+   should be matched too (question 5's mapping). Until it is answered an earlier pusher's
+   approval fills a seat, so Phase 1 waits on the answer.
 
 ## Non-goals
 
