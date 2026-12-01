@@ -9,7 +9,7 @@ Blocked-on: MILE-6 (RFC-11 amended for decision 784)
 
 ## What
 
-Build the poster of the required `garita/needs-person` status, covering RFC-11 §6 with decision 784's reading of GitHub's computed approvals, and answer RFC-11 open question 5: who posts it.
+Build the poster of the required `garita/needs-person` status, covering RFC-11 §6 with decision 784's reading of GitHub's computed approvals, and answer RFC-11 open question 5: who posts it. The status covers only needs with no static path (RFC-11 §6) and content-based needs. A need with a static path is the forge's required reviews, and garita counts nothing there.
 
 ## Why
 
@@ -18,10 +18,10 @@ The maintainer said on 2026-12-01: "in terms of the plan, I think everything loo
 ## Done means
 
 - The poster runs on `pull_request_review` as well as on push to the head and to the target, and a test shows a review that is submitted, dismissed or edited re-judges the status.
-- The status is `success` only when every need is met: a need with a static path by the forge's own required reviews, and a "needs group X" need by approvals GitHub reports as current at the head, from members of X, excluding the author and the last pusher.
+- The status is `success` only when every need it covers is met: a need with no static path as RFC-11 §6 settles it, and a "needs group X" need by approvals GitHub reports as current at the head, from members of X, excluding the author and the last pusher. A test shows a change whose only need has a static path (a code-owned path) is not judged by approvals: the poster does not read them for it.
 - A test that fails first, then passes, shows each of these keeps the status failing: a stale approval, an approval from the author, an approval from the last pusher, and an approval from an account outside X.
 - The posting job runs no code from the head, reads the change's paths from git, and takes the base and target branch from its own configuration, never the triggering run's payload; a test shows a payload that names another branch changes nothing.
-- RFC-11 open question 5 is answered in the record, with the App, the environment that holds its key, the branch policy on that environment, and how a merge-queue commit gets the status; `garita doctor` verifies what it can and reports the rest as `doctor/status-unpinned`.
+- RFC-11 open question 5 is answered in the record, with the App, the environment that holds its key, the branch policy on that environment, and how a merge-queue commit gets the status; `garita doctor`'s `doctor/status-unpinned` check, and the verification of who posts, belong to this milestone and to no other: it verifies what it can and reports the rest as `doctor/status-unpinned` at `error`.
 
 > **Revision log**
 >

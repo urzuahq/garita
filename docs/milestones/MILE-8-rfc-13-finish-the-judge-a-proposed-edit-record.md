@@ -3,13 +3,13 @@ Stable-Id: 01M8STNYTSBBZSGJXG69WBFEN3
 Status: Planned
 Phase: 0
 Track: rfc-13
-Blocked-on: urzua's answers to RFC-13 open questions (a) to (e), and the maintainer merge of #95 (the Draft RFC-13)
+Blocked-on: urzua's answers to RFC-13 open questions (a) to (d), and the maintainer merge of #95 (the Draft RFC-13)
 ---
 # 8 — RFC-13: finish the judge-a-proposed-edit record
 
 ## What
 
-Take the Draft RFC-13, "Judging a proposed edit" (#95), to merged: urzua's answers to open questions (a) to (e) are folded into the record, and the record merges with Status Draft.
+Take the Draft RFC-13, "Judging a proposed edit" (#95), to merged: urzua's answers to open questions (a) to (d) are folded into the record, and the record merges with Status Draft.
 
 ## Why
 
@@ -19,7 +19,7 @@ Open questions (a) to (d) depend on urzua: how it judges a proposed file's conte
 
 ## Done means
 
-- urzua's answers to (a) to (e) are in the record, each with the date and who gave it, and each default that an answer replaces is removed or restated.
+- urzua's answers to (a) to (d) are in the record, each with the date and who gave it, and each default that an answer replaces is removed or restated. Question (e), context from the work tree, is settled in the record by its stated default and needs no answer from urzua.
 - RFC-13 §4 uses the finding shape from (b), and its Phase 1 text no longer lists (a) and (b) as unanswered.
 - RFC-13 is merged to main with Status Draft, and `urzua check` passes.
 - RFC-13's References point to RFC-12 and RFC-11 as merged (MILE-7, MILE-6), if both have landed by then.

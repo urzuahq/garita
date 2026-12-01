@@ -3,7 +3,7 @@ Stable-Id: 01M8STP0NQA5FJNYGERCTJVZYW
 Status: Planned
 Phase: 1
 Track: rfc-11
-Blocked-on: maintainer merge of RFC-11 (#89)
+Blocked-on: MILE-6 (RFC-11 amended for decision 784), and the maintainer's confirmation of the `risk.people` key (RFC-11 §3, new beyond decision 643)
 ---
 # 12 — Phase 1: doctor ruleset and CODEOWNERS checks
 
@@ -17,7 +17,9 @@ The maintainer said on 2026-12-01: "in terms of the plan, I think everything loo
 
 ## Done means
 
-- `garita doctor` reads the `risk` section at the target branch's tip and reports each finding in RFC-11 §3's table by its id, from `doctor/review-pr-not-required` to `doctor/rules-editable-by-app`, with a test for each that fails first, then passes, against a recorded response.
+- `garita doctor` reads the `risk` section at the target branch's tip and reports each finding in RFC-11 §3's table by its id, from `doctor/review-pr-not-required` to `doctor/rules-editable-by-app`, with a test for each that fails first, then passes, against a recorded response. `doctor/status-unpinned` and the verification of who posts `garita/needs-person` are MILE-11's and are not built here.
+- `doctor/base-not-default` (a `--base` that names a branch other than the default, a `warning`) and `doctor/ruleset-not-active` (a rule found only in an `evaluate` or `disabled` ruleset) are reported, each under a test.
+- The `risk.people` key is added to the policy schema, which rejects unknown keys today: it lists bypass actors as `{actor_type, actor_id}`, limited to `Team` and `OrganizationAdmin`, and is read from the target tip. A test shows `doctor/needs-person-not-required` passes only when every bypass actor of the ruleset that requires `garita/needs-person` is listed in it, and an empty or missing list accepts no bypass.
 - An unreadable source is `doctor/rulesets-unreadable` at `error`, never a pass, and the run's other checks still report.
 - CODEOWNERS is read as GitHub reads it (the last matching line wins; no `[ ]` ranges, no `!` negation, no escaped `#`), and tests cover `doctor/codeowners-gap`, `doctor/codeowners-ignored`, `doctor/codeowners-unprotected` and `doctor/codeowners-drift`, including a later line that removes ownership.
 - A class with `approvals` of 2 or more is `doctor/review-count-low` at `error` while RFC-11 open question 2 is open.
