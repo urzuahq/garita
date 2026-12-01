@@ -3,7 +3,7 @@ Stable-Id: 01M8RDE6NF3ZYVXK8F6Z6B176F
 Status: Planned
 Phase: 0
 Track: everystate
-Blocked-on: MILE-1 (RFC-10 refactor for the prover), and maintainer decision 460 saying yes after PR-B
+Blocked-on: MILE-1 (RFC-10 refactor for the prover), and maintainer decision 460, which said yes once the `class_of` core and harnesses (i) and (ii) of MILE-1 land
 ---
 # 2 — An everystate RFC for stages and the next_action receipt protocol
 

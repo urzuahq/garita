@@ -10,7 +10,7 @@ Realized-by:
 
 The review of RFC-8 phase 1 found four low points. None is a bypass; each fails closed or is neutral.
 
-1. Memory: `bytes_at` and `differs` in `rust/crates/garita-io/src/engine/regenerate/compare.rs` hold every committed blob under `paths` whole in memory. A multi-gigabyte blob can run garita out of memory, so it aborts with no report.
+1. Memory: `extract` in `rust/crates/garita-io/src/engine/regenerate/mod.rs` keeps every committed blob under `paths` whole in the `committed` map, and `bytes_at` and `differs` in `compare.rs` read each written file whole to compare. A multi-gigabyte blob can run garita out of memory, so it aborts with no report.
 2. Silent `GIT_*` drop: `rust/crates/garita-core/src/regenerate.rs` drops a `GIT_*` name in `env` without saying so, where `=` or NUL is a config error.
 3. `setsid` escape: a generator descendant that calls `setsid` leaves the process group and outlives the run (`rust/crates/garita-io/src/process.rs`).
 4. Double read: the `outside-paths` pass (`outside` in `compare.rs`) reads every blob through `cat-file` a second time.
