@@ -611,17 +611,22 @@ struct TempIndex {
 }
 
 impl TempIndex {
-    fn seeded(root: &Path) -> Result<Self, GitError> {
-        let real = absolute(
-            root,
-            path_line(&run(root, ["rev-parse", "--git-path", "index"])?),
-        );
+    /// A path for an index that does not exist yet, in the repository's git directory.
+    fn fresh(root: &Path) -> Result<Self, GitError> {
         let name = format!("garita-index-{}", ulid::Ulid::generate());
         let path = absolute(
             root,
             path_line(&run(root, ["rev-parse", "--git-path", &name])?),
         );
-        let temp = Self { path };
+        Ok(Self { path })
+    }
+
+    fn seeded(root: &Path) -> Result<Self, GitError> {
+        let real = absolute(
+            root,
+            path_line(&run(root, ["rev-parse", "--git-path", "index"])?),
+        );
+        let temp = Self::fresh(root)?;
         let copied = match fs::copy(&real, &temp.path) {
             Ok(_) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -677,6 +682,43 @@ pub fn worktree_tree(root: &Path) -> Result<ObjectId, GitError> {
     let mut write = temp.command(root);
     write.arg("write-tree");
     object_id("write-tree", &run_cmd(write)?)
+}
+
+/// `git status --porcelain=v1 -z` of the working files against `tree`, read into a new index
+/// so no flag, stat cache or setting of the repository's own index or config can hide a change,
+/// and killed at `deadline`. Ignored files are left out; `.garita/receipts` is garita's own.
+pub fn worktree_status(
+    root: &Path,
+    tree: &ObjectId,
+    deadline: Instant,
+) -> Result<Vec<u8>, GitError> {
+    let temp = TempIndex::fresh(root)?;
+    let mut read = temp.command(root);
+    read.args(["read-tree", tree.as_str()]);
+    run_until(read, deadline)?;
+    let mut status = temp.command(root);
+    for setting in [
+        "core.fsmonitor=false",
+        "core.untrackedCache=false",
+        "core.ignoreStat=false",
+        "core.ignorecase=false",
+        "core.precomposeunicode=false",
+        "core.sparseCheckout=false",
+    ] {
+        status.args(["-c", setting]);
+    }
+    status.args([
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--no-renames",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+        "--",
+        ".",
+        ":(exclude).garita/receipts",
+    ]);
+    run_until(status, deadline)
 }
 
 /// Whether the working files differ from `tree`.

@@ -8,22 +8,21 @@ mod workspace;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Instant, SystemTime};
 
 use garita_core::ObjectId;
-use garita_core::config::{Check, Config, OnCrash};
+use garita_core::config::{Check, Config};
 use garita_core::regenerate::{Rule, Spec};
-use garita_core::report::{
-    CheckEntry, CheckStatus, Examined, Finding, RunError, Severity, Trigger, rerun_command,
-};
+use garita_core::report::{Finding, Severity, Trigger};
 
+use super::builtin::{self, Context, Found, Stop, Timing};
 use super::exec::read_tail;
-use super::finding::{finding, millis, seconds};
-use super::judge::{self, CheckResult, Record};
+use super::judge::CheckResult;
 use crate::git::{self, EntryKind, TreeEntry};
 use crate::process::{self, Invocation, Outcome};
 use crate::receipts;
-use workspace::{Workspace, refused_path, shown, under, write_file, write_link};
+use workspace::{Workspace, write_file, write_link};
+pub(super) use workspace::{bytes_of, refused_path, shown, under};
 
 /// One `regenerated` check to run.
 pub struct Job<'a> {
@@ -46,47 +45,22 @@ struct Blob {
     bytes: Vec<u8>,
 }
 
-/// Why the check stopped before it could compare.
-pub enum Stop {
-    NotRun(RunError),
-    /// Its timeout passed while garita read or wrote the tree.
-    TimedOut,
-}
-
-impl Stop {
-    fn environment(message: impl Into<String>) -> Self {
-        Stop::NotRun(RunError::environment(message))
-    }
-
-    fn git(e: git::GitError, what: &str) -> Self {
-        match e {
-            git::GitError::TimedOut(_) => Stop::TimedOut,
-            e => Stop::environment(format!("could not {what}: {e}")),
+impl Job<'_> {
+    fn context(&self) -> Context<'_> {
+        Context {
+            config: self.config,
+            check: self.check,
+            trigger: self.trigger,
+            required: self.required,
         }
     }
-}
-
-impl From<RunError> for Stop {
-    fn from(e: RunError) -> Self {
-        Stop::NotRun(e)
-    }
-}
-
-/// What the run found before its findings are filtered.
-#[derive(Default)]
-struct Found {
-    findings: Vec<Finding>,
-    examined: Option<u64>,
-    exit_code: Option<i32>,
 }
 
 pub fn run(job: &Job<'_>) -> CheckResult {
     let started = SystemTime::now();
     let clock = Instant::now();
-    let timeout = job.config.timeout(job.check, job.trigger);
-    let deadline = clock
-        .checked_add(timeout)
-        .unwrap_or_else(|| clock + Duration::from_secs(u64::from(u32::MAX)));
+    let cx = job.context();
+    let deadline = builtin::deadline(clock, job.config.timeout(job.check, job.trigger));
     let output = receipts::output_path(job.root, job.run_id, &job.check.name).ok();
     let mut found = Found::default();
     let mut tail = String::new();
@@ -104,12 +78,25 @@ pub fn run(job: &Job<'_>) -> CheckResult {
         Ok(()) => None,
         Err(Stop::NotRun(e)) => Some(e),
         Err(Stop::TimedOut) => {
-            found.findings.push(crash(job, &timed_out(job)));
+            found
+                .findings
+                .push(builtin::crash(&cx, &builtin::timed_out(&cx)));
             None
         }
     };
-    let duration = clock.elapsed();
-    finish(job, found, not_run, started, duration, output, tail)
+    if found.examined == Some(0) {
+        found.no_op = Some(format!(
+            "{} compared nothing: no file matches `paths` in the tree or in what the generator wrote",
+            job.check.name
+        ));
+    }
+    let timing = Timing {
+        started,
+        duration: clock.elapsed(),
+        output,
+        tail,
+    };
+    builtin::result(&cx, found, not_run, timing)
 }
 
 fn regenerate(
@@ -151,9 +138,10 @@ fn regenerate(
         return Err(Stop::TimedOut);
     }
     if let Some(signal) = finished.signal {
-        found
-            .findings
-            .push(crash(job, &format!("was killed by signal {signal}")));
+        found.findings.push(builtin::crash(
+            &job.context(),
+            &format!("was killed by signal {signal}"),
+        ));
         return Ok(());
     }
     if let Some(code) = finished.exit_code.filter(|c| *c != 0) {
@@ -262,13 +250,6 @@ fn unkept<'a, V>(
         })
 }
 
-fn timed_out(job: &Job<'_>) -> String {
-    format!(
-        "timed out after {} and was killed",
-        seconds(job.config.timeout(job.check, job.trigger))
-    )
-}
-
 fn generated(spec: &Spec, path: &[u8]) -> bool {
     spec.generated(&shown(path))
 }
@@ -290,17 +271,6 @@ fn environment(spec: &Spec, ws: &Workspace) -> Vec<(OsString, OsString)> {
         ws.base().as_os_str().to_os_string(),
     ));
     env
-}
-
-fn crash(job: &Job<'_>, why: &str) -> Finding {
-    let severity = if job.required || job.config.on_crash == OnCrash::Fail {
-        Severity::Error
-    } else {
-        Severity::Warning
-    };
-    let name = &job.check.name;
-    let message = format!("{name} {why}; it gave no verdict of its own");
-    finding(name, severity, "crash", message)
 }
 
 fn rule_finding(job: &Job<'_>, rule: Rule, file: Option<String>, message: String) -> Finding {
@@ -341,80 +311,6 @@ fn file_finding(job: &Job<'_>, rule: Rule, path: &[u8], message: String) -> Find
         ));
     }
     f
-}
-
-fn finish(
-    job: &Job<'_>,
-    found: Found,
-    not_run: Option<RunError>,
-    started: SystemTime,
-    duration: Duration,
-    output: Option<PathBuf>,
-    tail: String,
-) -> CheckResult {
-    let check = job.check;
-    let mut findings = Vec::new();
-    let mut suppressed = BTreeMap::new();
-    for f in found.findings {
-        let own = f.rule.starts_with(garita_core::regenerate::BUILTIN);
-        if own && f.severity > check.min_severity {
-            *suppressed.entry(f.severity).or_insert(0) += 1;
-        } else {
-            findings.push(f);
-        }
-    }
-    if found.examined == Some(0) {
-        let severity = if job.required {
-            Severity::Error
-        } else {
-            Severity::Warning
-        };
-        let message = format!(
-            "{} compared nothing: no file matches `paths` in the tree or in what the generator wrote",
-            check.name
-        );
-        findings.push(finding(&check.name, severity, "no-op", message));
-    }
-    findings.extend(judge::budget_finding(job.config, check, duration));
-    if check.advisory {
-        for f in &mut findings {
-            if f.severity == Severity::Error {
-                f.severity = Severity::Warning;
-            }
-        }
-    }
-    let not_run = not_run.map(|e| e.with_message(format!("checks.{}: {}", check.name, e.message)));
-    let status = match &not_run {
-        Some(_) => CheckStatus::NotRun,
-        None => judge::status_of(&findings),
-    };
-    let examined: Examined = found
-        .examined
-        .map(|n| ("files".to_string(), n))
-        .into_iter()
-        .collect();
-    let entry = CheckEntry {
-        duration_ms: millis(duration),
-        examined,
-        rerun: Some(rerun_command(Some(job.trigger), &check.name, &[])),
-        suppressed,
-        ..CheckEntry::new(&check.name, judge::kind_of(check, None), status)
-    };
-    let record = Record {
-        command: format!("builtin: {}", garita_core::regenerate::BUILTIN),
-        files: Vec::new(),
-        started,
-        finished: SystemTime::now(),
-        exit_code: found.exit_code,
-        output,
-        tail,
-    };
-    CheckResult {
-        entry,
-        findings,
-        not_run,
-        record,
-    }
 }
 
 #[cfg(test)]

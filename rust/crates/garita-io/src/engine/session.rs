@@ -5,13 +5,14 @@ use std::time::{Instant, SystemTime};
 
 use garita_core::ObjectId;
 use garita_core::argv::Placeholder;
-use garita_core::config::{Check, CheckForm, Config, OnExceed, StageBudget, satisfies};
+use garita_core::config::{Builtin, Check, CheckForm, Config, OnExceed, StageBudget, satisfies};
 use garita_core::receipt::file_name;
 use garita_core::report::{
     CheckEntry, CheckKind, CheckStatus, Finding, MetBy, NextAction, Report, RequiredCheck, Risk,
     RunContext, RunError, RunStatus, Severity, StageEntry, Trigger, rerun_argv,
 };
 
+use super::builtin;
 use super::checks::{self, Checks, Owned};
 use super::exec;
 use super::finding::{run_finding, seconds};
@@ -224,9 +225,10 @@ impl<'a> Session<'a> {
                             Pick::NotRun { check, .. } => Some(self.stage_skip(check, stop)),
                             other => match self.prepare(other, scope) {
                                 Prepared::Done(result) => Some(*result),
-                                Prepared::Plan(_) | Prepared::Regenerate(_) | Prepared::Nothing => {
-                                    None
-                                }
+                                Prepared::Plan(_)
+                                | Prepared::Regenerate(_)
+                                | Prepared::Builtin(_)
+                                | Prepared::Nothing => None,
                             },
                         };
                     }
@@ -338,6 +340,7 @@ impl<'a> Session<'a> {
     ) {
         let mut plans = Vec::new();
         let mut plan_slots = Vec::new();
+        let mut regenerates = Vec::new();
         let mut builtins = Vec::new();
         for &i in members {
             let Some(pick) = picks.get(i) else { continue };
@@ -346,7 +349,8 @@ impl<'a> Session<'a> {
                     plan_slots.push(i);
                     plans.push(plan);
                 }
-                Prepared::Regenerate(job) => builtins.push((i, job)),
+                Prepared::Regenerate(job) => regenerates.push((i, job)),
+                Prepared::Builtin(job) => builtins.push((i, job)),
                 Prepared::Nothing => {}
                 Prepared::Done(result) => {
                     if let Some(slot) = slots.get_mut(i) {
@@ -361,10 +365,30 @@ impl<'a> Session<'a> {
                 *entry = Some(judge::judge(plan, done));
             }
         }
-        for (slot, job) in builtins {
+        for (slot, job) in regenerates {
             if let Some(entry) = slots.get_mut(slot) {
                 *entry = Some(regenerate::run(&job));
             }
+        }
+        builtins.sort_by_key(|(_, job)| job.runs_last());
+        for (slot, job) in builtins {
+            if let Some(entry) = slots.get_mut(slot) {
+                *entry = Some(builtin::run(&job));
+            }
+        }
+    }
+
+    /// A `clean-tree` or `test-weakening` check's job, judged on the run's tree.
+    fn builtin_job<'p>(&'p self, owned: Owned<'p>) -> builtin::Job<'p> {
+        builtin::Job {
+            root: &self.root,
+            run_id: &self.run_id,
+            config: owned.config,
+            check: owned.check,
+            tree: &self.tree,
+            trigger: self.request.trigger,
+            required: self.requires(owned.check),
+            base: self.request.base.as_deref(),
         }
     }
 
@@ -394,6 +418,17 @@ impl<'a> Session<'a> {
             Box::new(self.unrun(&check.name, Some(check), status, findings, reason, files))
         };
         match pick {
+            Pick::Run(owned)
+                if matches!(
+                    owned.check.form,
+                    CheckForm::Builtin {
+                        builtin: Builtin::CleanTree | Builtin::TestWeakening,
+                        ..
+                    }
+                ) =>
+            {
+                Prepared::Builtin(Box::new(self.builtin_job(*owned)))
+            }
             Pick::Run(owned) if matches!(owned.check.form, CheckForm::Builtin { .. }) => {
                 match self.regenerate_job(*owned) {
                     Some(job) => Prepared::Regenerate(Box::new(job)),
@@ -605,6 +640,8 @@ impl<'a> Session<'a> {
 enum Prepared<'a> {
     Plan(plan::Plan<'a>),
     Regenerate(Box<regenerate::Job<'a>>),
+    /// A `clean-tree` or `test-weakening` check.
+    Builtin(Box<builtin::Job<'a>>),
     /// The result of a check that will not run.
     Done(Box<CheckResult>),
     /// A name that is not a check.

@@ -131,7 +131,7 @@ impl Builtin {
 
     pub fn as_str(self) -> &'static str {
         match self {
-            Builtin::CleanTree => "clean-tree",
+            Builtin::CleanTree => crate::clean_tree::BUILTIN,
             Builtin::TestWeakening => crate::weakening::BUILTIN,
             Builtin::Regenerated => crate::regenerate::BUILTIN,
         }

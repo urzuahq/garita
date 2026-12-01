@@ -423,6 +423,37 @@ fn regenerated_report() -> Report {
     Report::from_run(context(true), checks, findings, None)
 }
 
+/// A `clean-tree` check that found a file a check rewrote (RFC-1 §10).
+fn clean_tree_report() -> Report {
+    let file = "src/app.ts";
+    let rule = garita_core::clean_tree::DIRTY;
+    let checks = vec![CheckEntry {
+        examined: [("files".to_string(), 2)].into(),
+        rerun: Some("garita run --trigger push clean".into()),
+        output: Some(format!(".garita/receipts/{RUN_ID}/clean.log")),
+        ..CheckEntry::new("clean", CheckKind::Other, CheckStatus::Fail)
+    }];
+    let findings = vec![Finding {
+        check: Some("clean".into()),
+        severity: Severity::Error,
+        rule: rule.into(),
+        file: Some(file.into()),
+        line: None,
+        column: None,
+        message: "`src/app.ts` is modified in the working tree, so it is not the tree being judged"
+            .into(),
+        fix: None,
+        fix_argv: None,
+        repro_argv: Some(garita_core::report::rerun_argv(
+            Some(Trigger::Push),
+            &["clean"],
+            &[],
+        )),
+        fingerprint: Some(garita_core::adapter::fingerprint(rule, Some(file), "")),
+    }];
+    Report::from_run(context(true), checks, findings, None)
+}
+
 fn receipt_check(
     name: &str,
     kind: CheckKind,
@@ -535,6 +566,7 @@ fn cases() -> Vec<(&'static str, serde_json::Value)> {
         ("run-report.fail-output", json(fail_output_report())),
         ("run-report.staged", json(staged_report())),
         ("run-report.regenerated-differs", json(regenerated_report())),
+        ("run-report.clean-tree-dirty", json(clean_tree_report())),
         ("describe.garita", json(describe("0.0.0"))),
         ("receipt.fail", json(fail_receipt)),
         ("receipt.not-run-mixed", json(mixed_receipt)),

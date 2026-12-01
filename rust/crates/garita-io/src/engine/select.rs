@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use garita_core::config::{Builtin, Check, CheckForm, Config, OnExceed};
+use garita_core::config::{Check, CheckForm, Config, OnExceed};
 use garita_core::report::{CheckStatus, Finding, RunError, Severity, Trigger};
 
 use super::checks::{Checks, Owned};
@@ -13,7 +13,7 @@ pub enum Pick<'a> {
     Run(Owned<'a>),
     /// Skipped before it ran, with the finding that says why.
     Skip(&'a Check, Finding),
-    /// A check in the config whose form this version does not support.
+    /// A `native` check, a form this version does not support.
     NotRun {
         check: &'a Check,
         reason: RunError,
@@ -56,19 +56,13 @@ pub fn select<'a>(
 
 fn supported(owned: Owned<'_>) -> Pick<'_> {
     let check = owned.check;
-    let form = match &check.form {
-        CheckForm::Run { .. }
-        | CheckForm::Builtin {
-            builtin: Builtin::Regenerated,
-            ..
-        } => return Pick::Run(owned),
-        CheckForm::Native { tool } => format!("`native: {tool}`"),
-        CheckForm::Builtin { builtin, .. } => format!("`builtin: {}`", builtin.as_str()),
+    let CheckForm::Native { tool } = &check.form else {
+        return Pick::Run(owned);
     };
     Pick::NotRun {
         check,
         reason: RunError::config(format!(
-            "checks.{}: the {form} form is not supported by this version of garita",
+            "checks.{}: the `native: {tool}` form is not supported by this version of garita",
             check.name
         )),
     }

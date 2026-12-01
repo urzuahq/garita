@@ -2,6 +2,7 @@
 
 pub mod adapter;
 pub mod argv;
+pub mod clean_tree;
 pub mod config;
 pub mod describe;
 pub mod glob;
