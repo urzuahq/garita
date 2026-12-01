@@ -3,7 +3,7 @@
 > Stable-Id: assigned by `urzua new`; never written by hand
 > Status: Open | Fixed | WontFix
 > Found-in: how and where this was discovered
-> Realized-by: test:path/to/test.rs#test_name (the test proving this is fixed)
+> Realized-by: empty while Open; when Fixed, test:path/to/test.rs#test_name (the test proving it)
 
 ## What was wrong
 
