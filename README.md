@@ -30,9 +30,10 @@ Silicon.
   this machine.
 - A `risk` section in the config names the repository's own risk classes and the paths each covers.
   `garita run` matches the change against the policies on its merge base and on the tip of the base
-  ref, the `--base` ref as given (CI passes the pull request's target branch), and reports the
-  stricter class, who must approve it, and whether the checks it requires passed. `garita risk [--base <ref>]` prints
-  the class alone: it runs no check and writes nothing.
+  ref, and reports the stricter class, who must approve it, and whether the checks it requires
+  passed. The tip is the `--base` ref as given, or else the first base candidate found, so in CI
+  pass the pull request's target branch as `--base`. `garita risk [--base <ref>]` prints the class
+  alone: it runs no check and writes nothing.
 
 To install the latest release, with its build provenance checked by `gh`:
 
