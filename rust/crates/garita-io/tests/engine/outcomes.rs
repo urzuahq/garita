@@ -675,3 +675,32 @@ fn a_git_failure_names_the_repository_files_relative_to_it() {
     assert!(error.contains("failed"), "{error}");
     assert!(error.contains(" .git/garita-index-"), "{error}");
 }
+
+const RISK: &str = "risk:\n  classes:\n    - { name: core }\n  default: core\n";
+
+/// `lint_repo` committed as the only commit, so a `ci` run finds no merge base.
+fn no_merge_base_lint(extra: &str) -> garita_io::engine::Outcome {
+    let repo = lint_repo("oxlint@1.94.0/no-files-matched-allowed-json", extra);
+    repo.commit_all("only");
+    let out = repo.run_at(Trigger::Ci);
+    let risk = out.report.risk.clone().unwrap().unwrap();
+    assert_eq!(risk.class, None);
+    assert!(risk.needs_person);
+    assert!(run_rules(&out.report).contains(&"risk-unreadable"));
+    out
+}
+
+#[test]
+fn with_no_merge_base_and_no_policy_a_no_op_still_warns() {
+    let out = no_merge_base_lint("");
+    assert_eq!(out.report.status, RunStatus::Warn);
+    assert_eq!(check(&out.report, "lint").status, CheckStatus::Warn);
+    assert_eq!(out.exit_code(), 0);
+}
+
+#[test]
+fn with_no_merge_base_a_declared_policy_makes_a_no_op_fail() {
+    let out = no_merge_base_lint(RISK);
+    assert_eq!(out.report.status, RunStatus::Fail);
+    assert_eq!(out.exit_code(), 1);
+}

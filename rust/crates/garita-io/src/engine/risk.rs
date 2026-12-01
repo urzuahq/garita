@@ -40,14 +40,19 @@ pub(crate) fn read(dir: &Path, version: &str, base: Option<&str>) -> Report {
     if let Some(error) = requires_error(&loaded.config, version) {
         return Report::not_run(context, RunError::config(error));
     }
-    let judged = judge(&root, base, false, loaded.config.risk.is_some());
+    let judged = judge(&root, base, false);
+    let requires_none = judged.requires_none(&loaded.config);
     let mut findings = judged.findings;
     if let Some(base) = &judged.base {
         findings.extend(checks::from_base(&loaded.config, base, Trigger::Ci, |_| {
             true
         }));
     }
-    let required = required_at_ci(judged.base.as_ref().unwrap_or(&loaded.config));
+    let required = if requires_none {
+        Vec::new()
+    } else {
+        required_at_ci(judged.base.as_ref().unwrap_or(&loaded.config))
+    };
     let mut report = Report::from_run(context, Vec::new(), findings, None);
     report.risk = Some(judged.risk.map(|risk| risk.with_required(required)));
     report
@@ -74,6 +79,8 @@ pub(crate) struct Judged {
     pub base: Option<Config>,
     /// Every path the class was matched on, both sides of a rename and deleted paths among them.
     pub touched: Vec<String>,
+    /// Whether the class is unreadable for want of a merge base, rather than an unreadable policy.
+    pub no_merge_base: bool,
 }
 
 impl Judged {
@@ -84,7 +91,21 @@ impl Judged {
             findings: vec![run_finding(Severity::Info, "risk-unreadable", message)],
             base: None,
             touched: Vec::new(),
+            no_merge_base: false,
         }
+    }
+
+    fn without_merge_base(why: &str) -> Self {
+        Self {
+            no_merge_base: true,
+            ..Self::unreadable(&format!("no merge base, so no policy to judge by: {why}"))
+        }
+    }
+
+    /// Whether no check is required: with no merge base, only a head that declares `risk` makes its
+    /// own blocking checks required.
+    pub fn requires_none(&self, head: &Config) -> bool {
+        self.no_merge_base && head.risk.is_none()
     }
 
     const NO_POLICY: Judged = Judged {
@@ -92,21 +113,22 @@ impl Judged {
         findings: Vec::new(),
         base: None,
         touched: Vec::new(),
+        no_merge_base: false,
     };
 }
 
 /// Matches the change against the policy at its merge base with `base` (chosen as the `changed`
 /// scope chooses it), then raises the class by that policy's `escalate` entries, so nothing in
-/// the head's config reaches either. `staged` judges the index rather than HEAD, against the merge base, or HEAD
-/// when there is no base ref, since a staged change cannot alter HEAD's policy. Without a merge base the class is
-/// unreadable when the head declares a policy, and there is no policy when it does not.
-pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool, head_declares: bool) -> Judged {
+/// the head's config reaches either. `staged` judges the index rather than HEAD, against the merge base, or
+/// against HEAD when no merge base is found and no `base` was given, since a staged change cannot alter HEAD's
+/// policy; `push` and `ci` judge the commits again. Otherwise, without a merge base the class is
+/// unreadable whatever the head declares, since the head is the change being judged; only a
+/// repository with no commit on any ref has no policy, as none was ever committed.
+pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool) -> Judged {
     let merge_base = match change_base(root, base, staged) {
         Ok(merge_base) => merge_base,
-        Err(why) if head_declares => {
-            return Judged::unreadable(&format!("no merge base, so no policy to judge by: {why}"));
-        }
-        Err(_) => return Judged::NO_POLICY,
+        Err(_) if git::has_commits(root).is_ok_and(|any| !any) => return Judged::NO_POLICY,
+        Err(why) => return Judged::without_merge_base(&why),
     };
     match at_merge_base(root, &merge_base, staged) {
         Ok(Some(AtBase {
@@ -119,6 +141,7 @@ pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool, head_declares
             findings,
             base: Some(base),
             touched,
+            no_merge_base: false,
         },
         Ok(None) => Judged::NO_POLICY,
         Err(why) => Judged::unreadable(&why),
