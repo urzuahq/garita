@@ -79,6 +79,8 @@ struct Session<'a> {
     base: Option<Config>,
     /// Every path the class was matched on; a counted no-input skip selects none of them.
     touched: Vec<String>,
+    /// `core.autocrlf` read before any check ran, which `clean-tree` honours.
+    autocrlf: Result<Option<String>, String>,
 }
 
 impl<'a> Session<'a> {
@@ -100,7 +102,9 @@ impl<'a> Session<'a> {
             None => tree_of(&root, request.trigger)?,
         };
         let worktree = git::worktree_tree(&root).map_err(|e| e.to_string())?;
+        let autocrlf = git::autocrlf(&root).map_err(|e| e.to_string());
         Ok(Self {
+            autocrlf,
             dirty: worktree != tree,
             root,
             request,
@@ -394,6 +398,7 @@ impl<'a> Session<'a> {
             trigger: self.request.trigger,
             required: self.requires(owned.check),
             base: self.request.base.as_deref(),
+            autocrlf: &self.autocrlf,
         }
     }
 

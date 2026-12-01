@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use garita_core::adapter::ToolFinding;
-use garita_core::clean_tree::{DIRTY, Unclean, unclean};
+use garita_core::clean_tree::{DIRTY, Unclean, git_supported, unclean};
 use garita_core::report::{RunError, Severity, rerun_argv};
 
 use super::{Found, Job, Stop};
@@ -18,6 +18,9 @@ use crate::git::{self, EntryKind, Isolated};
 const RECEIPTS: &str = ".garita/receipts";
 
 pub(super) fn run(job: &Job<'_>, deadline: Instant) -> Result<Found, Stop> {
+    let version = git::version().map_err(|e| Stop::git(e, "read git's version"))?;
+    git_supported(&version).map_err(Stop::environment)?;
+    let autocrlf = autocrlf(job.autocrlf)?;
     let objects =
         git::objects_dir(job.root).map_err(|e| Stop::git(e, "find the object directory"))?;
     let format =
@@ -29,7 +32,12 @@ pub(super) fn run(job: &Job<'_>, deadline: Instant) -> Result<Found, Stop> {
         oid: job.tree.as_str().to_string(),
     };
     let mut judged = Judged::default();
-    judge(&top, &format, deadline, &mut judged)?;
+    let how = How {
+        format: &format,
+        autocrlf: &autocrlf,
+        deadline,
+    };
+    judge(&top, &how, &mut judged)?;
     let repro = rerun_argv(Some(job.trigger), &[&job.check.name], &[]);
     let findings = judged
         .dirty
@@ -77,6 +85,30 @@ struct Tree {
     oid: String,
 }
 
+/// How every tree of the run is read.
+struct How<'a> {
+    format: &'a str,
+    autocrlf: &'a str,
+    deadline: Instant,
+}
+
+/// The repository's `core.autocrlf` as the run started, read before any check could set it.
+fn autocrlf(found: &Result<Option<String>, String>) -> Result<String, Stop> {
+    const VALUES: [&str; 9] = ["true", "false", "input", "yes", "no", "on", "off", "1", "0"];
+    match found {
+        Ok(None) => Ok("false".to_string()),
+        Ok(Some(value)) if VALUES.contains(&value.to_ascii_lowercase().as_str()) => {
+            Ok(value.to_ascii_lowercase())
+        }
+        Ok(Some(value)) => Err(Stop::environment(format!(
+            "core.autocrlf is `{value}`, which garita does not read"
+        ))),
+        Err(e) => Err(Stop::environment(format!(
+            "could not read core.autocrlf: {e}"
+        ))),
+    }
+}
+
 #[derive(Default)]
 struct Judged {
     dirty: Vec<Unclean>,
@@ -85,12 +117,19 @@ struct Judged {
 
 /// Every working path under `tree.worktree` that is not as `tree` holds it, each submodule
 /// read the same way against the commit the tree records for it.
-fn judge(tree: &Tree, format: &str, deadline: Instant, out: &mut Judged) -> Result<(), Stop> {
+fn judge(tree: &Tree, how: &How<'_>, out: &mut Judged) -> Result<(), Stop> {
+    let deadline = how.deadline;
     let top = tree.prefix.is_empty();
-    let git = Isolated::new(&tree.worktree, &tree.objects, format)
-        .map_err(|e| Stop::git(e, "make a git directory to read the working tree from"))?;
+    let git = Isolated::new(
+        &tree.worktree,
+        &tree.objects,
+        how.format,
+        &tree.oid,
+        how.autocrlf,
+    )
+    .map_err(|e| Stop::git(e, "make a git directory to read the working tree from"))?;
     let entries = git
-        .ls_tree(&tree.oid, deadline)
+        .ls_tree(deadline)
         .map_err(|e| Stop::git(e, "read the tree"))?;
     if let Some(e) = entries.iter().find(|e| top && in_receipts(&e.path)) {
         return Err(Stop::environment(format!(
@@ -101,7 +140,8 @@ fn judge(tree: &Tree, format: &str, deadline: Instant, out: &mut Judged) -> Resu
     out.examined = out
         .examined
         .saturating_add(u64::try_from(entries.len()).unwrap_or(u64::MAX));
-    git.read_tree(&tree.oid, deadline)
+    refuse_lfs(&git, &entries, &tree.prefix, deadline)?;
+    git.read_tree(deadline)
         .map_err(|e| Stop::git(e, "read the tree"))?;
     let exclude: &[&str] = if top { &[RECEIPTS] } else { &[] };
     let status = git
@@ -125,9 +165,43 @@ fn judge(tree: &Tree, format: &str, deadline: Instant, out: &mut Judged) -> Resu
             prefix: [path.as_slice(), b"/"].concat(),
             oid: e.oid.clone(),
         };
-        judge(&sub, format, deadline, out)?;
+        judge(&sub, how, out)?;
     }
     Ok(())
+}
+
+/// `not-run` when the tree sends any file through Git LFS, whose filter garita does not run,
+/// so the working file and the committed pointer can never be compared.
+fn refuse_lfs(
+    git: &Isolated,
+    entries: &[git::TreeEntry],
+    prefix: &[u8],
+    deadline: Instant,
+) -> Result<(), Stop> {
+    let blobs: Vec<&[u8]> = entries
+        .iter()
+        .filter(|e| e.kind != EntryKind::Gitlink)
+        .map(|e| e.path.as_slice())
+        .collect();
+    let lfs = git
+        .lfs_paths(&blobs, deadline)
+        .map_err(|e| Stop::git(e, "read the tree's attributes"))?;
+    if lfs.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<String> = lfs
+        .iter()
+        .take(5)
+        .map(|p| format!("`{}`", shown(&[prefix, p].concat())))
+        .collect();
+    let more = match lfs.len().saturating_sub(named.len()) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    Err(Stop::environment(format!(
+        "the tree sets `filter=lfs` on {}{more}; garita runs no filter, so those files cannot be compared with the tree",
+        named.join(", ")
+    )))
 }
 
 fn in_receipts(path: &[u8]) -> bool {

@@ -33,6 +33,8 @@ pub struct Job<'a> {
     pub required: bool,
     /// The base ref the run was given, from which the merge base is found.
     pub base: Option<&'a str>,
+    /// The repository's `core.autocrlf` as the run started.
+    pub autocrlf: &'a Result<Option<String>, String>,
 }
 
 impl Job<'_> {

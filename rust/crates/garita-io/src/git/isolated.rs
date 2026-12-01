@@ -8,10 +8,10 @@ use std::process::Command;
 use std::time::Instant;
 
 use super::tree::{TreeEntry, entries};
-use super::{GitError, NULL_DEVICE, absolute, command, path_line, run, run_until};
+use super::{GitError, NULL_DEVICE, absolute, command, path_line, run, run_until, run_until_fed};
 
 /// Variables that would point git back at the repository's own directories or settings.
-const CLEARED: [&str; 12] = [
+const CLEARED: [&str; 11] = [
     "GIT_COMMON_DIR",
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -19,7 +19,6 @@ const CLEARED: [&str; 12] = [
     "GIT_CONFIG_PARAMETERS",
     "GIT_CONFIG_COUNT",
     "GIT_NAMESPACE",
-    "GIT_ATTR_SOURCE",
     "GIT_GRAFT_FILE",
     "GIT_SHALLOW_FILE",
     "GIT_REPLACE_REF_BASE",
@@ -28,7 +27,7 @@ const CLEARED: [&str; 12] = [
 
 /// Settings that would let a stat cache, a monitor, case or normalization folding, a sparse
 /// pattern or a conversion stand in for the bytes on disk.
-const SETTINGS: [&str; 12] = [
+const SETTINGS: [&str; 11] = [
     "core.fsmonitor=false",
     "core.untrackedCache=false",
     "core.ignoreStat=false",
@@ -36,12 +35,36 @@ const SETTINGS: [&str; 12] = [
     "core.precomposeunicode=false",
     "core.sparseCheckout=false",
     "core.splitIndex=false",
-    "core.autocrlf=false",
     "core.fileMode=true",
     "core.symlinks=true",
     "index.sparse=false",
     "status.renames=false",
 ];
+
+/// What `git --version` prints.
+pub fn version() -> Result<String, GitError> {
+    let mut cmd = Command::new("git");
+    cmd.arg("--version").env("LC_ALL", "C");
+    let (desc, out) = super::output(cmd)?;
+    if !out.status.success() {
+        return Err(super::failed(desc, &out));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// The repository's `core.autocrlf`, or `None` when it is unset.
+pub fn autocrlf(root: &Path) -> Result<Option<String>, GitError> {
+    let mut cmd = command(root);
+    cmd.args(["config", "--get", "core.autocrlf"]);
+    let (desc, out) = super::output(cmd)?;
+    match out.status.code() {
+        Some(0) => Ok(Some(
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        )),
+        Some(1) => Ok(None),
+        _ => Err(super::failed(desc, &out)),
+    }
+}
 
 /// The repository's object directory, absolute.
 pub fn objects_dir(root: &Path) -> Result<PathBuf, GitError> {
@@ -59,14 +82,26 @@ pub fn object_format(root: &Path) -> Result<String, GitError> {
 pub struct Isolated {
     dir: PathBuf,
     worktree: PathBuf,
+    /// The tree whose `.gitattributes` alone decide every attribute.
+    tree: String,
+    autocrlf: String,
 }
 
 impl Isolated {
-    pub fn new(worktree: &Path, objects: &Path, format: &str) -> Result<Self, GitError> {
+    /// `tree` is the one judged; `autocrlf` is the repository's value as the run started.
+    pub fn new(
+        worktree: &Path,
+        objects: &Path,
+        format: &str,
+        tree: &str,
+        autocrlf: &str,
+    ) -> Result<Self, GitError> {
         let dir = std::env::temp_dir().join(format!("garita-git-{}", ulid::Ulid::generate()));
         let made = Self {
             dir,
             worktree: worktree.to_path_buf(),
+            tree: tree.to_string(),
+            autocrlf: autocrlf.to_string(),
         };
         made.create(objects, format)
             .map_err(|source| GitError::TempDir {
@@ -114,10 +149,12 @@ impl Isolated {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
             .env("GIT_ATTR_NOSYSTEM", "1")
-            .env("GIT_NO_REPLACE_OBJECTS", "1");
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_ATTR_SOURCE", &self.tree);
         let files = [
             format!("core.attributesFile={NULL_DEVICE}"),
             format!("core.excludesFile={NULL_DEVICE}"),
+            format!("core.autocrlf={}", self.autocrlf),
         ];
         for setting in files.iter().map(String::as_str).chain(SETTINGS) {
             cmd.args(["-c", setting]);
@@ -125,17 +162,37 @@ impl Isolated {
         cmd
     }
 
-    pub fn ls_tree(&self, tree: &str, deadline: Instant) -> Result<Vec<TreeEntry>, GitError> {
+    pub fn ls_tree(&self, deadline: Instant) -> Result<Vec<TreeEntry>, GitError> {
         let mut cmd = self.command();
-        cmd.args(["ls-tree", "-r", "-z", "--full-tree", tree]);
+        cmd.args(["ls-tree", "-r", "-z", "--full-tree", &self.tree]);
         entries(&run_until(cmd, deadline)?)
     }
 
-    /// Reads `tree` into this directory's own index.
-    pub fn read_tree(&self, tree: &str, deadline: Instant) -> Result<(), GitError> {
+    /// Reads the tree into this directory's own index.
+    pub fn read_tree(&self, deadline: Instant) -> Result<(), GitError> {
         let mut cmd = self.command();
-        cmd.args(["read-tree", tree]);
+        cmd.args(["read-tree", &self.tree]);
         run_until(cmd, deadline).map(|_| ())
+    }
+
+    /// The paths among `paths` whose `filter` attribute, read from the tree, is `lfs`.
+    pub fn lfs_paths(&self, paths: &[&[u8]], deadline: Instant) -> Result<Vec<Vec<u8>>, GitError> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut cmd = self.command();
+        cmd.args(["check-attr", "--stdin", "-z", "filter"]);
+        let input: Vec<u8> = paths
+            .iter()
+            .flat_map(|p| p.iter().copied().chain([0]))
+            .collect();
+        let out = run_until_fed(cmd, deadline, &[0], input)?;
+        let fields: Vec<&[u8]> = out.split(|b| *b == 0).collect();
+        Ok(fields
+            .chunks(3)
+            .filter(|c| c.len() == 3 && c.get(2) == Some(&&b"lfs"[..]))
+            .filter_map(|c| c.first().map(|p| p.to_vec()))
+            .collect())
     }
 
     /// `git status --porcelain=v1 -z` of the working tree against the index, leaving out
@@ -148,6 +205,7 @@ impl Isolated {
             "-z",
             "--no-renames",
             "--untracked-files=normal",
+            "--ignored=matching",
             "--ignore-submodules=all",
             "--",
             ".",

@@ -16,7 +16,7 @@ use thiserror::Error;
 mod isolated;
 mod tree;
 
-pub use isolated::{Isolated, object_format, objects_dir};
+pub use isolated::{Isolated, autocrlf, object_format, objects_dir, version};
 pub use tree::{EntryKind, TreeEntry, cat_blobs, diff_files, ls_tree};
 
 const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
@@ -436,16 +436,35 @@ fn run_until(cmd: Command, deadline: Instant) -> Result<Vec<u8>, GitError> {
 }
 
 /// [`run_until`], taking any exit code in `ok` as success.
-fn run_until_codes(mut cmd: Command, deadline: Instant, ok: &[i32]) -> Result<Vec<u8>, GitError> {
+fn run_until_codes(cmd: Command, deadline: Instant, ok: &[i32]) -> Result<Vec<u8>, GitError> {
+    run_until_fed(cmd, deadline, ok, Vec::new())
+}
+
+/// [`run_until_codes`], writing `input` to git's standard input.
+fn run_until_fed(
+    mut cmd: Command,
+    deadline: Instant,
+    ok: &[i32],
+    input: Vec<u8>,
+) -> Result<Vec<u8>, GitError> {
     let desc = describe(&cmd);
     let root = cmd.get_args().nth(1).map(PathBuf::from);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    if !input.is_empty() {
+        cmd.stdin(Stdio::piped());
+    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd.spawn().map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => GitError::GitMissing,
         _ => GitError::Spawn(e),
     })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(&input);
+        });
+    }
     let drain = |stream: Option<Box<dyn io::Read + Send>>| {
         thread::spawn(move || {
             let mut bytes = Vec::new();

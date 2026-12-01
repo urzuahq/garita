@@ -12,6 +12,8 @@ pub enum How {
     Deleted,
     TypeChanged,
     Untracked,
+    /// An ignore or attributes file the tree does not hold, which ignores itself.
+    IgnoredControl,
     /// Any other state git reports, such as an unmerged path.
     Other(u8),
 }
@@ -23,6 +25,9 @@ impl How {
             How::Deleted => "is deleted from the working tree".into(),
             How::TypeChanged => "changed type in the working tree".into(),
             How::Untracked => "is untracked and not ignored".into(),
+            How::IgnoredControl => {
+                "is an ignore or attributes file the tree does not hold, and ignores itself".into()
+            }
             How::Other(code) => format!(
                 "differs from the tree (git status `{}`)",
                 char::from(code).escape_default()
@@ -64,6 +69,8 @@ pub fn unclean(status: &[u8]) -> Result<Vec<Unclean>, String> {
         }
         let how = match y {
             b' ' => continue,
+            b'!' if is_control(path) => How::IgnoredControl,
+            b'!' => continue,
             b'M' => How::Modified,
             b'D' => How::Deleted,
             b'T' => How::TypeChanged,
@@ -76,6 +83,32 @@ pub fn unclean(status: &[u8]) -> Result<Vec<Unclean>, String> {
         });
     }
     Ok(found)
+}
+
+/// The oldest git whose `GIT_ATTR_SOURCE` lets the tree alone decide the attributes.
+const OLDEST: (u32, u32) = (2, 40);
+
+/// Whether a working path is a `.gitignore` or `.gitattributes`, which change what git reads.
+fn is_control(path: &[u8]) -> bool {
+    let name = path.rsplit(|b| *b == b'/').next().unwrap_or(path);
+    name == b".gitignore" || name == b".gitattributes"
+}
+
+/// `Ok` when `git --version` printed a git that can judge a clean tree, else why not.
+pub fn git_supported(version: &str) -> Result<(), String> {
+    let number = version.trim().strip_prefix("git version ").unwrap_or("");
+    let mut parts = number.split(|c: char| !c.is_ascii_digit());
+    let major = parts.next().and_then(|p| p.parse::<u32>().ok());
+    let minor = parts.next().and_then(|p| p.parse::<u32>().ok());
+    match major.zip(minor) {
+        Some(found) if found >= OLDEST => Ok(()),
+        _ => Err(format!(
+            "clean-tree needs git {}.{} or later, which reads attributes from the tree alone, and this is `{}`",
+            OLDEST.0,
+            OLDEST.1,
+            version.trim()
+        )),
+    }
 }
 
 #[cfg(test)]
