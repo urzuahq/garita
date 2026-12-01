@@ -66,7 +66,7 @@ case-insensitively. On macOS and Windows a write to `.Agent/settings.json` lands
 ### 1. The query
 
 ```
-garita policy --git-dir <dir> --work-tree <dir> --base <oid> --path <p> [--path <p>]...
+garita policy --git-dir <dir> --work-tree <dir> --root-id <dev>:<ino> --base <oid> --path <p>...
 ```
 
 A command of its own, not a flag on `risk`: `risk` judges a change and gives one class with
@@ -74,18 +74,26 @@ A command of its own, not a flag on `risk`: `risk` judges a change and gives one
 Keeping them apart leaves `risk`'s report and its consumers unchanged. It reads git objects and
 `lstat`s the paths asked, writes nothing, and `describe` declares it safe.
 
-**What the harness pins.** At session start, the harness records three things the session cannot
-change afterwards, and passes them on every query:
+**What the harness pins.** At session start, the harness records what the session cannot change
+afterwards, and passes it on every query:
 
 - `--git-dir` and `--work-tree`, resolved once. A linked worktree's `.git` is a file naming the git
   dir; pinned, a rewritten `.git` cannot point garita at another repository's policy.
+- `--root-id`, the work tree root's `(st_dev, st_ino)`. garita refuses every path when the root's
+  `lstat` differs or any ancestor of the root is a symbolic link, so a root that Bash moved or
+  replaced is never judged in place of the one the harness writes through.
 - `--base`, the target branch's tip as a full commit id, read from the forge or from configuration
-  the session cannot write. A ref name is refused: the session can push its own branch, retarget
-  `origin/HEAD` with `git remote set-head`, or change an upstream with `git branch -u`.
+  the session cannot write, and fetched then. A ref name is refused: the session can push its own
+  branch, retarget `origin/HEAD` with `git remote set-head`, or change an upstream with
+  `git branch -u`. When the tip cannot be fetched, every write is `refuse`.
+- Its own hook configuration, read once. Later edits to it are ignored for the session.
 
-**How garita reads.** With `GIT_NO_REPLACE_OBJECTS=1`, `GIT_NO_LAZY_FETCH=1`, and the
-environment `git/isolated.rs` clears (alternates, grafts, the shallow file, the replace ref base,
-global and system configuration). A missing object is unreadable, never fetched.
+**How garita reads.** Through a private git dir of its own, built as `git/isolated.rs` builds one,
+with the repository's object directory as its only alternate, so the repository's config,
+`info/grafts` and `shallow` are never read. It runs git with `GIT_NO_REPLACE_OBJECTS=1`,
+`GIT_NO_LAZY_FETCH=1` and `-c core.commitGraph=false`, and with the variables `isolated.rs` clears
+removed. A git older than 2.45, which ignores `GIT_NO_LAZY_FETCH`, makes every path `refuse`. A
+missing object is unreadable, never fetched.
 
 **Which policy.** The one RFC-3 §3 judges a change by, as amended in PR #92: the `risk` sections at
 the merge base of HEAD with `--base` and at `--base` itself, combined per field, with the same rules
@@ -97,7 +105,9 @@ committing `.garita/config.yaml` changes nothing a query sees until the edit is 
 - **Only the merge base declares `risk:`:** its policy applies (#92).
 - **Only the tip declares it, or either side is unreadable:** the class is unreadable (#92).
 - **Neither declares it:** no policy. `class` is `null`, `source` is `no-policy`, and `mode`
-  follows the table below, so only its refusal rows apply.
+  follows the table below, so only its refusal rows apply. Adopting garita therefore needs a
+  person in session: writing `.garita/config.yaml` matches a built-in protected pattern (row 4),
+  though CI, with no policy yet, would need none.
 - **No merge base:** the tip's policy judges alone. No diff is read, and the tip is pinned. CI then
   finds the change unreadable under #92 and needs a person, so the session may allow a write that
   fails later; it never allows one CI would pass without a person (open question 5).
@@ -112,10 +122,10 @@ committing `.garita/config.yaml` changes nothing a query sees until the edit is 
     "tip": "<commit>", "merge_base": "<commit>",
     "paths": [
       { "path": ".agent/settings.json", "class": "guarded", "source": "matched",
-        "needs_person": true, "mode": "refuse",
+        "needs_person": true, "mode": "refuse", "reason": "needs-person",
         "matched_by": [ { "pattern": ".agent/**", "class": "guarded", "folded": false } ] },
       { "path": "docs/guide.md", "class": "routine", "source": "matched",
-        "needs_person": false, "mode": "allow",
+        "needs_person": false, "mode": "allow", "reason": "no-person-needed",
         "matched_by": [ { "pattern": "docs/**", "class": "routine", "folded": false } ] }
     ]
   }
@@ -125,11 +135,14 @@ committing `.garita/config.yaml` changes nothing a query sees until the edit is 
 - `class`, `source`, `needs_person` and `matched_by` mean what they mean in RFC-3 §6, for one
   path. `source` is `base-unreadable` when the class is unreadable, with `class` `null`. `folded`
   is `true` when the entry came from the folded match (§3).
+- **`reason`** names the row of the table below that decided `mode`: `not-canonical`, `git-dir`,
+  `unreadable`, `built-in-protected`, `needs-person`, `ask` or `no-person-needed`. A consumer
+  acts on `mode` alone: `needs_person: false` beside `mode: refuse` is a refusal.
 - **`mode`** is what the harness does before the write. The first row that applies decides:
 
 | # | The path | `mode` |
 |---|---|---|
-| 1 | Not canonical (§4): absolute, an empty, `.` or `..` segment, a `\` or NUL, a symbolic link in any existing component, or a file with more links than the paths asked for it | `refuse` |
+| 1 | Not canonical (§4): absolute, an empty, `.` or `..` segment, a `\` or NUL, a symbolic link in any existing component, a file with more links than the paths asked for it, or a root whose identity differs from `--root-id` | `refuse` |
 | 2 | A segment that names the git dir (below) | `refuse` |
 | 3 | The class is unreadable | `refuse` |
 | 4 | It matches a built-in protected pattern (RFC-3 §3), whatever `session` says, while open question 1 stands | `refuse` |
@@ -146,6 +159,10 @@ committing `.garita/config.yaml` changes nothing a query sees until the edit is 
   `core.protectHFS` and `core.protectNTFS`, at any depth: `.git`, `.GIT/hooks/x`, `.git./config`,
   `GIT~1/x` and `sub/.git/x` are all refused. git tracks nothing there, and a hook written there
   runs code.
+- **The gate covers write tools only.** It judges Write, Edit, MultiEdit, NotebookEdit and the
+  `mcp__` tools before they write. It is not a boundary against Bash, which writes before anything
+  judges it; CI is the boundary. When a Bash write lands on a path whose `mode` is not `allow`, the
+  harness stops the session, which fails closed (open question 6).
 - **Anything else is `refuse`.** A `status` other than `pass`, a missing or malformed flag, a path
   missing from `paths`, a `mode` the client does not know, or no answer within its ceiling, is
   `refuse` for every path asked. The harness's `on_unjudged: deny` already does this; the record
@@ -186,11 +203,13 @@ full-case-folded.
 
 - **The two results combine per field,** as #92 combines two policies: the class the policy's order
   ranks higher, `needs_person` if either says so, the larger `approvals` and `requires`,
-  `author_counts` only if both allow it, `refuse` over `ask`. Taking the higher class alone is not
+  `author_counts` only if both allow it, `refuse` over `ask`, and for `evidence` the intersection
+  of what both accept. RFC-3's two-policy combination should intersect `evidence` the same way, in a
+  follow-up amendment; the engine does not use per-class `evidence` yet. Taking the higher class alone is not
   enough: classes are ordered by name, not by `approvals`, so in `[core {approvals: 1}, bulk
   {approvals: 0}]` the higher class needs no person. Per field, the result never asks for less
   than the exact match does. Folding alone could: a path that matched nothing took `default`, and
-  its folded spelling may match a lower rule; `[!a]` matches fewer folded paths.
+  its folded spelling may match a lower rule.
 - **Folded tokens.** Escaped literals fold like any other. In the folded arm, `?` and a character
   class each consume one character of the folded path, and a class accepts it when it accepts any
   character with the same single-character fold. A character whose fold is several characters
@@ -219,7 +238,9 @@ full-case-folded.
 - **The write.** The harness writes to the canonical path it asked about, following no symbolic
   link in any component (`openat2` with `RESOLVE_NO_SYMLINKS`, or `O_NOFOLLOW` on each
   component), and serialises judged writes against its Bash tool, so no link appears between the
-  query and the write. A client that cannot do both treats the write as `refuse`.
+  query and the write. It writes a temporary file in the same directory and renames it over the
+  target, never in place, so a write never goes through a hard link; garita's `st_nlink` check is
+  defence in depth. A client that cannot do all three treats the write as `refuse`.
 - **CI judges each path alone.** git stores no hard links, and stores a symbolic link as a blob
   holding its target, so in CI each path a change touches is judged by itself (open question 2).
 
@@ -261,11 +282,13 @@ Each has a default that fails closed, which holds until it is answered.
 5. **No merge base.** Whether the tip alone judges (§1), or every path is `refuse`, as RFC-3 §3
    makes a change with no merge base unreadable. Default: the tip alone, which may allow a write CI
    later sends to a person, but never one CI would pass without a person.
+6. **After a Bash write.** Whether the harness, instead of stopping the session, reverts a Bash
+   write to a path whose `mode` is not `allow` and refuses it. Default: it stops the session.
 
 ## Non-goals
 
 - Counting approvals or reading a chat answer in CI.
-- Judging Bash writes before they land; the harness reports them after.
+- Judging Bash writes before they land. The session gate is not a boundary against Bash; CI is.
 - Deciding who answers `ask`, beyond requiring a person on the harness's human-input channel.
 
 ## References
