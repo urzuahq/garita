@@ -27,7 +27,9 @@ fi
 
 failed=0
 
-if ! sha256sum -- *.schema.json | diff - SHA256SUMS >&2; then
+# macOS has shasum but no sha256sum; both print the same lines.
+if command -v sha256sum >/dev/null 2>&1; then sha=(sha256sum); else sha=(shasum -a 256); fi
+if ! "${sha[@]}" -- *.schema.json | diff - SHA256SUMS >&2; then
   echo "FAIL  SHA256SUMS does not match the vendored schemas" >&2
   failed=1
 fi
