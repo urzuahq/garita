@@ -75,9 +75,10 @@ struct Session<'a> {
     /// The report's `risk`, judged as the run starts.
     risk: Option<Risk>,
     risk_findings: Vec<Finding>,
-    /// The merge base's config, whose definitions the required checks use.
+    /// The merge base's config, whose definitions the checks only it requires use.
     base: Option<Config>,
-    /// The base ref's tip's config, when its policy differs from the merge base's.
+    /// The base ref's tip's config, when it differs from the merge base's; the checks it requires
+    /// and the run's trigger settings use it.
     tip: Option<Config>,
     /// Every path the class was matched on; a counted no-input skip selects none of them.
     touched: Vec<String>,
@@ -176,10 +177,14 @@ impl<'a> Session<'a> {
         self.finish(Some(&scope), ran, unknown)
     }
 
-    /// The config whose trigger settings the run uses: the merge base's when its policy is
-    /// readable, so a change cannot narrow the scope or drop the budget its required checks get.
+    /// The config whose trigger settings the run uses: the target branch tip's when its policy
+    /// differs from the merge base's, else the merge base's when its policy is readable, so a
+    /// change cannot narrow the scope or drop the budget its required checks get.
     fn policy(&self) -> &Config {
-        self.base.as_ref().unwrap_or(&self.loaded.config)
+        self.tip
+            .as_ref()
+            .or(self.base.as_ref())
+            .unwrap_or(&self.loaded.config)
     }
 
     /// Whether the change's class requires `check` and enforces it: the merge base's required
@@ -563,10 +568,10 @@ impl<'a> Session<'a> {
         if let Some(base) = &self.base {
             let ran = |name: &str| results.iter().any(|r| r.entry.name == name);
             let trigger = self.request.trigger;
-            findings.extend(checks::from_base(&self.loaded.config, base, trigger, ran));
-            if let Some(tip) = &self.tip {
-                let head = &self.loaded.config;
-                findings.extend(checks::from_tip(head, base, tip, trigger, ran));
+            let (head, tip) = (&self.loaded.config, self.tip.as_ref());
+            findings.extend(checks::from_base(head, base, tip, trigger, ran));
+            if let Some(tip) = tip {
+                findings.extend(checks::from_tip(head, tip, trigger, ran));
             }
         }
         findings.extend(scope.map(|s| s.findings.clone()).unwrap_or_default());

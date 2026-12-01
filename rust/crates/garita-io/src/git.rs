@@ -538,6 +538,11 @@ pub fn show_file(root: &Path, rev: &str, path: &str) -> Result<Option<String>, G
 
 /// The merge base of HEAD and `base`.
 pub fn merge_base(root: &Path, base: &str) -> Result<ObjectId, GitError> {
+    tip_and_merge_base(root, base).map(|(_, merge_base)| merge_base)
+}
+
+/// The commit `base` names and its merge base with HEAD, both from one reading of `base`.
+pub fn tip_and_merge_base(root: &Path, base: &str) -> Result<(ObjectId, ObjectId), GitError> {
     let spec = format!("{base}^{{commit}}");
     let mut verify = command(root);
     verify.args([
@@ -547,11 +552,13 @@ pub fn merge_base(root: &Path, base: &str) -> Result<ObjectId, GitError> {
         "--end-of-options",
         &spec,
     ]);
-    if !output(verify)?.1.status.success() {
+    let out = output(verify)?.1;
+    if !out.status.success() {
         return Err(GitError::RefNotFound(base.to_string()));
     }
+    let tip = object_id("rev-parse", &out.stdout)?;
     let mut cmd = command(root);
-    cmd.args(["merge-base", "HEAD", "--end-of-options", base]);
+    cmd.args(["merge-base", "HEAD", "--end-of-options", tip.as_str()]);
     let (desc, out) = output(cmd)?;
     if !out.status.success() {
         if is_shallow(root)? {
@@ -562,7 +569,7 @@ pub fn merge_base(root: &Path, base: &str) -> Result<ObjectId, GitError> {
             _ => Err(failed(desc, &out)),
         };
     }
-    object_id("merge-base", &out.stdout)
+    Ok((tip, object_id("merge-base", &out.stdout)?))
 }
 
 /// Every tracked file in the index, once each.

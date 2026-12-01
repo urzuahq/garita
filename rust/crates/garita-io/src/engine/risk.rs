@@ -46,18 +46,10 @@ pub(crate) fn read(dir: &Path, version: &str, base: Option<&str>) -> Report {
     let requires_none = judged.requires_none(&loaded.config);
     let mut findings = std::mem::take(&mut judged.findings);
     if let Some(base) = &judged.base {
-        findings.extend(checks::from_base(&loaded.config, base, Trigger::Ci, |_| {
-            true
-        }));
-        if let Some(tip) = &judged.tip {
-            let all = |_: &str| true;
-            findings.extend(checks::from_tip(
-                &loaded.config,
-                base,
-                tip,
-                Trigger::Ci,
-                all,
-            ));
+        let (head, tip) = (&loaded.config, judged.tip.as_ref());
+        findings.extend(checks::from_base(head, base, tip, Trigger::Ci, |_| true));
+        if let Some(tip) = tip {
+            findings.extend(checks::from_tip(head, tip, Trigger::Ci, |_| true));
         }
     }
     let required = if requires_none {
@@ -98,8 +90,8 @@ pub(crate) struct Judged {
     pub findings: Vec<Finding>,
     /// The merge base's config, when it declares a readable policy; its required checks are used.
     pub base: Option<Config>,
-    /// The base ref's tip's config, when it declares a policy that differs from the merge base's;
-    /// its required checks are used too.
+    /// The base ref's tip's config, when it declares a policy and differs from the merge base's;
+    /// its required checks and trigger settings are used.
     pub tip: Option<Config>,
     /// Every path the class was matched on, both sides of a rename and deleted paths among them.
     pub touched: Vec<String>,
@@ -211,13 +203,10 @@ pub(crate) fn change_base(
 ) -> Result<ChangeBase, NoBase> {
     let failed = |e: git::GitError| NoBase::Failed(e.to_string());
     match scope::merge_base(root, base).map_err(failed)? {
-        Ok((name, merge_base)) => match git::resolve_commit(root, &name).map_err(failed)? {
-            Some(tip) => Ok(ChangeBase {
-                merge_base,
-                tip: Some(tip),
-            }),
-            None => Err(NoBase::Failed(format!("`{name}` no longer names a commit"))),
-        },
+        Ok(found) => Ok(ChangeBase {
+            merge_base: found.merge_base,
+            tip: Some(found.tip),
+        }),
         Err(_) if staged && base.is_none() => match git::head_commit(root).map_err(failed)? {
             Some(head) => Ok(ChangeBase {
                 merge_base: head,

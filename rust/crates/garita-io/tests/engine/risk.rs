@@ -1,5 +1,5 @@
 use garita_core::report::{
-    CheckStatus, MatchedBy, RequiredCheck, Risk, RiskSource, RunStatus, Severity, Trigger,
+    CheckStatus, MatchedBy, Report, RequiredCheck, Risk, RiskSource, RunStatus, Severity, Trigger,
 };
 
 use crate::support::{Repo, finding, git_in};
@@ -511,12 +511,7 @@ fn a_check_only_the_tip_requires_is_required() {
         let names: Vec<&str> = risk.required.iter().map(|r| r.check.as_str()).collect();
         assert_eq!(names, ["ok", "extra"]);
     }
-    let f = finding(&out.report, "risk/check-from-base");
-    assert!(
-        f.message.contains("the target branch requires `extra`"),
-        "{}",
-        f.message
-    );
+    assert_from_tip(&out.report, "extra");
 }
 
 #[test]
@@ -548,4 +543,71 @@ fn a_git_error_finding_the_merge_base_is_unreadable_not_exempt() {
     assert_eq!(risk.required.len(), 1, "{risk:?}");
     let f = finding(&out, "risk-unreadable");
     assert!(!f.message.contains("no merge base"), "{}", f.message);
+}
+
+/// `feature` is cut from `main` holding `base` and changes `src/a.rs`; `main` then moves on to
+/// `tip`. Each config is built with the repo, so its tools exist.
+fn moved_on(base: impl Fn(&Repo) -> String, tip: impl Fn(&Repo) -> String) -> Repo {
+    let repo = Repo::new();
+    repo.config(&base(&repo));
+    repo.write("src/a.rs", "a\n");
+    repo.write("src/b.rs", "uses a\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("src/a.rs", "a2\n");
+    repo.commit_all("change");
+    repo.git(&["switch", "-q", "main"]);
+    repo.config(&tip(&repo));
+    repo.commit_all("tip");
+    repo.git(&["switch", "-q", "feature"]);
+    repo
+}
+
+/// A config whose `gate` runs `tool`, a script named for what it does.
+fn gate(repo: &Repo, tool: &str, script: &str) -> String {
+    let tool = repo.tool(tool, script);
+    format!("{}  gate:\n    run: {tool}\n", config(repo, POLICY))
+}
+
+#[test]
+fn a_check_the_tip_tightened_runs_as_the_tip_defines_it() {
+    let repo = moved_on(|r| gate(r, "pass", "exit 0"), |r| gate(r, "fail", "exit 1"));
+    let out = repo.run_at(Trigger::Push);
+    assert_eq!(out.report.status, RunStatus::Fail, "{:#?}", out.report);
+    let risk = out.report.risk.clone().unwrap().unwrap();
+    assert_eq!(risk.met, Some(false));
+    assert_from_tip(&out.report, "gate");
+}
+
+/// A `gate` over `src/**` that fails only when it is given `src/b.rs`, which the change leaves.
+fn cross_file(repo: &Repo, top: &str) -> String {
+    let lint = repo.tool(
+        "lint",
+        "for f in \"$@\"; do [ \"$f\" = src/b.rs ] && exit 1; done; exit 0",
+    );
+    let gate = format!("  gate:\n    run: {lint} {{files}}\n    globs: ['src/**']\n");
+    format!("{}{gate}", config(repo, &format!("{top}{POLICY}")))
+}
+
+#[test]
+fn a_trigger_scope_the_tip_widened_is_used() {
+    let repo = moved_on(
+        |r| cross_file(r, ""),
+        |r| cross_file(r, "triggers:\n  push: { scope: all }\n"),
+    );
+    let out = repo.run_at(Trigger::Push);
+    assert_eq!(out.report.status, RunStatus::Fail, "{:#?}", out.report);
+    assert_from_tip(&out.report, "gate");
+}
+
+fn assert_from_tip(report: &Report, check: &str) {
+    let says = format!("the target branch requires `{check}`");
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.rule == "risk/check-from-base" && f.message.contains(&says)),
+        "{:#?}",
+        report.findings
+    );
 }

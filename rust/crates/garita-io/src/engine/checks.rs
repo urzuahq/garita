@@ -1,5 +1,5 @@
-//! Which definition of each check a run uses: the merge base's for a check its policy requires
-//! (RFC-3 §3), the target branch tip's for one only its policy requires, the change's own for
+//! Which definition of each check a run uses: the target branch tip's for a check its policy
+//! requires, the merge base's for one only its policy requires (RFC-3 §3), the change's own for
 //! every other.
 
 use garita_core::config::{Check, Config};
@@ -24,8 +24,8 @@ pub struct Checks<'a> {
 }
 
 impl<'a> Checks<'a> {
-    /// `tip` is the base ref's tip's config: a check both require keeps the merge base's
-    /// definition, since the change's tree was cut from it.
+    /// `tip` is the base ref's tip's config: a check it requires uses its definition, so a change
+    /// cut before the target branch tightened a check cannot run the older one.
     pub fn new(
         head: &'a Config,
         base: Option<&'a Config>,
@@ -46,8 +46,10 @@ impl<'a> Checks<'a> {
             .collect();
         if let Some(config) = tip {
             for check in required_by(config, trigger) {
-                if !required.iter().any(|o| o.check.name == check.name) {
-                    required.push(Owned { config, check });
+                let tip = Owned { config, check };
+                match required.iter_mut().find(|o| o.check.name == check.name) {
+                    Some(from_base) => *from_base = tip,
+                    None => required.push(tip),
                 }
             }
         }
@@ -104,62 +106,67 @@ pub fn required_by(config: &Config, trigger: Trigger) -> impl Iterator<Item = &C
         .filter(move |c| c.on.contains(&trigger) && !c.advisory)
 }
 
-/// A finding for each check the merge base requires at `trigger` that the head drops or defines
-/// otherwise, counting the top-level keys a check inherits; only for checks `used` says were.
+/// A finding for each check the merge base requires at `trigger`, and `tip` does not, that the
+/// head drops or defines otherwise, counting the top-level keys a check inherits; only for checks
+/// `used` says were.
 pub fn from_base(
     head: &Config,
     base: &Config,
+    tip: Option<&Config>,
     trigger: Trigger,
     used: impl Fn(&str) -> bool,
 ) -> Vec<Finding> {
     let path = config_file::PATH;
-    differing(head, base, trigger, used)
+    let at_tip: Vec<&str> = tip
         .into_iter()
-        .map(|(name, dropped)| {
-            let edit = if dropped {
-                "removes it from"
-            } else {
-                "edits its entry, or a top-level key it inherits, in"
-            };
-            from_policy(format!(
-                "the merge base requires `{name}` at `{}`, and this change {edit} {path}; \
+        .flat_map(|tip| required_by(tip, trigger))
+        .map(|c| c.name.as_str())
+        .collect();
+    differing(head, base, trigger, |name| {
+        used(name) && !at_tip.contains(&name)
+    })
+    .into_iter()
+    .map(|(name, dropped)| {
+        let edit = if dropped {
+            "removes it from"
+        } else {
+            "edits its entry, or a top-level key it inherits, in"
+        };
+        from_policy(format!(
+            "the merge base requires `{name}` at `{}`, and this change {edit} {path}; \
                  the merge base's definition is used until the change merges",
-                trigger.as_str()
-            ))
-        })
-        .collect()
+            trigger.as_str()
+        ))
+    })
+    .collect()
 }
 
-/// A finding for each check only the tip requires at `trigger` that the head lacks or defines
-/// otherwise; only for checks `used` says were.
+/// A finding for each check `tip` requires at `trigger` that the head lacks or defines otherwise,
+/// counting the top-level keys and trigger settings a check inherits; only for checks `used` says
+/// were.
 pub fn from_tip(
     head: &Config,
-    base: &Config,
     tip: &Config,
     trigger: Trigger,
     used: impl Fn(&str) -> bool,
 ) -> Vec<Finding> {
     let path = config_file::PATH;
-    let at_base: Vec<&str> = required_by(base, trigger)
-        .map(|c| c.name.as_str())
-        .collect();
-    differing(head, tip, trigger, |name| {
-        used(name) && !at_base.contains(&name)
-    })
-    .into_iter()
-    .map(|(name, lacks)| {
-        let edit = if lacks {
-            "lacks it in"
-        } else {
-            "defines it, or a top-level key it inherits, otherwise in"
-        };
-        from_policy(format!(
-            "the target branch requires `{name}` at `{}`, and this change {edit} {path}; \
-                 the target branch's definition is used until the change merges",
-            trigger.as_str()
-        ))
-    })
-    .collect()
+    differing(head, tip, trigger, used)
+        .into_iter()
+        .map(|(name, lacks)| {
+            let edit = if lacks {
+                "lacks it in"
+            } else {
+                "defines it, or a top-level key or trigger setting it inherits, otherwise in"
+            };
+            from_policy(format!(
+                "the target branch requires `{name}` at `{}`, and this change {edit} {path}; \
+                 the target branch's definition and trigger settings are used until the change \
+                 merges",
+                trigger.as_str()
+            ))
+        })
+        .collect()
 }
 
 /// The checks `policy` requires at `trigger` that `used` says were and the head defines
