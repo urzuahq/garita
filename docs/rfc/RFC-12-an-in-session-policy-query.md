@@ -78,18 +78,27 @@ Keeping them apart leaves `risk`'s report and its consumers unchanged. It reads 
 records what the session cannot change afterwards, and passes it on every later query there. A
 session can touch several repositories, so these are not pinned at session start. Before that first
 query, Bash may already have acted on the repository, moving its root, its `.git` or its refs;
-that window is an accepted risk, and CI is the boundary (open question 7).
+that window is an accepted risk (open question 7).
+
+**Which repository a path is in.** A path inside a pinned work tree is judged in that repository,
+the innermost pinned one when they nest. A `.git` file or directory found under a pinned work tree
+never starts a new pin: every path under it is `refuse` (row 2), unless the tip records a submodule
+there, which the harness pins as a repository of its own and asks in.
 
 - `--git-dir` and `--work-tree`, resolved once. A linked worktree's `.git` is a file naming the git
   dir; pinned, a rewritten `.git` cannot point garita at another repository's policy.
 - `--root-id`, the work tree root's `(st_dev, st_ino)`. garita refuses every path when the root's
   `lstat` differs or any ancestor of the root is a symbolic link, so a root that Bash moved or
   replaced is never judged in place of the one the harness pinned.
-- `--base`, the target branch's tip as a full commit id, read with `git ls-remote <remote>
-  <target>` and fetched then. A ref name is refused: the session can push its own branch, retarget
-  `origin/HEAD` with `git remote set-head`, or change an upstream with `git branch -u`. When the
-  tip cannot be read or fetched, offline included, every write to the repository is `refuse`,
-  documentation too (open question 8).
+- `--base`, the target branch's tip as a full commit id. The remote's URL and the target branch
+  come from the forge or from the harness's own configuration, read at session start, never from
+  the repository. The harness runs `git ls-remote <url> refs/heads/<target>` and fetches the tip
+  with that URL, outside the repository, with `GIT_CONFIG_NOSYSTEM=1` and
+  `GIT_CONFIG_GLOBAL=/dev/null`, so neither `git remote set-url` nor an `insteadOf` rewrite reaches
+  it. A ref name is refused: the session can push its own branch, retarget `origin/HEAD` with
+  `git remote set-head`, or change an upstream with `git branch -u`. With no URL or target for the
+  repository, or a tip that cannot be read or fetched, offline included, every write to the
+  repository is `refuse`, documentation too (open question 8).
 - Its own hook configuration, read once at session start. Later edits to it are ignored for the
   session.
 
@@ -148,7 +157,7 @@ committing `.garita/config.yaml` changes nothing a query sees until the edit is 
 | # | The path | `mode` |
 |---|---|---|
 | 1 | Not canonical (§4): absolute, an empty, `.` or `..` segment, a `\` or NUL, a symbolic link in any existing component, a file with more links than the paths asked for it, or a root whose identity differs from `--root-id` | `refuse` |
-| 2 | A segment that names the git dir (below) | `refuse` |
+| 2 | A segment that names the git dir (below), or a path under a `.git` found below the root that is no submodule at the tip | `refuse` |
 | 3 | The class is unreadable | `refuse` |
 | 4 | It matches a built-in protected pattern (RFC-3 §3), whatever `session` says, while open question 1 stands | `refuse` |
 | 5 | `needs_person` is `true`, and `session` is `refuse` or omitted | `refuse` |
@@ -166,11 +175,17 @@ committing `.garita/config.yaml` changes nothing a query sees until the edit is 
   runs code.
 - **The gate covers write tools only.** It judges Write, Edit, MultiEdit, NotebookEdit and the
   `mcp__` tools before they write; a MultiEdit is one query with a `--path` per file. It is not a
-  boundary against Bash, which writes before anything judges it; CI is the boundary. When a Bash
-  write lands on a path whose `reason` is `built-in-protected` or `git-dir`, or on the harness's
-  own configuration, the harness stops the session. On any other path whose `mode` is not `allow`
-  it reports the write and goes on, since Bash routinely writes such files (a lockfile, a
-  changelog); that is an accepted risk, for the maintainer to confirm (open question 6).
+  boundary against Bash, which writes before anything judges it. CI is the boundary for tracked
+  paths only: it never sees the git dir or untracked files.
+- **Bash writes.** The harness learns which paths a Bash command wrote by comparing, before and
+  after the command, the work tree with ignored files, the git dir's `config`, `hooks/` and
+  `info/`, and its own configuration. That misses a write undone before the command ends, a write
+  by a process the command left running, and anything outside what it compares. The harness stops
+  the session when a written path matches a built-in protected pattern (folded, §3), has a segment
+  naming the git dir, or is its own configuration, whatever row decides its `mode`. On any other
+  path whose `mode` is not `allow` it reports the write and goes on, since Bash routinely writes
+  such files (a lockfile, a changelog); that is an accepted risk, for the maintainer to confirm
+  (open question 6).
 - **Anything else is `refuse`.** A `status` other than `pass`, a missing or malformed flag, a path
   missing from `paths`, a `mode` the client does not know, or no answer within its ceiling, is
   `refuse` for every path asked. The harness's `on_unjudged: deny` already does this; the record
@@ -190,12 +205,15 @@ implements it.
 ### 2. `ask` gates the session only
 
 - **Who may answer.** The harness accepts an answer only from the host's prompt or question tool,
-  as reported by the host; never a message, file or other tool's output. With no person attached to the
-  session, `ask` is `refuse`. This is required before `session: ask` is enabled (Phase 3).
+  as reported by the host; never a message, file or other tool's output. The harness, not the
+  agent, renders the question: the path and the sha256 being approved. With no person attached to
+  the session, `ask` is `refuse` (open question 9). This is required before `session: ask` is
+  enabled (Phase 3).
 - **What the harness binds.** The answer is bound to the repo-relative path and the sha256 of the
   full file the write leaves, optionally with its git blob id; for an edit, that is the file after
-  the edit. The harness verifies the bytes written equal the bytes hashed (§4). A different content, path or answer
-  from `garita policy` needs a new answer. There is no tree id in a session.
+  the edit. The harness verifies the bytes written equal the bytes hashed (§4). A different
+  content, path or answer from `garita policy` needs a new answer. There is no tree id in a
+  session.
 - **What it never does.** It never counts as a forge approval and never fills a review seat
   (decision 643, RFC-11 draft §8). garita neither reads nor records it.
 - **CI is unchanged.** The change still needs `needs_person` met through the forge: code-owner
@@ -212,12 +230,12 @@ full-case-folded.
 - **The two results combine per field,** as #92 combines two policies: the class the policy's order
   ranks higher, `needs_person` if either says so, the larger `approvals` and `requires`,
   `author_counts` only if both allow it, `refuse` over `ask`, and for `evidence` the intersection
-  of what both accept. RFC-3's two-policy combination should intersect `evidence` the same way, in a
-  follow-up amendment; the engine does not use per-class `evidence` yet. Taking the higher class alone is not
-  enough: classes are ordered by name, not by `approvals`, so in `[core {approvals: 1}, bulk
-  {approvals: 0}]` the higher class needs no person. Per field, the result never asks for less
-  than the exact match does. Folding alone could: a path that matched nothing took `default`, and
-  its folded spelling may match a lower rule.
+  of what both accept. RFC-3's two-policy combination should intersect `evidence` the same way, in
+  a follow-up amendment; the engine does not use per-class `evidence` yet. Taking the higher class
+  alone is not enough: classes are ordered by their place in the list, not by `approvals`, so in
+  `[core {approvals: 1}, bulk {approvals: 0}]` the higher class needs no person. Per field, the
+  result never asks for less than the exact match does. Folding alone could: a path that matched
+  nothing took `default`, and its folded spelling may match a lower rule.
 - **Folded tokens.** Escaped literals fold like any other. In the folded arm, `?` and a character
   class each consume one character of the folded path, and a class accepts it when it accepts any
   character with the same single-character fold. A character whose fold is several characters
@@ -248,11 +266,19 @@ full-case-folded.
   sides of it:
   - *before:* it canonicalises the path and asks (`PreToolUse`);
   - *after:* it checks the canonical path again (`PostToolUse`): not a symbolic link in any
-    component, `st_nlink` unchanged, and the sha256 of the bytes on disk equal to what was judged;
+    component, `st_nlink` 1 or no more than the count judged, and the sha256 of the bytes on disk
+    equal to what was judged;
   - *on a mismatch:* it reports and stops the session.
 
-  Between the two checks, a parallel Bash command can swap in a link or a hard link and the write
-  lands through it. That window is an accepted risk; CI is the boundary (open question 7). A
+  NotebookEdit and the `mcp__` tools do not give the bytes before the write. For them `ask` is
+  `refuse`, since there is nothing to bind; after the write the harness hashes the file on disk
+  and asks again, and stops the session on any answer but `allow`. When the host skips
+  `PostToolUse` because a call failed, the harness checks that call's paths before the next tool
+  call.
+
+  The after check catches a link or an extra hard link still in place, and content other than what
+  was judged. It misses a link swapped in and back out between the checks, and the write that went
+  through it. That window is an accepted risk (open question 7). A
   harness that performs its own writes closes it instead: it writes with no symbolic link
   followed in any component (`openat2` with `RESOLVE_NO_SYMLINKS`, or `O_NOFOLLOW` per component),
   through a temporary file in the same directory renamed over the target, serialised against its
@@ -294,9 +320,10 @@ Each has a default that fails closed, which holds until it is answered.
    leaves the repository. Default: it does.
 3. **Full or simple case folding.** Full folding (`ß` to `ss`) matches more than simple folding and
    no filesystem folds the same way. Default: full, which matches more.
-4. **A target that moves.** The tip is pinned at a repository's first query, and the target branch may move
-   during a long session. Whether the harness re-reads it. Default: the pin holds for the session;
-   a policy tightened since is enforced in CI, which reads the tip at its own time.
+4. **A target that moves.** The tip is pinned at a repository's first query, and the target
+   branch may move during a long session. Whether the harness re-reads it. Default: the pin holds
+   for the session; a policy tightened since is enforced in CI, which reads the tip at its own
+   time.
 5. **No merge base.** Whether the tip alone judges (§1), or every path is `refuse`, as RFC-3 §3
    makes a change with no merge base unreadable. Default: the tip alone, which may allow a write CI
    later sends to a person, but never one CI would pass without a person.
@@ -306,13 +333,16 @@ Each has a default that fails closed, which holds until it is answered.
    only in CI. The alternatives are stopping on every non-`allow` path, or reverting the write and
    refusing it. For the maintainer to confirm.
 7. **The windows a hook leaves.** Bash can act on a repository before its first query pins it, and
-   between a write's `PreToolUse` and `PostToolUse` checks (§4). Both are accepted risks, caught
-   in CI and, for the second, reported after the write. For the maintainer to confirm, or to
-   require a harness that performs its own writes.
+   between a write's `PreToolUse` and `PostToolUse` checks (§4). Both are accepted risks, bounded
+   here, not fixed. For tracked paths CI is the boundary. For the git dir and untracked harness
+   configuration there is none: CI never sees them, and stopping the session leaves a planted file
+   in place. For the maintainer to confirm, or to require a harness that performs its own writes.
 8. **Where `--base` comes from offline.** `git ls-remote` needs the network, so offline every
    write is `refuse`, documentation included. The alternative is a remote-tracking ref read before
    the session's first tool call, which is stale when the remote moved and wrong when an earlier
    session moved it. Default: `refuse`, for the maintainer to decide.
+9. **A host where an agent can answer.** Some hosts let a subagent or a tool answer the question
+   tool, or cannot report who answered. Whether such a host may use `ask`. Default: `refuse`.
 
 ## Non-goals
 
