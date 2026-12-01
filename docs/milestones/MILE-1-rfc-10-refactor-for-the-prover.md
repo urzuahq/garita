@@ -3,7 +3,7 @@ Stable-Id: 01M8RDE23ZPSEXFZJVJFR6VRR8
 Status: Planned
 Phase: 1
 Track: rfc-10
-Blocked-on: A follow-up maintainer decision on the RFC-10 path. A go/no-go spike on 2026-12-01 was NO-GO, so the plan below is paused until the maintainer chooses.
+Blocked-on: maintainer decision 581 (how RFC-10 continues after the NO-GO spike)
 ---
 # 1 — RFC-10 refactor for the prover
 
