@@ -187,7 +187,166 @@ fn a_submodule_with_uncommitted_changes_is_dirty_whatever_its_ignore_setting() {
     repo.git(&["commit", "-q", "-m", "sub"]);
     assert_passes(&clean(&repo, Trigger::Ci));
     fs::write(sub.join("s.txt"), "edited\n").unwrap();
-    assert_fails(&clean(&repo, Trigger::Ci), &["sub"]);
+    assert_fails(&clean(&repo, Trigger::Ci), &["sub/s.txt"]);
+    fs::write(sub.join("s.txt"), "s\n").unwrap();
+    fs::write(sub.join("new.txt"), "n\n").unwrap();
+    assert_fails(&clean(&repo, Trigger::Ci), &["sub/new.txt"]);
+}
+
+/// A committed repository holding `sub`, a submodule with one file, checked out.
+fn submodule_repo() -> Repo {
+    let repo = clean_repo();
+    let sub = repo.root().join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    crate::support::git_in(&sub, &["init", "-q", "-b", "main"]);
+    fs::write(sub.join("s.txt"), "s\n").unwrap();
+    crate::support::git_in(&sub, &["add", "-A"]);
+    crate::support::git_in(&sub, &["commit", "-q", "-m", "sub"]);
+    let head = crate::support::git_in(&sub, &["rev-parse", "HEAD"]);
+    let info = format!("160000,{},sub", head.trim());
+    repo.git(&["update-index", "--add", "--cacheinfo", &info]);
+    repo.git(&["commit", "-q", "-m", "sub"]);
+    repo
+}
+
+#[test]
+fn a_submodules_own_index_bits_cannot_hide_an_edit_inside_it() {
+    let repo = submodule_repo();
+    let sub = repo.root().join("sub");
+    crate::support::git_in(&sub, &["update-index", "--skip-worktree", "s.txt"]);
+    fs::write(sub.join("s.txt"), "hidden\n").unwrap();
+    assert_fails(&clean(&repo, Trigger::Ci), &["sub/s.txt"]);
+}
+
+#[test]
+fn a_submodule_that_is_not_checked_out_is_not_run() {
+    let repo = submodule_repo();
+    fs::remove_dir_all(repo.root().join("sub")).unwrap();
+    fs::create_dir_all(repo.root().join("sub")).unwrap();
+    let report = clean(&repo, Trigger::Ci);
+    assert_eq!(
+        check(&report, "clean").status,
+        CheckStatus::NotRun,
+        "{report:#?}"
+    );
+}
+
+/// A repository whose `writer` check runs `body` from the root, before `clean-tree`.
+fn writer_repo(body: &str, top: &str, stages: (&str, &str)) -> Repo {
+    let repo = Repo::new();
+    let writer = repo.tool("writer", body);
+    repo.config(&format!(
+        "schema_version: 1\n{top}checks:\n  writer:\n    run: {writer}\n{}  clean:\n    builtin: clean-tree\n{}",
+        stages.0, stages.1
+    ));
+    repo.write("src/a.txt", "a\n");
+    repo
+}
+
+#[test]
+fn a_filter_a_check_configures_cannot_hide_its_edit() {
+    let repo = writer_repo(
+        "git config filter.hide.clean 'git show HEAD:src/a.txt'\n\
+         echo 'src/a.txt filter=hide' >> .git/info/attributes\n\
+         echo evil > src/a.txt",
+        "",
+        ("", ""),
+    );
+    repo.commit_all("base");
+    let report = repo.run_at(Trigger::Ci).report;
+    assert_fails(&report, &["src/a.txt"]);
+}
+
+#[test]
+fn clean_tree_runs_no_filter_the_repository_configures() {
+    let repo = clean_repo();
+    let marker = repo.base().join("filter-ran");
+    repo.write(".gitattributes", "*.txt filter=probe\n");
+    repo.commit_all("attributes");
+    let command = format!("sh -c 'touch {}; cat'", marker.display());
+    repo.git(&["config", "filter.probe.clean", &command]);
+    repo.git(&["config", "filter.probe.smudge", "cat"]);
+    let report = clean(&repo, Trigger::Ci);
+    assert_passes(&report);
+    assert!(!marker.exists(), "clean-tree ran a filter");
+}
+
+#[test]
+fn a_file_mode_setting_a_check_writes_cannot_hide_a_chmod() {
+    let repo = writer_repo(
+        "git config core.fileMode false\nchmod +x src/a.txt",
+        "",
+        ("", ""),
+    );
+    repo.commit_all("base");
+    let report = repo.run_at(Trigger::Ci).report;
+    assert_fails(&report, &["src/a.txt"]);
+}
+
+#[test]
+fn an_exclude_a_check_writes_cannot_hide_its_file() {
+    let repo = writer_repo(
+        "echo new.txt >> .git/info/exclude\necho x > new.txt",
+        "",
+        ("", ""),
+    );
+    repo.commit_all("base");
+    let report = repo.run_at(Trigger::Ci).report;
+    assert_fails(&report, &["new.txt"]);
+}
+
+#[test]
+fn a_background_write_a_check_leaves_behind_is_stopped() {
+    let repo = writer_repo(
+        "(sleep 1; echo evil > src/a.txt) >/dev/null 2>&1 &",
+        "",
+        ("", ""),
+    );
+    repo.commit_all("base");
+    let report = repo.run_at(Trigger::Ci).report;
+    assert_passes(&report);
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    let after = fs::read_to_string(repo.root().join("src/a.txt")).unwrap();
+    assert_eq!(
+        after, "a\n",
+        "a check's background process wrote after it ended"
+    );
+}
+
+#[test]
+fn a_file_a_check_in_a_later_stage_writes_makes_the_tree_dirty() {
+    let repo = writer_repo(
+        "echo x > written.txt",
+        "stages: [first, second]\n",
+        ("    stage: second\n", "    stage: first\n"),
+    );
+    repo.commit_all("base");
+    let report = repo.run_at(Trigger::Ci).report;
+    assert_eq!(check(&report, "writer").status, CheckStatus::Pass);
+    assert_fails(&report, &["written.txt"]);
+}
+
+#[test]
+fn a_tree_that_tracks_a_file_under_the_receipts_directory_is_not_run() {
+    let repo = clean_repo();
+    repo.write(".garita/receipts/kept.txt", "k\n");
+    repo.git(&["add", "-f", ".garita/receipts/kept.txt"]);
+    repo.git(&["commit", "-q", "-m", "tracked receipt"]);
+    let report = clean(&repo, Trigger::Ci);
+    assert_eq!(
+        check(&report, "clean").status,
+        CheckStatus::NotRun,
+        "{report:#?}"
+    );
+}
+
+#[test]
+fn clean_tree_on_an_empty_tree_is_a_no_op() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, "", CLEAN));
+    let report = repo.run_named(Trigger::Commit, &["clean"]).report;
+    assert_eq!(check(&report, "clean").examined.get("files"), Some(&0));
+    assert!(rules(&report, "clean").contains(&"no-op"), "{report:#?}");
 }
 
 #[test]
@@ -321,7 +480,7 @@ fn a_test_weakening_check_on_a_change_that_touches_no_test_passes_quietly() {
     let report = repo.run_at(Trigger::Push).report;
     let entry = check(&report, "weakening");
     assert_eq!(entry.status, CheckStatus::Pass, "{report:#?}");
-    assert_eq!(entry.examined.get("files"), Some(&0));
+    assert_eq!(entry.examined.get("files"), Some(&1));
     assert!(rules(&report, "weakening").is_empty(), "{report:#?}");
 }
 
@@ -336,6 +495,7 @@ fn a_test_weakening_check_whose_tests_match_nothing_in_the_tree_is_a_no_op() {
         rules(&report, "weakening").contains(&"no-op"),
         "{report:#?}"
     );
+    assert_eq!(check(&report, "weakening").examined.get("files"), Some(&0));
 }
 
 #[test]
@@ -399,5 +559,8 @@ fn a_native_check_is_still_not_run() {
     let out = repo.run();
     assert_eq!(out.exit_code(), 2);
     let error = out.report.error.as_deref().unwrap();
-    assert!(error.contains("not supported by this version"), "{error}");
+    assert!(
+        error.contains("checks.c") && error.contains("not supported by this version"),
+        "{error}"
+    );
 }

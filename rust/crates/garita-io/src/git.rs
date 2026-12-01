@@ -807,4 +807,29 @@ mod tests {
         let out = run_until(cmd, later).unwrap();
         assert!(String::from_utf8_lossy(&out).starts_with("git version"));
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_past_its_deadline_is_killed_with_every_process_it_started() {
+        let dir = std::env::temp_dir().join(format!("garita-group-{}", ulid::Ulid::generate()));
+        fs::create_dir_all(&dir).unwrap();
+        let pid_file = dir.join("pid");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(format!(
+            "sleep 30 >/dev/null 2>&1 & echo $! > '{}'; wait",
+            pid_file.display()
+        ));
+        let got = run_until(cmd, Instant::now() + Duration::from_millis(300));
+        assert!(matches!(got, Err(GitError::TimedOut(_))), "{got:?}");
+        let pid = fs::read_to_string(&pid_file).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let alive = Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "the grandchild outlived the deadline");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
