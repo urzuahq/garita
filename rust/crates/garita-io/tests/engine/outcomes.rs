@@ -223,21 +223,6 @@ fn advisory_caps_a_checks_findings_at_warning() {
 }
 
 #[test]
-fn native_and_builtin_checks_are_not_run_by_this_version() {
-    for body in ["    native: urzua\n", "    builtin: clean-tree\n"] {
-        let repo = Repo::new();
-        repo.config(&format!("schema_version: 1\nchecks:\n  c:\n{body}"));
-        let out = repo.run();
-        assert_eq!(out.exit_code(), 2, "{body}");
-        let error = out.report.error.as_deref().unwrap();
-        assert!(
-            error.contains("checks.c") && error.contains("not supported by this version"),
-            "{error}"
-        );
-    }
-}
-
-#[test]
 fn a_name_that_is_not_a_check_gets_no_entry_and_no_output_file() {
     let repo = exit_tool_repo(&[("ok", "exit 0")]);
     let out = repo.run_named(Trigger::Commit, &["ok", "nope", "nada"]);

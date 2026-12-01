@@ -351,7 +351,7 @@ fn an_unknown_parser_is_an_error() {
 }
 
 #[test]
-fn native_and_builtin_checks_warn_that_this_version_does_not_run_them() {
+fn native_checks_warn_that_this_version_does_not_run_them() {
     let repo = healthy();
     repo.config("schema_version: 1\nchecks:\n  lint:\n    run: lint {files}\n    on: [commit, push]\n  records:\n    native: urzua\n    on: [ci]\n  clean:\n    builtin: clean-tree\n    on: [ci]\n");
     let report = doctor(&repo);
@@ -359,9 +359,17 @@ fn native_and_builtin_checks_warn_that_this_version_does_not_run_them() {
         .iter()
         .filter(|r| **r == "doctor/form-unsupported")
         .count();
-    assert_eq!(count, 2);
+    assert_eq!(count, 1);
     assert_eq!(report.status, RunStatus::Warn);
     assert!(!has(&doctor(&healthy()), "doctor/form-unsupported"));
+}
+
+#[test]
+fn clean_tree_and_test_weakening_checks_are_forms_garita_runs() {
+    let repo = healthy();
+    repo.config("schema_version: 1\nchecks:\n  lint:\n    run: lint {files}\n    on: [commit, push]\n  clean:\n    builtin: clean-tree\n    on: [ci]\n  weak:\n    builtin: test-weakening\n    tests: [\"tests/**\"]\n    on: [ci]\n");
+    let report = doctor(&repo);
+    assert!(!has(&report, "doctor/form-unsupported"), "{report:#?}");
 }
 
 #[test]
@@ -521,7 +529,6 @@ fn doctor_leaves_the_repository_byte_identical() {
 fn whenever_run_at_commit_is_not_run_doctor_does_not_pass() {
     let defects = [
         "    native: urzua\n",
-        "    builtin: clean-tree\n",
         "    run: BIN/nosuch-lint {files}\n",
         "    run: BIN/unexecutable {files}\n",
         "    run: BIN/lint {files}\n    parser: nope\n",

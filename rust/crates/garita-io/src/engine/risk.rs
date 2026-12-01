@@ -101,21 +101,12 @@ impl Judged {
 /// when there is no base ref, since a staged change cannot alter HEAD's policy. Without a merge base the class is
 /// unreadable when the head declares a policy, and there is no policy when it does not.
 pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool, head_declares: bool) -> Judged {
-    let found = scope::merge_base(root, base).and_then(|found| match found {
-        Err(_) if staged && base.is_none() => {
-            Ok(git::head_commit(root)?.ok_or_else(|| "there is no commit yet".to_string()))
-        }
-        found => Ok(found.map(|(_, merge_base)| merge_base)),
-    });
-    let merge_base = match found {
-        Ok(Ok(merge_base)) => merge_base,
-        Ok(Err(why)) if head_declares => {
+    let merge_base = match change_base(root, base, staged) {
+        Ok(merge_base) => merge_base,
+        Err(why) if head_declares => {
             return Judged::unreadable(&format!("no merge base, so no policy to judge by: {why}"));
         }
-        Err(e) if head_declares => {
-            return Judged::unreadable(&format!("no merge base, so no policy to judge by: {e}"));
-        }
-        _ => return Judged::NO_POLICY,
+        Err(_) => return Judged::NO_POLICY,
     };
     match at_merge_base(root, &merge_base, staged) {
         Ok(Some(AtBase {
@@ -131,6 +122,24 @@ pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool, head_declares
         },
         Ok(None) => Judged::NO_POLICY,
         Err(why) => Judged::unreadable(&why),
+    }
+}
+
+/// The commit a change is judged against: the merge base with `base` (chosen as the `changed`
+/// scope chooses it), or HEAD when `staged` and no base ref is found, since a staged change
+/// cannot alter HEAD.
+pub(crate) fn change_base(
+    root: &Path,
+    base: Option<&str>,
+    staged: bool,
+) -> Result<ObjectId, String> {
+    match scope::merge_base(root, base) {
+        Ok(Ok((_, merge_base))) => Ok(merge_base),
+        Ok(Err(_)) if staged && base.is_none() => git::head_commit(root)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "there is no commit yet".to_string()),
+        Ok(Err(why)) => Err(why),
+        Err(e) => Err(e.to_string()),
     }
 }
 

@@ -13,8 +13,10 @@ use garita_core::ObjectId;
 use garita_core::risk::Touched;
 use thiserror::Error;
 
+mod isolated;
 mod tree;
 
+pub use isolated::{Isolated, autocrlf, object_format, objects_dir, version};
 pub use tree::{EntryKind, TreeEntry, cat_blobs, diff_files, ls_tree};
 
 const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
@@ -47,6 +49,8 @@ pub enum GitError {
     Sink(String),
     #[error("could not use the temporary index {path}: {source}")]
     TempIndex { path: String, source: io::Error },
+    #[error("could not make the temporary git directory {path}: {source}")]
+    TempDir { path: String, source: io::Error },
 }
 
 /// A `git` command that ignores user settings that would change its output, and never prompts.
@@ -432,14 +436,35 @@ fn run_until(cmd: Command, deadline: Instant) -> Result<Vec<u8>, GitError> {
 }
 
 /// [`run_until`], taking any exit code in `ok` as success.
-fn run_until_codes(mut cmd: Command, deadline: Instant, ok: &[i32]) -> Result<Vec<u8>, GitError> {
+fn run_until_codes(cmd: Command, deadline: Instant, ok: &[i32]) -> Result<Vec<u8>, GitError> {
+    run_until_fed(cmd, deadline, ok, Vec::new())
+}
+
+/// [`run_until_codes`], writing `input` to git's standard input.
+fn run_until_fed(
+    mut cmd: Command,
+    deadline: Instant,
+    ok: &[i32],
+    input: Vec<u8>,
+) -> Result<Vec<u8>, GitError> {
     let desc = describe(&cmd);
     let root = cmd.get_args().nth(1).map(PathBuf::from);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    if !input.is_empty() {
+        cmd.stdin(Stdio::piped());
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd.spawn().map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => GitError::GitMissing,
         _ => GitError::Spawn(e),
     })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(&input);
+        });
+    }
     let drain = |stream: Option<Box<dyn io::Read + Send>>| {
         thread::spawn(move || {
             let mut bytes = Vec::new();
@@ -463,6 +488,7 @@ fn run_until_codes(mut cmd: Command, deadline: Instant, ok: &[i32]) -> Result<Ve
     );
     let status = loop {
         if Instant::now() >= deadline {
+            crate::process::kill_group(child.id());
             let _ = child.kill();
             let _ = child.wait();
             return Err(GitError::TimedOut(desc));
@@ -611,17 +637,22 @@ struct TempIndex {
 }
 
 impl TempIndex {
-    fn seeded(root: &Path) -> Result<Self, GitError> {
-        let real = absolute(
-            root,
-            path_line(&run(root, ["rev-parse", "--git-path", "index"])?),
-        );
+    /// A path for an index that does not exist yet, in the repository's git directory.
+    fn fresh(root: &Path) -> Result<Self, GitError> {
         let name = format!("garita-index-{}", ulid::Ulid::generate());
         let path = absolute(
             root,
             path_line(&run(root, ["rev-parse", "--git-path", &name])?),
         );
-        let temp = Self { path };
+        Ok(Self { path })
+    }
+
+    fn seeded(root: &Path) -> Result<Self, GitError> {
+        let real = absolute(
+            root,
+            path_line(&run(root, ["rev-parse", "--git-path", "index"])?),
+        );
+        let temp = Self::fresh(root)?;
         let copied = match fs::copy(&real, &temp.path) {
             Ok(_) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -764,5 +795,30 @@ mod tests {
         let later = Instant::now() + Duration::from_secs(600);
         let out = run_until(cmd, later).unwrap();
         assert!(String::from_utf8_lossy(&out).starts_with("git version"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_past_its_deadline_is_killed_with_every_process_it_started() {
+        let dir = std::env::temp_dir().join(format!("garita-group-{}", ulid::Ulid::generate()));
+        fs::create_dir_all(&dir).unwrap();
+        let pid_file = dir.join("pid");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(format!(
+            "sleep 30 >/dev/null 2>&1 & echo $! > '{}'; wait",
+            pid_file.display()
+        ));
+        let got = run_until(cmd, Instant::now() + Duration::from_millis(300));
+        assert!(matches!(got, Err(GitError::TimedOut(_))), "{got:?}");
+        let pid = fs::read_to_string(&pid_file).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let alive = Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "the grandchild outlived the deadline");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

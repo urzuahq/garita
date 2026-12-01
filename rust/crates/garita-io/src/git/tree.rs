@@ -41,7 +41,11 @@ pub fn ls_tree(
 ) -> Result<Vec<TreeEntry>, GitError> {
     let mut cmd = command(root);
     cmd.args(["ls-tree", "-r", "-z", "--full-tree", tree.as_str()]);
-    let out = run_until(cmd, deadline)?;
+    entries(&run_until(cmd, deadline)?)
+}
+
+/// The entries `git ls-tree -r -z` printed.
+pub(super) fn entries(out: &[u8]) -> Result<Vec<TreeEntry>, GitError> {
     out.split(|b| *b == 0)
         .filter(|line| !line.is_empty())
         .map(entry)
@@ -96,6 +100,8 @@ pub fn cat_blobs(
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd.spawn().map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => GitError::GitMissing,
         _ => GitError::Spawn(e),
@@ -161,7 +167,9 @@ fn watch(
         while !done.load(Ordering::Relaxed) {
             if Instant::now() >= deadline {
                 killed.store(true, Ordering::Relaxed);
-                let _ = lock(&child).kill();
+                let mut child = lock(&child);
+                crate::process::kill_group(child.id());
+                let _ = child.kill();
                 return;
             }
             thread::sleep(Duration::from_millis(5));

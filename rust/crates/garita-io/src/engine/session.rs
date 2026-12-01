@@ -5,13 +5,14 @@ use std::time::{Instant, SystemTime};
 
 use garita_core::ObjectId;
 use garita_core::argv::Placeholder;
-use garita_core::config::{Check, CheckForm, Config, OnExceed, StageBudget, satisfies};
+use garita_core::config::{Builtin, Check, CheckForm, Config, OnExceed, StageBudget, satisfies};
 use garita_core::receipt::file_name;
 use garita_core::report::{
     CheckEntry, CheckKind, CheckStatus, Finding, MetBy, NextAction, Report, RequiredCheck, Risk,
     RunContext, RunError, RunStatus, Severity, StageEntry, Trigger, rerun_argv,
 };
 
+use super::builtin;
 use super::checks::{self, Checks, Owned};
 use super::exec;
 use super::finding::{run_finding, seconds};
@@ -78,6 +79,8 @@ struct Session<'a> {
     base: Option<Config>,
     /// Every path the class was matched on; a counted no-input skip selects none of them.
     touched: Vec<String>,
+    /// `core.autocrlf` read before any check ran, which `clean-tree` honours.
+    autocrlf: Result<Option<String>, String>,
 }
 
 impl<'a> Session<'a> {
@@ -99,7 +102,9 @@ impl<'a> Session<'a> {
             None => tree_of(&root, request.trigger)?,
         };
         let worktree = git::worktree_tree(&root).map_err(|e| e.to_string())?;
+        let autocrlf = git::autocrlf(&root).map_err(|e| e.to_string());
         Ok(Self {
+            autocrlf,
             dirty: worktree != tree,
             root,
             request,
@@ -205,6 +210,7 @@ impl<'a> Session<'a> {
         let mut slots: Vec<Option<CheckResult>> = picks.iter().map(|_| None).collect();
         let mut skipped: Vec<Option<Stop>> = Vec::new();
         let mut stop: Option<Stop> = None;
+        let mut deferred: Vec<usize> = Vec::new();
         for stage in 0..config.stages.len().max(1) {
             let members: Vec<usize> = (0..picks.len())
                 .filter(|&i| group.get(i).copied().flatten() == Some(stage))
@@ -224,15 +230,20 @@ impl<'a> Session<'a> {
                             Pick::NotRun { check, .. } => Some(self.stage_skip(check, stop)),
                             other => match self.prepare(other, scope) {
                                 Prepared::Done(result) => Some(*result),
-                                Prepared::Plan(_) | Prepared::Regenerate(_) | Prepared::Nothing => {
-                                    None
-                                }
+                                Prepared::Plan(_)
+                                | Prepared::Regenerate(_)
+                                | Prepared::Builtin(_)
+                                | Prepared::Nothing => None,
                             },
                         };
                     }
                 }
                 None => {
-                    self.run_group(picks, &members, scope, &mut slots);
+                    let (last, now): (Vec<usize>, Vec<usize>) = members
+                        .iter()
+                        .partition(|&&i| picks.get(i).is_some_and(runs_last));
+                    deferred.extend(last);
+                    self.run_group(picks, &now, scope, &mut slots);
                     let done: Vec<&CheckResult> = members
                         .iter()
                         .filter_map(|&i| slots.get(i)?.as_ref())
@@ -247,6 +258,7 @@ impl<'a> Session<'a> {
                 }
             }
         }
+        self.run_group(picks, &deferred, scope, &mut slots);
         self.staged(picks, &group, slots, &skipped)
     }
 
@@ -338,6 +350,7 @@ impl<'a> Session<'a> {
     ) {
         let mut plans = Vec::new();
         let mut plan_slots = Vec::new();
+        let mut regenerates = Vec::new();
         let mut builtins = Vec::new();
         for &i in members {
             let Some(pick) = picks.get(i) else { continue };
@@ -346,7 +359,8 @@ impl<'a> Session<'a> {
                     plan_slots.push(i);
                     plans.push(plan);
                 }
-                Prepared::Regenerate(job) => builtins.push((i, job)),
+                Prepared::Regenerate(job) => regenerates.push((i, job)),
+                Prepared::Builtin(job) => builtins.push((i, job)),
                 Prepared::Nothing => {}
                 Prepared::Done(result) => {
                     if let Some(slot) = slots.get_mut(i) {
@@ -361,10 +375,30 @@ impl<'a> Session<'a> {
                 *entry = Some(judge::judge(plan, done));
             }
         }
-        for (slot, job) in builtins {
+        for (slot, job) in regenerates {
             if let Some(entry) = slots.get_mut(slot) {
                 *entry = Some(regenerate::run(&job));
             }
+        }
+        for (slot, job) in builtins {
+            if let Some(entry) = slots.get_mut(slot) {
+                *entry = Some(builtin::run(&job));
+            }
+        }
+    }
+
+    /// A `clean-tree` or `test-weakening` check's job, judged on the run's tree.
+    fn builtin_job<'p>(&'p self, owned: Owned<'p>) -> builtin::Job<'p> {
+        builtin::Job {
+            root: &self.root,
+            run_id: &self.run_id,
+            config: owned.config,
+            check: owned.check,
+            tree: &self.tree,
+            trigger: self.request.trigger,
+            required: self.requires(owned.check),
+            base: self.request.base.as_deref(),
+            autocrlf: &self.autocrlf,
         }
     }
 
@@ -394,6 +428,17 @@ impl<'a> Session<'a> {
             Box::new(self.unrun(&check.name, Some(check), status, findings, reason, files))
         };
         match pick {
+            Pick::Run(owned)
+                if matches!(
+                    owned.check.form,
+                    CheckForm::Builtin {
+                        builtin: Builtin::CleanTree | Builtin::TestWeakening,
+                        ..
+                    }
+                ) =>
+            {
+                Prepared::Builtin(Box::new(self.builtin_job(*owned)))
+            }
             Pick::Run(owned) if matches!(owned.check.form, CheckForm::Builtin { .. }) => {
                 match self.regenerate_job(*owned) {
                     Some(job) => Prepared::Regenerate(Box::new(job)),
@@ -605,6 +650,8 @@ impl<'a> Session<'a> {
 enum Prepared<'a> {
     Plan(plan::Plan<'a>),
     Regenerate(Box<regenerate::Job<'a>>),
+    /// A `clean-tree` or `test-weakening` check.
+    Builtin(Box<builtin::Job<'a>>),
     /// The result of a check that will not run.
     Done(Box<CheckResult>),
     /// A name that is not a check.
@@ -621,6 +668,18 @@ struct Ran {
     finding: Option<Finding>,
     /// The checks skipped past the trigger's budget.
     budget_skipped: Vec<String>,
+}
+
+/// Whether the pick is a `clean-tree` check, which runs after every check of every stage that
+/// ran, so it holds them all to leaving the tree as it was (RFC-1 §10).
+fn runs_last(pick: &Pick<'_>) -> bool {
+    matches!(
+        pick,
+        Pick::Run(owned) if matches!(
+            owned.check.form,
+            CheckForm::Builtin { builtin: Builtin::CleanTree, .. }
+        )
+    )
 }
 
 /// The check a pick names, when it names one in the config.

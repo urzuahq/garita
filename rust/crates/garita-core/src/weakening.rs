@@ -125,6 +125,11 @@ pub struct Weakening {
 impl Weakening {
     /// A finding about the run, at `info`: the class, not the status, carries its weight.
     pub fn finding(&self) -> Finding {
+        self.tool_finding().into_run_finding()
+    }
+
+    /// The finding before it is given to a check or to the run.
+    pub fn tool_finding(&self) -> ToolFinding {
         ToolFinding {
             severity: Severity::Info,
             rule: self.rule.rule_id(),
@@ -134,7 +139,6 @@ impl Weakening {
             message: self.message.clone(),
             fix: None,
         }
-        .into_run_finding()
     }
 }
 
