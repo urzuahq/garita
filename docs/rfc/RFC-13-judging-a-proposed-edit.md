@@ -106,15 +106,18 @@ a file outside the call, counts against every path.
     "tip": "<commit>", "merge_base": "<commit>",
     "verdict": "ask",
     "whom": [ { "group": "deciders", "source": "urzua" } ],
-    "why": [ { "path": "docs/adr/ADR-4-x.md", "check": "records", "rule": "urzua/needs-decider" } ],
+    "why": [ { "path": "docs/adr/ADR-4-x.md", "check": "records",
+               "rule": "diff.decider-required" } ],
     "reasons": [],
     "bound": [ { "path": "docs/adr/ADR-4-x.md", "sha256": "<hex>" } ],
     "paths": [ { "path": "docs/adr/ADR-4-x.md", "sha256": "<hex>", "mode": "allow",
                  "reason": "no-person-needed", "verdict": "ask" } ],
-    "checks": [ { "name": "records", "status": "pass", "duration_ms": 180,
-                  "findings": [ { "rule": "urzua/needs-decider", "severity": "error",
+    "checks": [ { "name": "records", "status": "pass", "duration_ms": 1900,
+                  "findings": [ { "rule": "diff.decider-required", "severity": "error",
                                   "file": "docs/adr/ADR-4-x.md", "message": "…",
-                                  "group": "deciders" } ] } ]
+                                  "record": "ADR-4", "field": "Status",
+                                  "from": "Draft", "to": "Accepted", "gate": "…",
+                                  "group": "deciders", "logins": ["…"] } ] } ]
   }
 }
 ```
@@ -144,7 +147,8 @@ a file outside the call, counts against every path.
 checks:
   records:
     native: urzua
-    session: true                # the default for urzua
+    globs: ["docs/**"]           # its record directories
+    session: true                # the default for urzua, 3 s
   lint:
     run: oxlint {files}
     parser: oxlint
@@ -157,6 +161,11 @@ checks:
 
 - **The default is urzua alone.** A repository with no check marked runs RFC-12's query and nothing
   else.
+- **How urzua runs.** `urzua check --stdin-path <path>`, from urzua 0.4.17, with the proposed bytes
+  on stdin: one run per path, in parallel. It prints its JSON report and writes nothing. urzua
+  reports nothing for a path outside its record directories, so garita skips it for any path
+  outside the check's `globs`, read at the merge base and the tip and matched folded (below). The
+  check's `globs` name those directories; with none, urzua runs on every path.
 - **Fast linters are opt-in,** and only when their adapter takes content as input. Tests and builds
   never run in session: they need the whole tree, take longer than the budget, and run code the
   change wrote.
@@ -184,6 +193,12 @@ discovery off; an adapter that cannot pin it cannot be marked `session`.
 - **The tool's configuration** (urzua's record types, decider groups and their members) is read at
   the merge base and at the tip, never from the work tree, so the session cannot add itself to a
   group. The check runs under each, and the findings of both runs are kept.
+- **urzua, until it reads at a commit** (open question a). `--stdin-path` discovers urzua's
+  configuration from the work tree, so urzua is marked `session` as the one exception to the rule
+  above, with two limits: every decider finding is `refuse`, since its logins come from a
+  configuration the session can edit; and garita refuses the whole call unless RFC-12 gives
+  `.urzua/**` the mode `refuse`, so the session cannot write the configuration urzua discovers
+  through a write tool.
 - **Anything that can produce a decider finding** comes from those two commits plus the proposed
   bytes: the configuration, the previous version of each path, and the records it links to. The
   session can change a linked record or the previous version in the work tree first, so the work
@@ -197,8 +212,10 @@ discovery off; an adapter that cannot pin it cannot be marked `session`.
 ### 3. Latency
 
 - **Budget:** 2 s at p95 for up to 10 paths, on a local repository, measured in a benchmark beside
-  RFC-12's 100 ms for the query.
-- **Each check** stops at its `session.timeout`, 1.5 s when omitted.
+  RFC-12's 100 ms for the query, once urzua's corpus cache ships. Until then urzua's p95 on one
+  file is 1.93 s, and a call that runs urzua is bounded by its 3 s timeout.
+- **Each check** stops at its `session.timeout`, 1.5 s when omitted. A `native: urzua` check
+  defaults to 3 s until urzua's tree-keyed corpus cache ships, then to 1.5 s.
 - **The whole call** stops at 10 s and answers `not-run`, which the harness treats as `refuse`, well
   inside the harness's 120 s hook ceiling.
 
@@ -208,7 +225,15 @@ not apply in session: a session check is never demoted, and its own timeout is i
 
 ### 4. urzua's "needs decider group X"
 
-urzua reports that a change needs a decider group X (the finding's exact shape is open question b).
+urzua reports that a change needs a decider group X with this finding, proposed by urzua and not
+yet built:
+
+```json
+{ "rule": "diff.decider-required", "record": "ADR-4", "field": "Status",
+  "from": "Draft", "to": "Accepted", "gate": "…", "group": "deciders", "logins": ["…"] }
+```
+
+`logins` are the group's members in urzua's authority table at the commit urzua ran at.
 
 - **When `--person` is a member of X,** it becomes `ask{whom: X}`. The harness puts the question to
   that person through the host's prompt or question tool, and binds the answer to the path and the
@@ -216,9 +241,10 @@ urzua reports that a change needs a decider group X (the finding's exact shape i
 - **Otherwise it is `refuse`,** with the reason `needs X`. The agent stops. In CI, X is required
   through the forge's approvals: GitHub is the approvals ledger, and garita is the one reader of
   what GitHub computes (RFC-11 draft, option b).
-- **Membership** comes from the tool's configuration at the merge base and at the tip (§2), checked
-  against `--person`. The person counts as a member of X only when X lists them at both commits.
-  When the finding names a group and garita cannot resolve its members at both, it is `refuse`.
+- **Membership** is the finding's `logins` from the run at the merge base and the run at the tip
+  (§2), checked against `--person`. The person counts as a member of X only when X lists them at
+  both commits. A finding with no `logins`, or one from a run that read the work tree's
+  configuration (§2), is `refuse`.
 
 The chat answer gates the session only (decision 643, as RFC-12 §2 holds it): it never counts as a
 forge approval or fills a review seat, and garita neither reads nor records it.
@@ -244,37 +270,43 @@ failure refuses the call; the call's `status` stays `pass` (§1).
 
 ### 6. Contracts
 
-The adapter input (a path, its proposed bytes and the base oid) and the verdict (`allow`, `ask`,
-`refuse`, `whom`, `why`, `reasons`, `bound`) are proposed to agent-cli-kit, so a native tool can
-take proposed content and a harness can read any judge's answer. The kit owns them; garita
+The adapter input (a path, its proposed bytes and a commit), the verdict (`allow`, `ask`, `refuse`,
+`whom`, `why`, `reasons`, `bound`) and the decider finding (§4) are proposed to agent-cli-kit, so a
+native tool can take proposed content and a harness can read any judge's answer. The kit owns them; garita
 implements them. Until the kit accepts them, they are garita's extended contract (RFC-1 §5).
 
 ## Phases
 
-- **Phase 1:** `garita judge` with RFC-12's query and urzua, `allow` and `refuse` only: a decider
-  finding is `refuse`. Needs answers to open questions (a) and (b), and RFC-12 Phase 1.
+- **Phase 1:** `garita judge` with RFC-12's query and urzua 0.4.17's `--stdin-path`, `allow` and
+  `refuse` only: a decider finding is `refuse`. urzua's timeout is 3 s. Needs RFC-12 Phase 1.
 - **Phase 2:** `--person` and `ask` for decider findings, after RFC-12 Phase 3 builds the session
-  answer.
+  answer, urzua builds `diff.decider-required`, and urzua reads at a commit (open question a).
+  urzua's timeout drops to 1.5 s when its corpus cache ships.
 - **Phase 3:** the `input` part for the built-in adapters whose tools take content without a file,
-  each against a recorded run (RFC-2 §3), and opt-in `session` for them. Skipping urzua by path
-  (open question d).
+  each against a recorded run (RFC-2 §3), and opt-in `session` for them.
+
+## Decided so far
+
+urzua's answers of 2026-12-01 to this record's open questions (b) to (d), and part of (a):
+
+- **Entry point.** `urzua check --stdin-path <path>`, from 0.4.17, judges content on stdin, prints
+  JSON and writes nothing (§2).
+- **The decider finding.** `diff.decider-required`, with `logins` from the authority table at the
+  commit urzua runs at (§4). Not yet built; proposed to agent-cli-kit (§6).
+- **Latency.** urzua's p95 on one file is 1.93 s. Its timeout is 3 s until its corpus cache ships,
+  with 1.5 s the target (§3).
+- **Rules by path.** urzua reports nothing outside its record directories, so garita skips it for
+  paths outside the check's `globs` (§2).
 
 ## Open questions
 
-Each has a default that fails closed, which holds until it is answered. (a) to (d) wait on urzua.
+Each has a default that fails closed, which holds until it is answered. (b) to (d) are answered
+(Decided so far).
 
-- **(a) urzua's entry point.** How urzua judges a proposed file's content from stdin without
-  writing it, with its configuration, the previous version and linked records read at a given
-  commit, and with no discovery from the work tree. Default: none exists, so a session
-  check on urzua is `check-missing` and every path is `refuse`.
-- **(b) The decider finding.** Its exact shape: the group's id, whether it carries the members'
-  logins, and whether membership is static or computed. Default: a decider finding that garita
-  cannot resolve to members is `refuse`.
-- **(c) urzua's p95 on one file.** Whether it fits inside 1.5 s, with startup. Default: the 1.5 s
-  timeout stands, and a slower urzua is `refuse`.
-- **(d) Rules by path or by content.** Which urzua rules depend on a file's content and which on
-  its path alone, so garita can skip urzua when the path settles the answer. Default: urzua runs on
-  every path its globs match.
+- **(a) urzua at a commit.** How `urzua check --stdin-path` reads its configuration, authority, the
+  previous version and linked records at a given commit, with no discovery from the work tree, so
+  garita can run it at the merge base and at the tip. Default: it reads the work tree, and every
+  decider finding is `refuse` (§2).
 - **(e) Context from the work tree.** Whether a check also runs against the work tree, which catches
   problems with the session's own other edits at the cost of a third run. Default: it runs against
   each commit's tree plus the proposed paths and against the work tree plus the proposed paths, and
