@@ -166,19 +166,23 @@ checks:
   - **A mismatch is unreadable.** The class is unreadable when the tip declares `risk:` and the
     merge base does not, when either side cannot be read, when the merge base's class is missing
     from the tip's `classes`, or on a git error.
-  - **No merge base is unreadable.** With no merge base at `ci` or `merge` (a shallow clone, an
-    unrelated history, no base ref, or a `--base` that does not resolve), the class is unreadable
-    whatever the head declares, since the head is the change being judged. The change's own checks
-    become required only when the head declares `risk:`. A repository with no commit on any ref has
-    no policy, as none was ever committed. At `commit` with no `--base`, a change with no merge base
-    is judged by HEAD's policy, which a staged change cannot alter; `push` and `ci` judge it again.
+  - **No merge base is unreadable.** With no merge base, at any trigger except `commit` without
+    `--base` (a shallow clone, an unrelated history, no base ref, or a `--base` that does not
+    resolve), the class is unreadable whatever the head declares, since the head is the change
+    being judged. The change's own checks become required only when the head declares `risk:`. A
+    repository with no commit on any ref has no policy, as none was ever committed. At `commit` with
+    no `--base`, a change with no merge base is judged by HEAD's policy, which a staged change
+    cannot alter; `push` and `ci` judge it again.
   - **The caller names the real target branch.** The tip is whatever ref `--base` names, so a run
-    given any other ref is judged by that ref's policy, which the change's author may control. CI
-    passes the pull request's base ref.
+    given any other ref is judged by that ref's policy, which the change's author may control. A CI
+    integration must pass the pull request's target branch as `--base`; without it, the tip is the
+    first base candidate (RFC-1 §2), which may not be the target. RFC-1 §7's CI row does not pass
+    `--base` yet; that is left to a follow-up amendment of RFC-1.
 - **A broken policy on the target branch has a way back.** When the configuration at the merge base
   or the tip cannot be read or is invalid, the change has no class: the report says so (§6), a
-  person must approve it, and the run goes on with the change's own checks instead of answering `not-run` for
-  that reason alone. The change that repairs the policy can then merge, with a person's approval.
+  person must approve it, and the run goes on with the change's own checks instead of answering
+  `not-run` for that reason alone. The change that repairs the policy can then merge, with a
+  person's approval.
 - **A class needs a check to satisfy it.** A class that requires a system for which no check is
   declared is a configuration error: `not-run`, exit 2.
 - **A required check that gives no answer fails.** A check that a class requires and that crashed
@@ -308,12 +312,14 @@ proposed to agent-cli-kit.
 }
 ```
 
-- `risk` is `null` when the configuration declares no `risk` section, so a consumer can tell "no
-  policy" from "the lowest class".
+- `risk` is `null` when neither the merge base nor the target branch's tip declares a `risk`
+  section, or the repository has no commit at all, so a consumer can tell "no policy" from "the
+  lowest class". Amended 2026-12-01.
 - `source` says how the class was set: `matched` (a rule or a protected path matched),
   `default` (no touched path matched), or `base-unreadable` (the class is unreadable under §3: a
-  policy at the merge base or the tip could not be read, the two cannot be compared, or there is no
-  merge base; `class` is then `null` and `needs_person` is `true`; amended 2026-12-01).
+  policy at the merge base or the tip could not be read, the two cannot be compared, there is no
+  merge base, or git failed; `class` is then `null` and `needs_person` is `true`; amended
+  2026-12-01).
 - `matched_by` lists every touched path that set the class, with the pattern and the class it
   matched; a protected path's pattern is the built-in or `protected` entry. It is empty for
   `default`.
@@ -343,10 +349,10 @@ proposed to agent-cli-kit.
 - `enforced` is `false` when `enforce: false` (§3).
 
 **Reading the class alone.** `garita risk [--base <ref>]` matches the change against the policies
-at the merge base and the target branch's tip (§3) and prints the report with `risk` and no checks run. It reads git and the
-configuration and writes nothing, so `describe` declares it safe. Its base ref is chosen as
-`garita run`'s is (RFC-1 §2). It answers `pass` with the class, or `not-run` when there is no
-repository or no configuration, never a class it could not match.
+at the merge base and the target branch's tip (§3) and prints the report with `risk` and no checks
+run. It reads git and the configuration and writes nothing, so `describe` declares it safe. Its
+base ref is chosen as `garita run`'s is (RFC-1 §2). It answers `pass` with the class, or `not-run`
+when there is no repository or no configuration, never a class it could not match.
 
 ### 7. Relation to RFC-1 and to urzua
 
