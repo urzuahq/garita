@@ -79,6 +79,7 @@ struct Session<'a> {
     base: Option<Config>,
     /// Every path the class was matched on; a counted no-input skip selects none of them.
     touched: Vec<String>,
+    no_merge_base: bool,
     /// `core.autocrlf` read before any check ran, which `clean-tree` honours.
     autocrlf: Result<Option<String>, String>,
 }
@@ -120,6 +121,7 @@ impl<'a> Session<'a> {
             risk_findings: Vec::new(),
             base: None,
             touched: Vec::new(),
+            no_merge_base: false,
         })
     }
 
@@ -133,6 +135,7 @@ impl<'a> Session<'a> {
         self.risk_findings.extend(judged.findings);
         self.base = judged.base;
         self.touched = judged.touched;
+        self.no_merge_base = judged.no_merge_base;
         if let Some(error) = requires_error(&self.loaded.config, &self.request.version) {
             return self.finish(None, Ran::default(), Some(RunError::config(error)));
         }
@@ -176,9 +179,13 @@ impl<'a> Session<'a> {
 
     /// Whether the change's class requires `check` and enforces it: the merge base's required
     /// checks when its policy is readable, otherwise the change's own blocking checks; none
-    /// without a policy, or while the class is only observed.
+    /// without a policy, with no merge base and no `risk` in the change's config, or while the
+    /// class is only observed.
     fn requires(&self, check: &Check) -> bool {
         if self.risk.as_ref().is_none_or(|r| r.enforced == Some(false)) {
+            return false;
+        }
+        if self.no_merge_base && self.loaded.config.risk.is_none() {
             return false;
         }
         match self.checks().required_names() {

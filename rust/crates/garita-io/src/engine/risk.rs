@@ -74,6 +74,8 @@ pub(crate) struct Judged {
     pub base: Option<Config>,
     /// Every path the class was matched on, both sides of a rename and deleted paths among them.
     pub touched: Vec<String>,
+    /// Whether the class is unreadable for want of a merge base, rather than an unreadable policy.
+    pub no_merge_base: bool,
 }
 
 impl Judged {
@@ -84,6 +86,14 @@ impl Judged {
             findings: vec![run_finding(Severity::Info, "risk-unreadable", message)],
             base: None,
             touched: Vec::new(),
+            no_merge_base: false,
+        }
+    }
+
+    fn without_merge_base(why: &str) -> Self {
+        Self {
+            no_merge_base: true,
+            ..Self::unreadable(&format!("no merge base, so no policy to judge by: {why}"))
         }
     }
 
@@ -92,6 +102,7 @@ impl Judged {
         findings: Vec::new(),
         base: None,
         touched: Vec::new(),
+        no_merge_base: false,
     };
 }
 
@@ -105,9 +116,7 @@ pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool) -> Judged {
     let merge_base = match change_base(root, base, staged) {
         Ok(merge_base) => merge_base,
         Err(_) if git::has_commits(root).is_ok_and(|any| !any) => return Judged::NO_POLICY,
-        Err(why) => {
-            return Judged::unreadable(&format!("no merge base, so no policy to judge by: {why}"));
-        }
+        Err(why) => return Judged::without_merge_base(&why),
     };
     match at_merge_base(root, &merge_base, staged) {
         Ok(Some(AtBase {
@@ -120,6 +129,7 @@ pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool) -> Judged {
             findings,
             base: Some(base),
             touched,
+            no_merge_base: false,
         },
         Ok(None) => Judged::NO_POLICY,
         Err(why) => Judged::unreadable(&why),
