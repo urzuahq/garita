@@ -9,7 +9,11 @@ Author: beauwilliams
 
 > **Accepted, 2026-11-26.** The maintainer accepted this record as amended, in answer to "Accept
 > RFC-3 as amended, in full or in part": "Accept". Amended 2026-11-29 (decision 353), and decided
-> further that day (decisions 349, 350, 403, 411); see Decided so far.
+> further that day (decisions 349, 350, 403, 411); see Decided so far. Amended 2026-12-01 to record
+> shipped behaviour, for the maintainer to accept: the policy is read at the merge base and at the
+> target branch's tip, the stricter of the two judges a change, and a change with no merge base has
+> an unreadable class (§3, §6). The evidence is issues #85 and #87 and PRs #86 and #90; the draft in
+> PR #89 lists this amendment.
 
 ## Summary
 
@@ -141,14 +145,44 @@ checks:
   that set; nothing removes one.
 - **One policy.** The `risk` section of `.garita/config.yaml` is the only policy. No file in a
   subdirectory can add to it or ask for less.
-- **The policy is read from the merge base.** A change cannot lower its own class: the `risk` section
-  that judges a change is the one on the target branch, and so is the definition of every check a
-  class requires: its whole entry, and the top-level keys it inherits. Otherwise a change could keep its
-  class and replace the reviewer with a command that always passes.
-- **A broken policy on the target branch has a way back.** When the merge base's configuration
-  cannot be read or is invalid, the change has no class: the report says so (§6), a person must
-  approve it, and the run goes on with the change's own checks instead of answering `not-run` for
-  that reason alone. The change that repairs the policy can then merge, with a person's approval.
+- **The policy is read from the merge base and the target branch's tip.** A change cannot lower its
+  own class: the `risk` section that judges a change is the one on the target branch, and so is the
+  definition of every check a class requires: its whole entry, and the top-level keys it inherits.
+  Otherwise a change could keep its class and replace the reviewer with a command that always passes.
+  Amended 2026-12-01 to record shipped behaviour, for the maintainer to accept (issues #85 and #87,
+  PRs #86 and #90): a change's author picks its merge base by picking where to branch from, so the
+  merge base alone let a branch cut before `risk:` existed, or before a class was raised, escape
+  the policy. Five rules follow:
+  - **Two policies, the stricter wins.** The policy is read at the merge base and at the base ref's
+    tip, the commit the `--base` ref names as given (or the first base candidate RFC-1 §2 finds).
+    The stricter of the two judges the change: the class the tip's `classes` order ranks higher,
+    the merge base's on a tie; `needs_person` and `enforced` if either side says so; the larger
+    `approvals` and `requires`; `author_counts` only if both sides allow it; and the union of the
+    two sides' required checks.
+  - **The tip defines what it requires.** A check the tip requires runs the tip's definition, even
+    when the merge base requires it too; only a check that only the merge base requires keeps the
+    merge base's. Trigger settings come from the tip when it has a policy. When only the merge base
+    declares `risk:`, its policy applies.
+  - **A mismatch is unreadable.** The class is unreadable when the tip declares `risk:` and the
+    merge base does not, when either side cannot be read, when the merge base's class is missing
+    from the tip's `classes`, or on a git error.
+  - **No merge base is unreadable.** With no merge base, at any trigger except `commit` without
+    `--base` (a shallow clone, an unrelated history, no base ref, or a `--base` that does not
+    resolve), the class is unreadable whatever the head declares, since the head is the change
+    being judged. The change's own checks become required only when the head declares `risk:`. A
+    repository with no commit on any ref has no policy, as none was ever committed. At `commit` with
+    no `--base`, a change with no merge base is judged by HEAD's policy, which a staged change
+    cannot alter; `push` and `ci` judge it again.
+  - **The caller names the real target branch.** The tip is whatever ref `--base` names, so a run
+    given any other ref is judged by that ref's policy, which the change's author may control. A CI
+    integration must pass the pull request's target branch as `--base`; without it, the tip is the
+    first base candidate (RFC-1 §2), which may not be the target. RFC-1 §7's CI row does not pass
+    `--base` yet; that is left to a follow-up amendment of RFC-1.
+- **A broken policy on the target branch has a way back.** When the configuration at the merge base
+  or the tip cannot be read or is invalid, the change has no class: the report says so (§6), a
+  person must approve it, and the run goes on with the change's own checks instead of answering
+  `not-run` for that reason alone. The change that repairs the policy can then merge, with a
+  person's approval.
 - **A class needs a check to satisfy it.** A class that requires a system for which no check is
   declared is a configuration error: `not-run`, exit 2.
 - **A required check that gives no answer fails.** A check that a class requires and that crashed
@@ -165,9 +199,10 @@ checks:
   to "garita: should one empty package fail a required check that covers several packages?": "fail
   only when the whole check examined nothing" (decision 403). RFC-1 §3 makes the no-op an `error`
   when the class enforces it (decision 404).
-- **A `no-input` skip counts as met only when the merge base selects no files.** A required check
-  that was skipped with a `no-input` finding counts as met only when the merge base's own definition
-  of the check, with the trigger's scope it inherits (above), selected no files for the change. A
+- **A `no-input` skip counts as met only when the target branch's definition selects no files.** A
+  required check that was skipped with a `no-input` finding counts as met only when the definition
+  the run uses (above: the tip's for a check the tip requires, otherwise the merge base's; amended
+  2026-12-01), with the trigger's scope it inherits, selected no files for the change. A
   skip caused by the head's edits to the check never counts. Decided 2026-11-29, in answer to "garita:
   should a required check skipped for having no input count as met?": "yes, with the base-definition
   condition" (decision 350). Three edge cases follow, decided 2026-11-29, in answer to "garita: six
@@ -177,7 +212,7 @@ checks:
     not count as met: `{files}` lists added and modified files only, so such a change gives a check
     no input, and when the class's touched set holds such a path that the base definition would
     select, the skip leaves the requirement unmet.
-  - With an unreadable base policy there is no base definition, so no `no-input` skip counts as
+  - With an unreadable class there is no target branch definition, so no `no-input` skip counts as
     met. This fails closed.
   - A check without `{files}` has no counted `no-input` skip.
 - **Observe before enforcing.** With `enforce: false` the class is matched and reported in full, and
@@ -277,11 +312,14 @@ proposed to agent-cli-kit.
 }
 ```
 
-- `risk` is `null` when the configuration declares no `risk` section, so a consumer can tell "no
-  policy" from "the lowest class".
+- `risk` is `null` when neither the merge base nor the target branch's tip declares a `risk`
+  section, or the repository has no commit at all, so a consumer can tell "no policy" from "the
+  lowest class". Amended 2026-12-01.
 - `source` says how the class was set: `matched` (a rule or a protected path matched),
-  `default` (no touched path matched), or `base-unreadable` (the merge base's policy could not be
-  read; `class` is then `null` and `needs_person` is `true`).
+  `default` (no touched path matched), or `base-unreadable` (the class is unreadable under §3: a
+  policy at the merge base or the tip could not be read, the two cannot be compared, there is no
+  merge base, or git failed; `class` is then `null` and `needs_person` is `true`; amended
+  2026-12-01).
 - `matched_by` lists every touched path that set the class, with the pattern and the class it
   matched; a protected path's pattern is the built-in or `protected` entry. It is empty for
   `default`.
@@ -307,14 +345,14 @@ proposed to agent-cli-kit.
   RFC-3: met is null when a class requires no checks?": "yes, amend" (decision 353). It is computed
   from those checks alone and says nothing about approvals or about the class: a class that requires
   only system 0 and whose system 0 checks passed has `met` of `true` beside `approvals: 1`, and so
-  does a change whose class is `null` because the merge base's policy could not be read.
+  does a change whose class is `null` because it is unreadable (§3).
 - `enforced` is `false` when `enforce: false` (§3).
 
-**Reading the class alone.** `garita risk [--base <ref>]` matches the change against the merge
-base's policy and prints the report with `risk` and no checks run. It reads git and the
-configuration and writes nothing, so `describe` declares it safe. Its base ref is chosen as
-`garita run`'s is (RFC-1 §2). It answers `pass` with the class, or `not-run` when there is no
-repository or no configuration, never a class it could not match.
+**Reading the class alone.** `garita risk [--base <ref>]` matches the change against the policies
+at the merge base and the target branch's tip (§3) and prints the report with `risk` and no checks
+run. It reads git and the configuration and writes nothing, so `describe` declares it safe. Its
+base ref is chosen as `garita run`'s is (RFC-1 §2). It answers `pass` with the class, or `not-run`
+when there is no repository or no configuration, never a class it could not match.
 
 ### 7. Relation to RFC-1 and to urzua
 
