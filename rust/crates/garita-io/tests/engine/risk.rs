@@ -323,6 +323,53 @@ fn with_no_commit_at_all_there_is_no_policy() {
 }
 
 #[test]
+fn with_no_commit_at_all_a_declared_policy_is_none() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, POLICY));
+    repo.stage(&[".garita/config.yaml"]);
+    let out = repo.run();
+    assert_eq!(out.report.risk, Some(None));
+    assert!(
+        out.report
+            .findings
+            .iter()
+            .all(|f| f.rule != "risk-unreadable")
+    );
+}
+
+#[test]
+fn with_no_merge_base_and_no_policy_nothing_is_required() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, ""));
+    repo.commit_all("only");
+    let ran = repo.run_at(Trigger::Push).report.risk.unwrap().unwrap();
+    let read = garita_io::engine::risk(&repo.root(), "0.1.0", None)
+        .risk
+        .unwrap()
+        .unwrap();
+    for risk in [ran, read] {
+        assert!(risk.needs_person);
+        assert_eq!(risk.required, []);
+        assert_eq!((risk.reached, risk.met), (None, None));
+    }
+}
+
+#[test]
+fn with_no_merge_base_a_declared_policy_requires_its_checks() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, POLICY));
+    repo.commit_all("only");
+    let ran = repo.run_at(Trigger::Push).report.risk.unwrap().unwrap();
+    let read = garita_io::engine::risk(&repo.root(), "0.1.0", None)
+        .risk
+        .unwrap()
+        .unwrap();
+    assert_eq!(ran.required.len(), 1);
+    assert_eq!(ran.met, Some(true));
+    assert_eq!(read.required.len(), 1);
+}
+
+#[test]
 fn a_report_that_could_not_start_carries_no_risk() {
     let repo = Repo::new();
     repo.config("schema_version: 9\n");

@@ -41,13 +41,18 @@ pub(crate) fn read(dir: &Path, version: &str, base: Option<&str>) -> Report {
         return Report::not_run(context, RunError::config(error));
     }
     let judged = judge(&root, base, false);
+    let requires_none = judged.requires_none(&loaded.config);
     let mut findings = judged.findings;
     if let Some(base) = &judged.base {
         findings.extend(checks::from_base(&loaded.config, base, Trigger::Ci, |_| {
             true
         }));
     }
-    let required = required_at_ci(judged.base.as_ref().unwrap_or(&loaded.config));
+    let required = if requires_none {
+        Vec::new()
+    } else {
+        required_at_ci(judged.base.as_ref().unwrap_or(&loaded.config))
+    };
     let mut report = Report::from_run(context, Vec::new(), findings, None);
     report.risk = Some(judged.risk.map(|risk| risk.with_required(required)));
     report
@@ -97,6 +102,12 @@ impl Judged {
         }
     }
 
+    /// Whether no check is required: with no merge base, only a head that declares `risk` makes its
+    /// own blocking checks required.
+    pub fn requires_none(&self, head: &Config) -> bool {
+        self.no_merge_base && head.risk.is_none()
+    }
+
     const NO_POLICY: Judged = Judged {
         risk: None,
         findings: Vec::new(),
@@ -108,8 +119,9 @@ impl Judged {
 
 /// Matches the change against the policy at its merge base with `base` (chosen as the `changed`
 /// scope chooses it), then raises the class by that policy's `escalate` entries, so nothing in
-/// the head's config reaches either. `staged` judges the index rather than HEAD, against the merge base, or HEAD
-/// when there is no base ref, since a staged change cannot alter HEAD's policy. Without a merge base the class is
+/// the head's config reaches either. `staged` judges the index rather than HEAD, against the merge base, or
+/// against HEAD when no merge base is found and no `base` was given, since a staged change cannot alter HEAD's
+/// policy; `push` and `ci` judge the commits again. Otherwise, without a merge base the class is
 /// unreadable whatever the head declares, since the head is the change being judged; only a
 /// repository with no commit on any ref has no policy, as none was ever committed.
 pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool) -> Judged {

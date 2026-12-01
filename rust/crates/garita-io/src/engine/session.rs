@@ -79,7 +79,8 @@ struct Session<'a> {
     base: Option<Config>,
     /// Every path the class was matched on; a counted no-input skip selects none of them.
     touched: Vec<String>,
-    no_merge_base: bool,
+    /// No check is required: no merge base, and no `risk` in the change's config.
+    requires_none: bool,
     /// `core.autocrlf` read before any check ran, which `clean-tree` honours.
     autocrlf: Result<Option<String>, String>,
 }
@@ -121,7 +122,7 @@ impl<'a> Session<'a> {
             risk_findings: Vec::new(),
             base: None,
             touched: Vec::new(),
-            no_merge_base: false,
+            requires_none: false,
         })
     }
 
@@ -131,11 +132,11 @@ impl<'a> Session<'a> {
             self.request.base.as_deref(),
             self.request.trigger == Trigger::Commit,
         );
+        self.requires_none = judged.requires_none(&self.loaded.config);
         self.risk = judged.risk;
         self.risk_findings.extend(judged.findings);
         self.base = judged.base;
         self.touched = judged.touched;
-        self.no_merge_base = judged.no_merge_base;
         if let Some(error) = requires_error(&self.loaded.config, &self.request.version) {
             return self.finish(None, Ran::default(), Some(RunError::config(error)));
         }
@@ -185,7 +186,7 @@ impl<'a> Session<'a> {
         if self.risk.as_ref().is_none_or(|r| r.enforced == Some(false)) {
             return false;
         }
-        if self.no_merge_base && self.loaded.config.risk.is_none() {
+        if self.requires_none {
             return false;
         }
         match self.checks().required_names() {
@@ -587,13 +588,17 @@ impl<'a> Session<'a> {
         if report.status == RunStatus::Fail && !budget_skipped.is_empty() {
             report.set_next(budget_next(trigger, &report.checks, &budget_skipped));
         }
-        let required = required(
-            &self.checks(),
-            scope,
-            &self.touched,
-            &report.checks,
-            &report.findings,
-        );
+        let required = if self.requires_none {
+            Vec::new()
+        } else {
+            required(
+                &self.checks(),
+                scope,
+                &self.touched,
+                &report.checks,
+                &report.findings,
+            )
+        };
         let risk = self.risk.clone().map(|risk| risk.with_required(required));
         report.findings.extend(risk.as_ref().and_then(missed));
         report.risk = Some(risk);
