@@ -9,13 +9,13 @@ Blocked-on: maintainer decision 581 (how RFC-10 continues after the NO-GO spike)
 
 ## What
 
-Rework garita-core so the Kani proofs RFC-10 describes can finish: a byte-based, allocation-free glob matcher (PR-A), an index-only `class_of` core (PR-B), and harness iii (PR-C). Realizes `docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md`, Phase 1.
+Rework garita-core so the Kani proofs RFC-10 describes can finish: a byte-based, allocation-free glob matcher and an index-only `class_of` core for harnesses (i) and (ii) in RFC-10's Phase 1, then harness (iii) in its Phase 2. Realizes `docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md`.
 
 ## Why
 
 Maintainer decision 446 chose "refactor for the prover". Kani 0.68's heap model cannot finish proofs over `Vec` and `String`: a concrete match took 42 s.
 
-The go/no-go spike on 2026-12-01 was NO-GO. The byte matcher matched the current one on 2M random pairs, and concrete proofs fell to about 1 s. But symbolic inputs at pattern ≤ 3 bytes by path ≤ 3 bytes did not finish in 590 s, because CBMC's loop unrolling was the cost, not the heap. The refactor alone does not deliver the proofs, so the path needs a new decision.
+The go/no-go spike on 2026-12-01, reported to the maintainer with decision 581, was NO-GO. The byte matcher matched the current one on 2M random pairs, and concrete proofs fell to about 1 s. But symbolic inputs at pattern ≤ 3 bytes by path ≤ 3 bytes did not finish in 590 s, because CBMC's loop unrolling was the cost, not the heap. The refactor alone does not deliver the proofs, so the path needs a new decision.
 
 ## Done means
 
