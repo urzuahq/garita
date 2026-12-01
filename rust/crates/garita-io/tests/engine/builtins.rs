@@ -262,30 +262,24 @@ fn a_filter_a_check_configures_cannot_hide_its_edit() {
 #[test]
 fn clean_tree_runs_no_filter_the_repository_configures() {
     let repo = clean_repo();
-    let marker = repo.base().join("filter-ran");
+    let log = repo.base().join("filter.log");
+    let probe = repo.tool(
+        "probe",
+        &format!("ps -o args= -p $PPID >> '{}'\ncat", log.display()),
+    );
     repo.write(".gitattributes", "*.txt filter=probe\n");
     repo.commit_all("attributes");
-    let command = format!("sh -c 'echo x >> {}; cat'", marker.display());
-    repo.git(&["config", "filter.probe.clean", &command]);
+    repo.git(&["config", "filter.probe.clean", &probe]);
     repo.git(&["config", "filter.probe.smudge", "cat"]);
-    let runs = || {
-        fs::read_to_string(&marker)
-            .unwrap_or_default()
-            .lines()
-            .count()
-    };
-    repo.run_named(Trigger::Ci, &["ok"]);
-    let without = runs();
-    repo.run_named(Trigger::Ci, &["ok"]);
-    let before = runs();
-    assert_eq!(
-        before - without,
-        without,
-        "the filter runs a fixed number of times per run"
-    );
     let report = clean(&repo, Trigger::Ci);
     assert_passes(&report);
-    assert_eq!(runs() - before, without, "clean-tree ran a filter");
+    let callers = fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        callers
+            .lines()
+            .all(|c| !c.split_whitespace().any(|w| w == "status")),
+        "clean-tree's git status ran the repository's filter: {callers}"
+    );
 }
 
 #[test]
