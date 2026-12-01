@@ -127,7 +127,9 @@ type Changed = (Vec<PathBuf>, String, Option<Finding>);
 /// The changed files, the base they were measured against and any note about it, or why
 /// there are none.
 fn changed(root: &Path, base: Option<&str>) -> Result<Result<Changed, String>, GitError> {
-    let (name, merge_base) = match merge_base(root, base)? {
+    let BaseRef {
+        name, merge_base, ..
+    } = match merge_base(root, base)? {
         Ok(found) => found,
         Err(why) => return Ok(Err(why)),
     };
@@ -143,15 +145,32 @@ fn changed(root: &Path, base: Option<&str>) -> Result<Result<Changed, String>, G
     Ok(Ok((files, name, note)))
 }
 
+/// A base ref as found: its name, the commit it named and that commit's merge base with HEAD.
+pub(crate) struct BaseRef {
+    pub name: String,
+    pub tip: ObjectId,
+    pub merge_base: ObjectId,
+}
+
+impl BaseRef {
+    fn new(name: &str, (tip, merge_base): (ObjectId, ObjectId)) -> Self {
+        Self {
+            name: name.to_string(),
+            tip,
+            merge_base,
+        }
+    }
+}
+
 /// The base ref the `changed` scope measures against and its merge base with HEAD, or why
 /// there is none: `base` when given, else the first usable candidate.
 pub(crate) fn merge_base(
     root: &Path,
     base: Option<&str>,
-) -> Result<Result<(String, ObjectId), String>, GitError> {
+) -> Result<Result<BaseRef, String>, GitError> {
     if let Some(base) = base {
-        return match git::merge_base(root, base) {
-            Ok(merge_base) => Ok(Ok((base.to_string(), merge_base))),
+        return match git::tip_and_merge_base(root, base) {
+            Ok(found) => Ok(Ok(BaseRef::new(base, found))),
             Err(
                 e @ (GitError::RefNotFound(_) | GitError::Shallow(_) | GitError::NoMergeBase(_)),
             ) => Ok(Err(e.to_string())),
@@ -166,8 +185,8 @@ pub(crate) fn merge_base(
             passed_over.push(candidate);
             continue;
         }
-        match git::merge_base(root, candidate) {
-            Ok(merge_base) => return Ok(Ok((candidate.to_string(), merge_base))),
+        match git::tip_and_merge_base(root, candidate) {
+            Ok(found) => return Ok(Ok(BaseRef::new(candidate, found))),
             Err(GitError::RefNotFound(_)) => {}
             Err(e @ (GitError::Shallow(_) | GitError::NoMergeBase(_))) => {
                 return Ok(Err(e.to_string()));

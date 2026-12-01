@@ -704,3 +704,37 @@ fn with_no_merge_base_a_declared_policy_makes_a_no_op_fail() {
     assert_eq!(out.report.status, RunStatus::Fail);
     assert_eq!(out.exit_code(), 1);
 }
+
+/// `lint_repo` with no `risk`, branched to `feature`; `main` then declares `RISK`.
+fn cut_before_risk_lint() -> Repo {
+    let repo = lint_repo("oxlint@1.94.0/no-files-matched-allowed-json", "");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("docs/a.md", "x\n");
+    repo.commit_all("change");
+    repo.git(&["switch", "-q", "main"]);
+    let config = std::fs::read_to_string(repo.root().join(".garita/config.yaml")).unwrap();
+    repo.config(&format!("{config}{RISK}"));
+    repo.commit_all("tip");
+    repo.git(&["switch", "-q", "feature"]);
+    repo
+}
+
+#[test]
+fn a_branch_cut_before_the_policy_makes_a_no_op_fail() {
+    let out = cut_before_risk_lint().run_at(Trigger::Ci);
+    let risk = out.report.risk.clone().unwrap().unwrap();
+    assert_eq!(risk.class, None);
+    assert!(risk.needs_person);
+    assert_eq!(out.report.status, RunStatus::Fail);
+    assert_eq!(out.exit_code(), 1);
+}
+
+#[test]
+fn at_merge_a_branch_cut_before_the_policy_needs_a_person() {
+    let out = cut_before_risk_lint().run_at(Trigger::Merge);
+    let risk = out.report.risk.clone().unwrap().unwrap();
+    assert_eq!(risk.class, None);
+    assert!(risk.needs_person);
+    assert!(run_rules(&out.report).contains(&"risk-unreadable"));
+}
