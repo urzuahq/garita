@@ -25,9 +25,7 @@ impl How {
             How::Deleted => "is deleted from the working tree".into(),
             How::TypeChanged => "changed type in the working tree".into(),
             How::Untracked => "is untracked and not ignored".into(),
-            How::IgnoredControl => {
-                "is an ignore or attributes file the tree does not hold, and ignores itself".into()
-            }
+            How::IgnoredControl => "is a `.gitignore` or `.gitattributes` the tree does not hold, which git reads to decide what to ignore; git ignores this file itself, so it would otherwise go unreported".into(),
             How::Other(code) => format!(
                 "differs from the tree (git status `{}`)",
                 char::from(code).escape_default()
@@ -43,13 +41,15 @@ pub struct Unclean {
     pub how: How,
 }
 
-/// The paths `git status --porcelain=v1 -z` reports as differing between the index and the
-/// working files, when the index holds the tree being judged; the index-against-HEAD column is
-/// not read. Output that is not porcelain is an error, never an empty list.
-pub fn unclean(status: &[u8]) -> Result<Vec<Unclean>, String> {
-    let mut records = status.split(|b| *b == 0);
+/// One record of `git status --porcelain=v1 -z`: its two status letters and its path.
+type Record<'a> = (u8, u8, &'a [u8]);
+
+/// Each record of `git status --porcelain=v1 -z`, with a rename's source consumed. Output that
+/// is not porcelain is an error.
+fn records(status: &[u8]) -> Result<Vec<Record<'_>>, String> {
+    let mut fields = status.split(|b| *b == 0);
     let mut found = Vec::new();
-    while let Some(record) = records.next() {
+    while let Some(record) = fields.next() {
         if record.is_empty() {
             continue;
         }
@@ -64,9 +64,28 @@ pub fn unclean(status: &[u8]) -> Result<Vec<Unclean>, String> {
                 String::from_utf8_lossy(record)
             ));
         };
-        if matches!(x, b'R' | b'C') && records.next().is_none() {
+        if matches!(x, b'R' | b'C') && fields.next().is_none() {
             return Err("git status named a rename without its source".into());
         }
+        found.push((x, y, path));
+    }
+    Ok(found)
+}
+
+/// Every path `git status --porcelain=v1 -z` lists, clean or not, ignored ones included.
+pub fn listed(status: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    Ok(records(status)?
+        .into_iter()
+        .map(|(_, _, path)| path.to_vec())
+        .collect())
+}
+
+/// The paths `git status --porcelain=v1 -z` reports as differing between the index and the
+/// working files, when the index holds the tree being judged; the index-against-HEAD column is
+/// not read. Output that is not porcelain is an error, never an empty list.
+pub fn unclean(status: &[u8]) -> Result<Vec<Unclean>, String> {
+    let mut found = Vec::new();
+    for (_, y, path) in records(status)? {
         let how = match y {
             b' ' => continue,
             b'!' if is_control(path) => How::IgnoredControl,
@@ -86,13 +105,19 @@ pub fn unclean(status: &[u8]) -> Result<Vec<Unclean>, String> {
 }
 
 /// The oldest git whose `GIT_ATTR_SOURCE` lets the tree alone decide the attributes.
-const OLDEST: (u32, u32) = (2, 40);
+const OLDEST: (u32, u32) = (2, 41);
 
-/// Whether a working path is a `.gitignore` or `.gitattributes`, which change what git reads.
-fn is_control(path: &[u8]) -> bool {
+/// Whether a working path is a `.gitignore` or `.gitattributes` in any ASCII case, since a
+/// filesystem that folds case hands git one when it opens the other.
+pub fn is_control(path: &[u8]) -> bool {
     let name = path.rsplit(|b| *b == b'/').next().unwrap_or(path);
-    name == b".gitignore" || name == b".gitattributes"
+    CONTROL
+        .iter()
+        .any(|c| name.eq_ignore_ascii_case(c.as_bytes()))
 }
+
+/// The files in a directory that decide what git ignores there and how it reads its files.
+pub const CONTROL: [&str; 2] = [".gitignore", ".gitattributes"];
 
 /// `Ok` when `git --version` printed a git that can judge a clean tree, else why not.
 pub fn git_supported(version: &str) -> Result<(), String> {

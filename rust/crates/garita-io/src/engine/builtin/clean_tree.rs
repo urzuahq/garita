@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use garita_core::adapter::ToolFinding;
-use garita_core::clean_tree::{DIRTY, Unclean, git_supported, unclean};
+use garita_core::clean_tree::{self, CONTROL, DIRTY, Unclean, git_supported, listed, unclean};
 use garita_core::report::{RunError, Severity, rerun_argv};
 
 use super::{Found, Job, Stop};
@@ -147,7 +147,18 @@ fn judge(tree: &Tree, how: &How<'_>, out: &mut Judged) -> Result<(), Stop> {
     let status = git
         .status(exclude, deadline)
         .map_err(|e| Stop::git(e, "read the working tree"))?;
-    let dirty = unclean(&status).map_err(RunError::environment)?;
+    let mut dirty = unclean(&status).map_err(RunError::environment)?;
+    let listed = listed(&status).map_err(RunError::environment)?;
+    let dirs = read_dirs(&entries, &listed);
+    let held: BTreeSet<&[u8]> = entries.iter().map(|e| e.path.as_slice()).collect();
+    for path in unheld_controls(&tree.worktree, &dirs, &held)? {
+        if !dirty.iter().any(|u| u.path == path) {
+            dirty.push(Unclean {
+                path,
+                how: clean_tree::How::IgnoredControl,
+            });
+        }
+    }
     if dirty.is_empty() {
         let paths: Vec<&[u8]> = entries.iter().map(|e| e.path.as_slice()).collect();
         kept_as_named(&tree.worktree, &paths).map_err(|e| prefixed(e, &tree.prefix))?;
@@ -168,6 +179,60 @@ fn judge(tree: &Tree, how: &How<'_>, out: &mut Judged) -> Result<(), Stop> {
         judge(&sub, how, out)?;
     }
     Ok(())
+}
+
+/// The directories git reads a `.gitignore` in: the root, every directory the tree holds a
+/// path under, and the parent of every path status listed.
+fn read_dirs(entries: &[git::TreeEntry], listed: &[Vec<u8>]) -> BTreeSet<Vec<u8>> {
+    let mut dirs: BTreeSet<Vec<u8>> = [Vec::new()].into();
+    let paths = entries
+        .iter()
+        .map(|e| e.path.as_slice())
+        .chain(listed.iter().map(|p| p.strip_suffix(b"/").unwrap_or(p)));
+    for path in paths {
+        for (i, _) in path.iter().enumerate().filter(|(_, b)| **b == b'/') {
+            dirs.insert(path.get(..i).unwrap_or_default().to_vec());
+        }
+    }
+    dirs
+}
+
+/// Each `.gitignore` or `.gitattributes` that git would open in one of `dirs` and that the
+/// tree does not hold under that exact path. The lookup goes through the filesystem, as git's
+/// does, so a name the filesystem folds onto it, in case or otherwise, is found too.
+fn unheld_controls(
+    worktree: &Path,
+    dirs: &BTreeSet<Vec<u8>>,
+    held: &BTreeSet<&[u8]>,
+) -> Result<Vec<Vec<u8>>, RunError> {
+    let mut found = Vec::new();
+    for dir in dirs {
+        for name in CONTROL {
+            let path = if dir.is_empty() {
+                name.as_bytes().to_vec()
+            } else {
+                [dir.as_slice(), b"/", name.as_bytes()].concat()
+            };
+            if held.contains(path.as_slice()) {
+                continue;
+            }
+            match fs::symlink_metadata(under(worktree, &path)?) {
+                Ok(_) => found.push(path),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) => {}
+                Err(e) => {
+                    return Err(RunError::environment(format!(
+                        "could not look for `{}` in the working tree: {e}",
+                        shown(&path)
+                    )));
+                }
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// `not-run` when the tree sends any file through Git LFS, whose filter garita does not run,
