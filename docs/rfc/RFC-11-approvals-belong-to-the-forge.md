@@ -108,7 +108,8 @@ bypass actors the repository names as people, typed as the rulesets API types th
 matched by its type alone. It applies only to the ruleset that requires `garita/needs-person`
 (§6). An empty or missing list accepts no bypass. A team's bypass may reach members of its child
 teams, so the listed teams' child teams must hold people too; `doctor` does not check this. It is
-new beyond decision 643, so it is the maintainer's to confirm.
+new beyond decision 643, so it is the maintainer's to confirm. Phase 1 adds it: the `risk` section
+rejects unknown keys today, so a policy that sets it earlier is unreadable, which fails closed.
 
 **What it requires,** for the classes that need a person:
 
@@ -198,27 +199,29 @@ garita does not try to close these.
 ### 6. Needs with no static path
 
 Some changes need a person for reasons no CODEOWNERS line expresses: an escalation for weakened
-tests (RFC-7), a class garita cannot read, a change with no merge base, and a change whose class
-needs a person only through the old path of a file it renames or deletes, since whether the forge
-asks that path's owners is not settled. For these garita posts a required status,
-`garita/needs-person`. While open question 1 is open, it fails whenever such a
-need exists, whatever `enforce` says. Only a ruleset bypass held by a team listed in `risk.people`
-clears it. A bypass covers a whole ruleset, so the ruleset requiring the status holds no other
-rule, and the review rules in §3 have no bypass at all.
+tests (RFC-7), a class garita cannot read, a change with no merge base, a change whose class needs a
+person only through the old path of a file it renames or deletes, since whether the forge asks that
+path's owners is not settled, and a change whose class needs a person under the merge base's policy
+but not under the target tip's, since `doctor` checks coverage against the tip only. For these
+garita posts a required status, `garita/needs-person`. While open question 1 is open, it fails
+whenever such a need exists, whatever `enforce` says. Only a ruleset bypass held by a team listed in
+`risk.people` clears it. A bypass covers a whole ruleset, so the ruleset requiring the status holds
+no other rule, and the review rules in §3 have no bypass at all.
 
 **Who can post it.** A status is only as strong as the credentials that can post it:
 
 - It is pinned to an App other than GitHub Actions. Pinned to integration 15368, any branch's
   `on: push` workflow with `statuses: write` can post success to another pull request's head.
 - The App's key lives only in an environment whose deployment-branch policy allows only the target
-  branch, or outside Actions. A key kept as a repository secret is readable by any workflow a
-  branch adds. `doctor` reads `GET /repos/{o}/{r}/environments/{env}` and
+  branch, or outside Actions. A key kept as a repository secret is readable by any workflow a branch
+  adds. `doctor` reads `GET /repos/{o}/{r}/environments/{env}` and
   `GET /repos/{o}/{r}/environments/{env}/deployment-branch-policies`, and requires a non-null
   `deployment_branch_policy` with `protected_branches: false` and `custom_branch_policies: true`,
   and exactly one policy, of type `branch`, naming the target branch with no glob.
-- The job that posts it runs no code from the head: it reads the change's paths and the target
-  tip's policy. It takes the base and target branch from its own configuration, never from the
-  triggering run's payload (`head_branch`, `pull_requests`).
+- The job that posts it runs no code from the head: it reads the change's paths from git, not from
+  the pull request files API, which stops at 3000 files, and the target tip's policy. It takes the
+  base and target branch from its own configuration, never from the triggering run's payload
+  (`head_branch`, `pull_requests`).
 - A commit status belongs to a commit, not a pull request, so the job judges a commit against the
   target branch only. A commit proposed into two branches is judged for one.
 
@@ -276,8 +279,8 @@ not fill a forge review seat either. On a code-owned path a forge review is stil
 5. **Verifying who posts `garita/needs-person`.** How `doctor` learns which environment holds the
    posting App's key, and how it can verify a key kept outside Actions, a posting job that runs no
    head code and takes nothing from the triggering payload, and whether a `workflow_run` job passes
-   the environment's branch policy. Until it is answered, §6's default holds:
-   `doctor/status-unpinned` at `error`, and Phase 1 is not done.
+   the environment's branch policy. One App and one poster per target branch is assumed. Until it is
+   answered, §6's default holds: `doctor/status-unpinned` at `error`, and Phase 1 is not done.
 
 ## Non-goals
 
