@@ -25,6 +25,8 @@ workflow wrote.
 - **RFC-3 §3, "A broken policy on the target branch has a way back".** "A person must approve it"
   becomes: the `garita/needs-person` status fails, and only a ruleset bypass held by a team listed
   in `risk.people` clears it (§6).
+- **RFC-3 §3, "Observe before enforcing".** "its requirements decide nothing" holds for every
+  requirement but one: `garita/needs-person` fails under `enforce: false` too (§6).
 - **RFC-3 §3, `author_counts`.** It is reported only. garita does not apply it; the forge's own
   exclusions apply instead: GitHub never counts the opener's approval, and last-push approval
   excludes the last pusher (§5).
@@ -44,7 +46,9 @@ workflow wrote.
   that needs a person fails `garita/needs-person` whenever it exists (§6).
 - **RFC-9 §1 and References.** RFC-9's mentions of "RFC-5" point to the approvals record that was
   never merged (#83), which this record replaces. §1's note that under that draft a missing
-  approval would be information no longer applies: garita reports no missing approval.
+  approval would be information no longer applies: garita reports no missing approval. §1's
+  "Nothing blocks on the class" gains the same exception as RFC-3 §3: `garita/needs-person` fails
+  under `enforce: false` (§6).
 
 ## Motivation
 
@@ -81,24 +85,31 @@ whether one approved.
 ### 3. `garita doctor` checks the forge enforces it
 
 **What it judges.** `doctor` reads the `risk` section at the target branch's tip, not the working
-tree. The target branch is the configured base, or the forge's default branch when none is
-configured. `doctor` always checks the default branch as well, and reports a configured base that
-differs from it as `doctor/base-not-default`. A class "needs a person" when its `approvals` is 1 or
-more.
+tree. The target branch is the base a run would use: `--base`, else the first of `origin/HEAD`,
+`origin/main`, `origin/master`, `main` and `master` that resolves (RFC-1 §2). `doctor` always
+checks the forge's default branch as well, and reports a base that names another branch as
+`doctor/base-not-default`, a `warning`. Pull requests into any other branch are not judged. A class
+"needs a person" when its `approvals` is 1 or more.
 
 **What it reads.** The rules that apply to the branch, from
 `GET /repos/{o}/{r}/rules/branches/{branch}`; then each `ruleset_id` they name, from
 `GET /repos/{o}/{r}/rulesets/{id}`, or `GET /orgs/{org}/rulesets/{id}` for an organization
-ruleset; and the branch's protection. Only rulesets whose `enforcement` is `active` count; a rule
-found only in an `evaluate` or `disabled` ruleset is `doctor/ruleset-not-active`. A readable
-ruleset response without `bypass_actors` or `enforcement`, which the API omits for a token without
-admin access, is `doctor/rulesets-unreadable`.
+ruleset. Only rulesets whose `enforcement` is `active` count. Since the branch endpoint may list
+active rules only, inactive ones come from `GET /repos/{o}/{r}/rulesets?includes_parents=true`: a
+rule found only in an `evaluate` or `disabled` ruleset is `doctor/ruleset-not-active`. Branch
+protection is read after `GET /repos/{o}/{r}/branches/{branch}`; a protection 404 that its
+`protected` field does not explain is unreadable. Each of these is `doctor/rulesets-unreadable`: a
+readable ruleset without `bypass_actors` or `enforcement`, which the API omits for a token without
+admin access; a `ruleset_source_type` other than `Repository` or `Organization`; and an
+unexplained 404.
 
-**`risk.people`.** A configuration key (RFC-1 §3) in the `risk` section, read from the target tip.
-It lists the bypass actors the repository names as people, typed as the rulesets API types them,
-`{actor_type, actor_id}`, and limited to `Team` and `OrganizationAdmin`. An empty or missing list
-accepts no bypass, so every bypass is a finding. It is new beyond decision 643, so it is the
-maintainer's to confirm.
+**`risk.people`.** A key in the `risk` section (RFC-3 §3), read from the target tip. It lists the
+bypass actors the repository names as people, typed as the rulesets API types them,
+`{actor_type, actor_id}`, and limited to `Team` and `OrganizationAdmin`. `OrganizationAdmin` is
+matched by its type alone. It applies only to the ruleset that requires `garita/needs-person`
+(§6). An empty or missing list accepts no bypass. A team's bypass may reach members of its child
+teams, so the listed teams' child teams must hold people too; `doctor` does not check this. It is
+new beyond decision 643, so it is the maintainer's to confirm.
 
 **What it requires,** for the classes that need a person:
 
@@ -109,21 +120,31 @@ maintainer's to confirm.
 | dismissal of stale reviews on push | `doctor/review-stale-kept` |
 | approval of the most recent push | `doctor/review-last-push-not-required` |
 | for every class with `approvals` of 2 or more, per-path `required_reviewers` naming a team with that minimum (§4) | `doctor/review-count-low`, always `error` |
-| no bypass on the rules above or on any ruleset that requires a garita status: every bypass actor is in `risk.people`, never a `RepositoryRole`, `Integration` or `DeployKey`; branch protection's `bypass_pull_request_allowances` empty or holding only teams in `risk.people`; `enforce_admins` on | `doctor/review-bypassable` |
-| an active ruleset or branch protection requiring `garita/needs-person` | `doctor/needs-person-not-required` |
+| no bypass at all on the rules above, on the rules below, or on any ruleset that requires a garita status, except §6's: no bypass actor, `bypass_pull_request_allowances` empty, `enforce_admins` on | `doctor/review-bypassable` |
+| branch deletion and force pushes blocked: the `deletion` and `non_fast_forward` rules, or `allow_deletions` and `allow_force_pushes` false | `doctor/branch-rewritable` |
+| an active ruleset or branch protection requiring `garita/needs-person`; the ruleset that requires it holds no other rule, and its bypass actors are all in `risk.people` | `doctor/needs-person-not-required` |
 | CODEOWNERS covering every path of every such class (below) | `doctor/codeowners-gap` |
 | no CODEOWNERS line the forge ignores | `doctor/codeowners-ignored` |
-| the active CODEOWNERS file owned, and in a class that needs a person | `doctor/codeowners-unprotected` |
+| all three CODEOWNERS locations (`.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`) owned in the active file and in a class that needs a person, whether or not each file exists | `doctor/codeowners-unprotected` |
 | every required garita status pinned to an App whose credentials agents don't hold (a ruleset's `integration_id`, or `app_id` in branch protection), never GitHub Actions (integration 15368), with its key as §6 says | `doctor/status-unpinned`, always `error` |
 | Actions not allowed to approve pull requests (`can_approve_pull_request_reviews` false, from `GET /repos/{o}/{r}/actions/permissions/workflow`) | `doctor/actions-can-approve` |
+| no App installation but the pinned status App holds `administration` or `organization_administration` write (from `GET /orgs/{org}/installations`) | `doctor/rules-editable-by-app`, always `error` |
 
 It also reports an owned path that no class needing a person matches, as `doctor/codeowners-drift`.
 These finding ids are garita's extended contract (RFC-1 §5), not the shared contract.
 
-**Coverage.** `doctor` evaluates CODEOWNERS the way GitHub does (the last matching line wins, and a
-matching line with no owners removes ownership) against every tracked file at the target tip, and
-against each class's patterns taken as literal paths. A path that a class needing a person matches
-and that ends with no owner is a gap. A pattern `doctor` cannot decide is a gap. When the `default`
+**Rules that can be edited.** `doctor` sees the rules at one moment. An App that can write
+administration settings can add a bypass, disable a ruleset or widen an environment, merge, and
+put them back. `doctor/rules-editable-by-app` reports such an installation. When the installations
+cannot be read, that is `doctor/rulesets-unreadable`. Organization rulesets, which a repository's
+administration permission cannot change, are preferred over repository rulesets.
+
+**Coverage.** Coverage is decided by patterns, not by the files that exist today, so a path added
+later is covered too. CODEOWNERS is read the way GitHub reads it: the last matching line wins, and a
+matching line with no owners removes ownership. For each pattern of a class that needs a person,
+an owned line must cover it, and no later line must take any path it may match: a later line with
+no owners, or with other owners, is a gap unless it is provably disjoint from the class pattern,
+for example by a literal prefix. A pattern `doctor` cannot decide is a gap. When the `default`
 class needs a person, CODEOWNERS must have a `*` line with an owner. Lines that
 `GET /repos/{o}/{r}/codeowners/errors?ref=<target>` returns are treated as absent.
 
@@ -164,10 +185,13 @@ garita does not try to close these.
 ### 6. Needs with no static path
 
 Some changes need a person for reasons no CODEOWNERS line expresses: an escalation for weakened
-tests (RFC-7), a class garita cannot read, and a change with no merge base. For these garita posts a
-required status, `garita/needs-person`. While open question 1 is open, it fails whenever such a
+tests (RFC-7), a class garita cannot read, a change with no merge base, and a change whose class
+needs a person only through the old path of a file it renames or deletes, since whether the forge
+asks that path's owners is not settled. For these garita posts a required status,
+`garita/needs-person`. While open question 1 is open, it fails whenever such a
 need exists, whatever `enforce` says. Only a ruleset bypass held by a team listed in `risk.people`
-clears it; that bypass sits on the ruleset requiring the status, not on the review rules in §3.
+clears it. A bypass covers a whole ruleset, so the ruleset requiring the status holds no other
+rule, and the review rules in §3 have no bypass at all.
 
 **Who can post it.** A status is only as strong as the credentials that can post it:
 
@@ -175,17 +199,24 @@ clears it; that bypass sits on the ruleset requiring the status, not on the revi
   `on: push` workflow with `statuses: write` can post success to another pull request's head.
 - The App's key lives only in an environment whose deployment-branch policy allows only the target
   branch, or outside Actions. A key kept as a repository secret is readable by any workflow a
-  branch adds. `doctor` checks the environment's policy through
-  `GET /repos/{o}/{r}/environments/{env}`.
+  branch adds. `doctor` reads `GET /repos/{o}/{r}/environments/{env}` and
+  `GET /repos/{o}/{r}/environments/{env}/deployment-branch-policies`, and requires
+  `protected_branches: false` and exactly one policy, of type `branch`, naming the target branch
+  with no glob.
 - The job that posts it runs no code from the head: it reads the change's paths and the target
   tip's policy.
+- A commit status belongs to a commit, not a pull request, so the job judges a commit against the
+  target branch only. A commit proposed into two branches is judged for one.
 
 `doctor` cannot verify a key kept outside Actions, or that the job runs no head code (open
-question 5). Until that is answered, `doctor/status-unpinned` is an `error` whenever any of the
-three cannot be verified.
+question 5). Until that is answered, `doctor/status-unpinned` is an `error` whenever any of these
+cannot be verified, whatever `enforce` says. So until open question 5 is answered `doctor` is never
+clean on any repository, one in observe mode included, and Phase 1 is not done.
 
 **Merge queues.** The status must also be posted on the queue's `merge_group` commit (RFC-1 §7).
-When it is not, the queue blocks, which fails closed.
+That commit's branch, `gh-readonly-queue/...`, is not one the environment allows, so the status is
+posted from a `workflow_run` workflow that runs on the target branch, or from outside Actions. When
+neither posts it, the queue blocks, which fails closed.
 
 ### 7. `garita merge`
 
@@ -203,7 +234,8 @@ not fill a forge review seat either. On a code-owned path a forge review is stil
 ## Phases
 
 - **Phase 1:** #87's stricter-of-two rule (PR #90); §3's checks in `garita doctor`; §6's
-  `garita/needs-person` status in its fail-closed form.
+  `garita/needs-person` status in its fail-closed form. It is not done until open question 5 is
+  answered.
 - **Phase 2:** whatever open question 1 decides.
 
 ## Open questions
@@ -219,13 +251,15 @@ not fill a forge review seat either. On a code-owned path a forge review is stil
    available on the plans of all five of the organization's repositories.
 3. **CODEOWNERS in the protected set.** Whether `CODEOWNERS`, `.github/CODEOWNERS` and
    `docs/CODEOWNERS` join the built-in protected set (RFC-3 §3, RFC-9 §2), which this record
-   prefers over `doctor/codeowners-unprotected` alone. It changes a decision RFC-9 records, so it
-   is the maintainer's.
+   prefers. It changes a decision RFC-9 records, so it is the maintainer's. Either way,
+   `doctor/codeowners-unprotected` requires all three to be owned, whether or not each exists,
+   since a file added at a higher-precedence location replaces the one in use.
 4. **The kit's approvals file.** #83 cited agent-cli-kit RFC-5, the approvals file (at commit
    ab3fc805). garita will not read it. Whether anyone else still needs it is open.
 5. **Verifying who posts `garita/needs-person`.** How `doctor` learns which environment holds the
    posting App's key, and how it can verify a key kept outside Actions and a posting job that runs
-   no head code. Until it is answered, §6's default holds: `doctor/status-unpinned` at `error`.
+   no head code. Until it is answered, §6's default holds: `doctor/status-unpinned` at `error`,
+   and Phase 1 is not done.
 
 ## Non-goals
 
@@ -237,7 +271,7 @@ not fill a forge review seat either. On a code-owned path a forge review is stil
 
 - RFC-3 §3 ("Who may merge"), §5 and §6: classes, `approvals`, `needs_person`, `approved`, and
   `doctor`'s check of required statuses.
-- RFC-1 §3, §5 and §7: configuration, the extended contract, `garita doctor`, merge queues and the
+- RFC-1 §2, §5 and §7: the base, the extended contract, `garita doctor`, merge queues and the
   planned `garita merge`.
 - RFC-7: escalation for weakened tests.
 - RFC-9 §1 and §2: `enforce: false` and the built-in protected set.
