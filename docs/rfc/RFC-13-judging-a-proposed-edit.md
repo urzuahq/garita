@@ -30,11 +30,13 @@ reaches urzua, tests and linters through its adapters.
 ## Amends
 
 - **RFC-1 §3, a check's keys.** A check gains `session`: `true`, `false`, or `{ timeout: <dur> }`
-  (§2). It is `true` for a `native: urzua` check and `false` for every other when omitted. `true`
-  is an error on a check of kind `test` or `build`, on a check with `via`, and on one whose adapter
-  takes no content input.
-- **RFC-2 §1, the adapter interface.** An adapter gains an `input` part: whether it can judge
-  content given as bytes, and how it passes them to the tool (§2). `identity` declares it.
+  (§2). It is `true` for a `native: urzua` check and `false` for every other when omitted. Setting
+  it is allowed only on checks of kind `lint`, `format` and `records`, and is a configuration error
+  on a check with `via`, or on one whose adapter or native tool declares no `input` (below).
+- **RFC-2 §1 and §6, the adapter interface.** An adapter gains an `input` part, declared in
+  `identity`: whether it can judge content given as bytes, how it passes them to the tool, and how
+  it pins the tool's own configuration to a given commit with work-tree discovery off (§2). A
+  native tool, which has no adapter, declares the same in its `describe`.
 - **RFC-1 §7, "Agent hook".** As RFC-12 amends it, with `garita judge` in place of `garita policy`
   for write tools that give the bytes before the write (§1).
 
@@ -68,12 +70,16 @@ garita judge --git-dir <dir> --work-tree <dir> --root-id <dev>:<ino> --base <oid
 - **The pins** are RFC-12 §1's, with the same meaning, and garita checks them the same way.
 - **`--path` and `--content` come in pairs.** `--content` names a file outside the work tree, or `-`
   for stdin, which at most one path may use. It holds the full file the write would leave; for an
-  edit, the harness applies the edit first. A MultiEdit is one call with a pair per file. A path
+  edit, the harness applies the edit first. garita reads each `--content` once into memory, hashes
+  those bytes, and hands the same bytes to every check (§2); it never passes the harness's path to
+  a tool. A MultiEdit is one call with a pair per file. A path
   given twice, a `--path` without its `--content`, or content over 1 MiB for a path or 10 MiB in
   all, is `refuse` for every path (`bad-input`).
 - **`--person`** is the forge login of the person attached to the session, from the harness's own
   configuration, read at session start and never from the repository. Without it, `ask` is
-  `refuse` (RFC-12 open question 9).
+  `refuse` (RFC-12 open question 9). garita does not authenticate it: the harness's configuration
+  lives outside the repository and is read-only to the session, and a login set there wrongly is
+  an accepted risk.
 - **It writes nothing**, keeps no state between calls and writes no receipt. The harness keeps its
   own. `describe` declares it safe.
 
@@ -87,6 +93,10 @@ garita judge --git-dir <dir> --work-tree <dir> --root-id <dev>:<ino> --base <oid
 `ask.whom` is the union of the groups every `ask` needs, and `ask.why` lists each source. A
 `refuse` lists every reason, not the first. Checks still run when a path's mode is `refuse`, so the
 agent sees every problem at once; a path refused by RFC-12 rows 1 to 3 is passed to no check.
+
+**The top-level `verdict` governs every path in the call.** A harness acts on it alone, not on a
+path's own `verdict`, so a MultiEdit is written whole or not at all. A finding with no file, or with
+a file outside the call, counts against every path.
 
 ```json
 {
@@ -109,6 +119,8 @@ agent sees every problem at once; a path refused by RFC-12 rows 1 to 3 is passed
 }
 ```
 
+- `status` is `pass` when the call ran to a verdict, whatever the verdict, and `not-run` when it
+  could not: bad pins, no repository, or the 10 s ceiling (§3).
 - `verdict` is `allow`, `ask` or `refuse`. `whom` and `why` are empty unless it is `ask`;
   `reasons` is empty unless it is `refuse`. A path's own `mode` and `reason` are RFC-12's; its
   `verdict` is the strictest of its mode and its findings.
@@ -118,8 +130,9 @@ agent sees every problem at once; a path refused by RFC-12 rows 1 to 3 is passed
   path and its sha256, and checks the bytes written after the write, as RFC-12 §4 says. Different
   bytes need a new call.
 - **Write tools that give no bytes first** (NotebookEdit, the `mcp__` tools) are judged as RFC-12 §4
-  judges them: `garita policy` before, and `garita judge` with the bytes on disk after, where
-  anything but `allow` stops the session.
+  judges them: `garita policy` before, and `garita judge` after, where anything but `allow` stops
+  the session. The harness copies the file from disk to a file outside the work tree, after RFC-12
+  §4's link and hard-link checks on the path, and passes the copy as `--content`.
 - **Anything else is `refuse`**, for every path: a `status` other than `pass`, a `verdict` the
   client does not know, a path missing from `paths`, or no answer within its ceiling.
 
@@ -148,21 +161,38 @@ checks:
   never run in session: they need the whole tree, take longer than the budget, and run code the
   change wrote.
 - **The policy that marks them is the one RFC-12 reads:** `.garita/config.yaml` at the merge base
-  and the tip, combined. A check runs when either side marks it, with the shorter timeout. The work
-  tree's configuration is never read, so the session cannot turn a check off.
-- **A check's globs apply.** A check runs once per call, with every path that matches it, and the
-  checks run in parallel. A check no path matches is skipped with `no-input`.
+  and the tip. The work tree's configuration is never read, so the session cannot turn a check off.
+  The session can choose an old merge base, so each side counts only toward the stricter:
+  - a check defined and marked on one side only runs with that side's definition;
+  - a check defined on both, with the same `run`, `parser`, `native` or `builtin`, runs once when
+    either side marks it, with the union of `globs`, the intersection of `exclude`, the lower
+    `min_severity` and the shorter timeout;
+  - a check whose command, parser or tool differs between the sides runs once per side, each with
+    its own definition, and both results count.
+- **A check's globs apply,** matched exactly and folded (RFC-12 §3); a path is the check's when
+  either match says so. A check runs with every path that is its own, and the checks run in
+  parallel. A check no path matches is skipped with `no-input`.
+- **Nothing is quiet in session.** A `no-op`, or an `examined` count below the number of paths given
+  to the check, is `refuse`. `min_severity` never suppresses a decider finding (§4) or garita's own
+  findings about a check.
 
-**The adapter's input.** For each path: the repo-relative path, the bytes, and the base oid. An
-adapter passes them to the tool on stdin or through the tool's own content flag, never as a path in
-the work tree, and never writes them to disk inside it.
+**The adapter's input.** For each path: the repo-relative path, the bytes, and a commit. An adapter
+passes the bytes on a stdin or pipe garita owns, never as a path, and nothing is written to disk.
+Its `input` part says how the tool's own configuration is pinned to that commit with work-tree
+discovery off; an adapter that cannot pin it cannot be marked `session`.
 
-- **Policy and authority come from the base.** The tool reads its own configuration (urzua's record
-  types, decider groups and their members) at the merge base and the tip, as garita reads its own,
-  never from the work tree. Otherwise the session could add itself to a group.
-- **Other files are context.** A check that needs other files to judge one (a record's links) reads
-  them from the work tree as it stands. That affects only the findings about the content, never who
-  must answer, and CI judges the committed tree again.
+- **The tool's configuration** (urzua's record types, decider groups and their members) is read at
+  the merge base and at the tip, never from the work tree, so the session cannot add itself to a
+  group. The check runs under each, and the findings of both runs are kept.
+- **Anything that can produce a decider finding** comes from those two commits plus the proposed
+  bytes: the configuration, the previous version of each path, and the records it links to. The
+  session can change a linked record or the previous version in the work tree first, so the work
+  tree never decides who must answer.
+- **Context from the work tree.** A check that needs other files to judge one runs once against
+  each commit's tree with the proposed paths in place, and once against the work tree with the
+  proposed paths in place, under the tip's configuration. The findings of every run are kept, so
+  the stricter result holds. A decider finding from the work-tree run can only add a group to
+  `whom`, never remove one (open question e).
 
 ### 3. Latency
 
@@ -172,7 +202,9 @@ the work tree, and never writes them to disk inside it.
 - **The whole call** stops at 10 s and answers `not-run`, which the harness treats as `refuse`, well
   inside the harness's 120 s hook ceiling.
 
-A check that times out is killed with its process group. Its findings so far are discarded.
+A check that times out is killed with its process group, and garita stops reading its pipes at the
+deadline. Its findings so far are discarded. RFC-1 §4's budgets, demotion and `timeout.factor` do
+not apply in session: a session check is never demoted, and its own timeout is its only limit.
 
 ### 4. urzua's "needs decider group X"
 
@@ -184,8 +216,9 @@ urzua reports that a change needs a decider group X (the finding's exact shape i
 - **Otherwise it is `refuse`,** with the reason `needs X`. The agent stops. In CI, X is required
   through the forge's approvals: GitHub is the approvals ledger, and garita is the one reader of
   what GitHub computes (RFC-11 draft, option b).
-- **Membership** comes from the base's configuration (§2), checked against `--person`. When the
-  finding names a group and garita cannot resolve its members, it is `refuse`.
+- **Membership** comes from the tool's configuration at the merge base and at the tip (§2), checked
+  against `--person`. The person counts as a member of X only when X lists them at both commits.
+  When the finding names a group and garita cannot resolve its members at both, it is `refuse`.
 
 The chat answer gates the session only (decision 643, as RFC-12 §2 holds it): it never counts as a
 forge approval or fills a review seat, and garita neither reads nor records it.
@@ -200,11 +233,14 @@ the check:
 | The tool's binary is missing or cannot start | `check-missing` |
 | It crashed, or was killed (RFC-2 §3) | `check-crashed` |
 | It exceeded its timeout | `check-timeout` |
-| Its output cannot be parsed, or it exited 2 (RFC-2 §6) | `check-unreadable` |
+| Its output cannot be parsed, whatever the exit code | `check-unreadable` |
+| A native tool exited 2: it could not run, `not-run` under RFC-2 §6 | `check-not-run` |
 | A finding of a kind garita does not know, or a `contract_version` major it does not speak | `check-unknown` |
 
-RFC-2 §3's `<tool>/unrecognized-output` finding, an `error`, refuses the same way. RFC-1's
-`on_crash: warn` does not apply in session.
+RFC-2 §3's `<tool>/unrecognized-output` finding refuses the same way. So does output it cannot read
+from a tool that exited zero: RFC-2 §3 reads oxlint's zero-exit unreadable output as clean, and in
+session that exception does not hold. RFC-1's `on_crash: warn` does not apply in session. A check's
+failure refuses the call; the call's `status` stays `pass` (§1).
 
 ### 6. Contracts
 
@@ -228,7 +264,8 @@ implements them. Until the kit accepts them, they are garita's extended contract
 Each has a default that fails closed, which holds until it is answered. (a) to (d) wait on urzua.
 
 - **(a) urzua's entry point.** How urzua judges a proposed file's content from stdin without
-  writing it, with its configuration read at a given oid. Default: none exists, so a session
+  writing it, with its configuration, the previous version and linked records read at a given
+  commit, and with no discovery from the work tree. Default: none exists, so a session
   check on urzua is `check-missing` and every path is `refuse`.
 - **(b) The decider finding.** Its exact shape: the group's id, whether it carries the members'
   logins, and whether membership is static or computed. Default: a decider finding that garita
@@ -238,9 +275,10 @@ Each has a default that fails closed, which holds until it is answered. (a) to (
 - **(d) Rules by path or by content.** Which urzua rules depend on a file's content and which on
   its path alone, so garita can skip urzua when the path settles the answer. Default: urzua runs on
   every path its globs match.
-- **(e) Context from the work tree.** §2 lets a check read other files from the work tree. The
-  alternative is the base tree plus the proposed paths, which misses the session's own other
-  edits. Default: the work tree, for content findings only.
+- **(e) Context from the work tree.** Whether a check also runs against the work tree, which catches
+  problems with the session's own other edits at the cost of a third run. Default: it runs against
+  each commit's tree plus the proposed paths and against the work tree plus the proposed paths, and
+  the stricter result holds (§2).
 
 ## Non-goals
 
@@ -258,6 +296,5 @@ Each has a default that fails closed, which holds until it is answered. (a) to (
   binding and the session answer.
 - The draft RFC-11 in PR #89 (https://github.com/urzuahq/garita/pull/89): approvals belong to the
   forge.
-- `rust/crates/garita-core/src/adapter/mod.rs`: `ToolOutput` and `ParseContext`, which gain the
-  input.
+- `rust/crates/garita-core/src/adapter/invoke.rs`: the invoke half, which gains the input.
 - agent-cli-kit RFC-1 and RFC-3: the contract a native tool meets.
