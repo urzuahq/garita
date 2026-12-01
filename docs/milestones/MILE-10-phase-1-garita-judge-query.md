@@ -3,7 +3,7 @@ Stable-Id: 01M8STNZSQQS03EF75EEJJTZNY
 Status: Planned
 Phase: 1
 Track: rfc-13
-Blocked-on: MILE-8 (RFC-13 merged), MILE-9 (the `garita policy` query), and, for decider findings, urzua ≥0.4.17 (the `--stdin-path` entry point, which may already be available) and urzua reading its configuration at a commit (RFC-13 open question (a))
+Blocked-on: MILE-8 (RFC-13 merged), MILE-9 (the `garita policy` query), urzua ≥0.4.17 (the `--stdin-path` entry point, which may already be available), and urzua reading its configuration at a commit (RFC-13 open question (a))
 ---
 # 10 — Phase 1: `garita judge` query
 
@@ -26,7 +26,7 @@ The maintainer said on 2026-12-01: "in terms of the plan, I think everything loo
 - urzua reads the proposed bytes from stdin and its configuration at the merge base and at the tip, never from the work tree, and a test shows a session that edits the work tree's configuration changes no verdict.
 - Each failure in RFC-13 §5 (`check-missing`, `check-crashed`, `check-timeout`, `check-unreadable`, `check-not-run`, `check-unknown`) has a test that shows `refuse`.
 - A decider finding is `refuse`; `--person` and `ask` are not built.
-- A benchmark in the repository shows under 2 s at p95 for up to 10 paths once urzua's cache is warm, with a 3 s timeout before it, and the call stops at 10 s with `not-run`.
+- A benchmark in the repository shows under 2 s at p95 for up to 10 paths once urzua's corpus cache ships, with a 3 s timeout before it, and the call stops at 10 s with `not-run`.
 
 > **Revision log**
 >

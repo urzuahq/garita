@@ -15,7 +15,7 @@ Take the Draft RFC-13, "Judging a proposed edit" (#95), to merged: urzua's answe
 
 The maintainer said on 2026-12-01: "in terms of the plan, I think everything looks good ... Yeah, I'm happy with the direction of everything." The approved plan: agent-harness → garita (one verdict, adapters) → urzua and tools. RFC-13 is that shape for content: one `garita judge` call returns `allow`, `ask` or `refuse` for a proposed edit, and reaches urzua through an adapter. Decision 784 makes garita the one reader of GitHub's computed approvals for content-based needs, and urzua emits "needs group X" and stops judging approvers; RFC-13 §4 is where that "needs group X" finding becomes an `ask` or a `refuse`. Decision 785 (a) makes the harness seam explicit inside urzua now, and moves it to its own component once garita's judge query is wired.
 
-Open questions (a) to (d) depend on urzua: how it judges a proposed file's content from stdin without writing it, the shape of the decider finding, its p95 on one file, and which of its rules depend on content. Until they are answered, RFC-13's defaults make every urzua session check `check-missing` and every path `refuse`.
+Open questions (a) to (d) depend on urzua. urzua has answered (b) to (d) and part of (a): `--stdin-path` exists since 0.4.17; reading its configuration at a commit is still open. Until it is answered, RFC-13 makes every decider finding `refuse`.
 
 ## Done means
 
