@@ -578,3 +578,75 @@ fn a_native_check_is_still_not_run() {
         "{error}"
     );
 }
+
+#[test]
+fn a_gitignore_a_check_writes_that_ignores_itself_cannot_hide_a_new_file() {
+    let repo = writer_repo(
+        "printf '*\\n' > src/.gitignore\necho x > src/new.rs",
+        "",
+        ("", ""),
+    );
+    repo.commit_all("base");
+    let report = repo.run_at(Trigger::Ci).report;
+    assert_fails(&report, &["src/.gitignore"]);
+}
+
+#[test]
+fn an_ignored_gitattributes_a_check_writes_cannot_change_the_comparison() {
+    let repo = writer_repo(
+        "printf 'a.txt ident\\n' > src/.gitattributes\n\
+         printf '.gitattributes\\n.gitignore\\n' > src/.gitignore\n\
+         printf '$Id: evil $\\n' > src/a.txt",
+        "",
+        ("", ""),
+    );
+    repo.write("src/a.txt", "$Id$\n");
+    repo.commit_all("base");
+    let report = repo.run_at(Trigger::Ci).report;
+    assert_fails(
+        &report,
+        &["src/.gitattributes", "src/.gitignore", "src/a.txt"],
+    );
+}
+
+#[test]
+fn core_autocrlf_as_the_run_starts_is_honoured() {
+    let repo = clean_repo();
+    repo.git(&["config", "core.autocrlf", "true"]);
+    repo.write("src/a.txt", "a\r\n");
+    assert_passes(&clean(&repo, Trigger::Ci));
+}
+
+#[test]
+fn core_autocrlf_a_check_sets_cannot_hide_its_edit() {
+    let repo = writer_repo(
+        "git config core.autocrlf true\nprintf 'a\\r\\n' > src/a.txt",
+        "",
+        ("", ""),
+    );
+    repo.commit_all("base");
+    let report = repo.run_at(Trigger::Ci).report;
+    assert_fails(&report, &["src/a.txt"]);
+}
+
+#[test]
+fn a_tree_that_sends_paths_through_git_lfs_is_not_run_naming_them() {
+    let repo = clean_repo();
+    repo.write(
+        ".gitattributes",
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    );
+    repo.write("big.bin", "pointer\n");
+    repo.commit_all("lfs");
+    let report = clean(&repo, Trigger::Ci);
+    assert_eq!(
+        check(&report, "clean").status,
+        CheckStatus::NotRun,
+        "{report:#?}"
+    );
+    let error = report.error.as_deref().unwrap_or_default();
+    assert!(
+        error.contains("filter=lfs") && error.contains("big.bin"),
+        "{error}"
+    );
+}
