@@ -256,7 +256,9 @@ full-case-folded.
 | 5 | `ask` mode: classes may set `session: ask`, once §2's human-input rule is built | The maintainer enables it per class |
 
 Step 2 needs §3: urzua matches case-insensitively, so parity on a case variant fails until garita
-folds too.
+folds too. urzua folds case but does not normalise to NFC, so on an NFD spelling garita's match is
+stricter than urzua's, which parity allows. Step 0 is per repository: a repository whose policy
+already lists the gated paths has done it.
 
 ## Phases
 
