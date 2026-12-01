@@ -1,10 +1,10 @@
 ---
-Stable-Id: 01M8SQ571847GFN7SDW5P5VXYZ
+Stable-Id: 01M8SQ84T15M7CKDJG58GT00ME
 Status: Draft
 Date: 2026-12-01
 Author: beauwilliams
 ---
-# 5 — Approvals belong to the forge
+# 11 — Approvals belong to the forge
 
 ## Summary
 
@@ -15,20 +15,24 @@ the target branch really requires the reviews each class asks for.
 
 Decided by the maintainer on 2026-12-01, in answer to "garita #83: who should count approvals,
 garita or GitHub?": "c: GitHub counts" (decision 643). This record replaces the closed pull
-request #83, an earlier RFC-5 in which garita counted approvals from a file a workflow wrote.
+request #83, a draft RFC-5 that was never merged, in which garita counted approvals from a file a
+workflow wrote.
 
 ## Amends
 
 - **RFC-3 §3, "Who may merge".** "garita cannot see who approves on the forge" stays true, and is
   now the design rather than a gap.
 - **RFC-3 §6, `approved`.** It stays `null` in every report and means "garita does not count
-  approvals". It no longer points to a later record that would make it a number.
+  approvals". RFC-3's "RFC-5 is to make it the number of seats" points to the draft in #83, which
+  was never merged; no record makes it a number.
 - **RFC-3, Phases.** Checking approvals is no longer part of RFC-3's Phase 2. §3's doctor checks
   replace it.
 - **RFC-3, Non-goals, "Verifying who approved a change on the forge".** It stays a non-goal for
-  good, not until this record.
-- **RFC-9, "Decided so far", `enforce: false`.** Its note that under this record a missing approval
-  would be information no longer applies: garita reports no missing approval.
+  good. RFC-3's "RFC-5 is to decide how garita reads approvals" points to the draft in #83, which
+  this record replaces.
+- **RFC-9, "Decided so far" and References.** RFC-9's mentions of "RFC-5" point to the approvals
+  record that was never merged (#83), which this record replaces. Its note that under that draft a
+  missing approval would be information no longer applies: garita reports no missing approval.
 
 ## Motivation
 
@@ -98,7 +102,7 @@ garita does not try.
 
 ### 6. Chat approvals and other evidence
 
-An in-session chat approval (RFC-11, planned) can clear an agent's session gate only. It never fills
+An in-session chat approval (planned in a later record) can clear an agent's session gate only. It never fills
 a forge review seat. Signed approvals that another tool's decider rule accepts in CI do not fill a
 forge review seat either. On a code-owned path a forge review is still needed.
 
@@ -137,8 +141,8 @@ forge review seat either. On a code-owned path a forge review is still needed.
 - RFC-1 §5 and §7: the extended contract, `garita doctor` and `garita merge`.
 - RFC-7: escalation for weakened tests.
 - RFC-9: `enforce: false`.
-- Pull request #83 (https://github.com/urzuahq/garita/pull/83): the earlier RFC-5, closed by
-  decision 643.
+- Pull request #83 (https://github.com/urzuahq/garita/pull/83): the draft RFC-5 this record
+  replaces, closed by decision 643.
 - Issue #85 (https://github.com/urzuahq/garita/issues/85) and issue #87
   (https://github.com/urzuahq/garita/issues/87): no merge base, and the stricter of the merge
   base's and the tip's policy.
