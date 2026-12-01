@@ -113,9 +113,11 @@ each is covered elsewhere:
 | `**/a`: the split in `match_segments` where `**` has a non-empty rest, the shape of the built-in `**/*.[tT][lL][aA]` | 4 | (ii) over the real list, with `spec/a.tla`; the `glob.rs` tests of `**/*.ts` |
 | `**/**`: the loop in `skip_globstars` | 5 | The `glob.rs` test of `**/**/a` |
 | A range, `[a-b]` | 5 | P's `docs/[a-c]*.md` in (i) and (ii); the `glob.rs` tests |
-| A brace group with two options, `{a,b}` | 5 | P's `*.{yml,yaml}` in (i) and (ii); the `glob.rs` tests |
+| A brace group with non-empty options, `{a,b}`; `{,}` is reached | 5 | P's `*.{yml,yaml}` in (i) and (ii); the `glob.rs` tests |
+| Two brace groups in one pattern, `{,}{,}`: `expand_into` recursing | 6 | The `glob.rs` test of `{src,lib/{a,b}}/x` |
+| A nested group, `{a,{b,c}}` | 9 | The `glob.rs` test of `{src,lib/{a,b}}/x` |
 | A negated class, `[!a]` | 4 | The `glob.rs` tests; the Kani harnesses of §7 |
-| `MAX_ALTERNATIVES`: 1,024 or more brace alternatives | ≥ 25 | Nothing today; Phase 1 adds a concrete test (§3) |
+| `MAX_ALTERNATIVES`: more than 1,024 brace alternatives | ≥ 26 | Nothing today; Phase 1 adds a concrete test (§3) |
 
 **Runtime.** The whole exhaustive suite runs in CI's normal `cargo test`, in the test profile, in
 under 60 s on a CI runner, counted as the sum of the suites' times run one after another, so the
@@ -129,15 +131,16 @@ and `Config::parse` took about 27 µs per small document, YAML included. The est
 | Glob, two calls per pair | 13,075,456 | 16 s |
 | (i) | 391,160 | 9.5 s |
 | (ii), built-in list as an input | 80,100 | 2 s |
-| (ii), the real list | 64,525 | 1.5 s |
-| (iii), validation | 149,730 | about 4 s |
+| (ii), the real list | 87,665 | 2 s |
+| (iii), validation | 349,878 | about 10 s |
 | The YAML property test (§5) | 20,000 texts | under 1 s |
-| Total | | about 34 s |
+| Total | | about 41 s |
 
 The reference in (i) reads a table of which pattern matches which path, computed once, so it adds
 little to (i). Two bounds were shrunk to leave room for a slower runner: the path and rename shape
 of a change takes the path from the rename's sides and `README` (52 changes, not all 100), and
-(iii)'s check entry takes three values, not six (below). Phase 1 records the CI runner's figure for
+(iii)'s check entry takes four values, not eight (below). If the CI runner needs more than 60 s,
+the next cut is (iii)'s top level to 2 keys. Phase 1 records the CI runner's figure for
 each suite. If the suite does not fit the budget, the bound shrinks further and the record says so.
 
 **Covers.** Each suite counts the cases its enumeration reaches and asserts that it reached each
@@ -146,8 +149,10 @@ nothing, a rename whose two sides get different classes, a path that is also a s
 the same change, two rules where the later one is higher, an unmatched path that gets `default`,
 and, in the glob suite, an escape, a closed class, an unclosed `[`, a brace group, an unbalanced
 `{`, a trailing `\`, a `**` with nothing after it and a `./` prefix. In the suite over the real list,
-there is one per built-in pattern, each reached by a path that pattern alone matches. A filter that
-quietly removes the interesting inputs fails the suite.
+there is one per built-in pattern, each reached by a path that pattern alone matches. Each (iii)
+suite must reach at least one `Ok` config; the match-rule suite one whose policy holds a rule, and
+the `escalate` suite one whose policy holds an escalation. A filter that quietly removes the
+interesting inputs fails the suite.
 
 ### 3. The harnesses
 
@@ -189,12 +194,13 @@ parsing side, so the two cover the path from validated configuration to report.
 - *With the real list.* The same property over `BUILTIN_PROTECTED` itself, with Q widened by
   paths the built-in patterns match (`.garita/config.yaml`, `spec/a.tla`, `m.QNT`, beside Q's
   `.github/workflows/ci.yml`) and near misses (`.garita.bak/x`, `.github/workflow/x.yml`,
-  `a/b.tla.bak`, `tla`), so the patterns that ship are checked and not only patterns of P.
+  `a/b.tla.bak`, `tla`, `a/b.qn`, `qnt`), so the patterns that ship are checked and not only
+  patterns of P.
 - *The bound for (ii).* Both use the policies of §2 with 0 or 1 match rule, 445 of them: whether
   a protected path wins does not depend on how two rules compare, which is (i)'s case. The first
   runs over 5 built-in lists and the 36 changes of §2 that have no path beside a rename, 80,100
-  cases. The second runs over the 145 changes of no path, one path or one rename on the widened set
-  of 12 paths, 64,525 cases; how two paths combine is (i)'s case too.
+  cases. The second runs over the 197 changes of no path, one path or one rename on the widened set
+  of 14 paths, 87,665 cases; how two paths combine is (i)'s case too.
 - *Concrete paths.* The reference reuses `glob::matches` and `BUILTIN_PROTECTED`, so a mistyped
   built-in pattern would satisfy both suites above. A third suite asserts, with no reference,
   that `.garita/x` and `.github/workflows/x.yml` get the highest class under any bounded policy,
@@ -208,24 +214,34 @@ parsing side, so the two cover the path from validated configuration to report.
 | garita's validation | The `Walker` in `config/parse.rs` over every bounded `yaml_serde::Value` (below) | **Proved** within the bound by enumeration: no panic, and every `Ok` config satisfies the invariants harness (i) assumes |
 | The YAML layer | `yaml_serde::from_str` turning text into a `Value` | **Tested only**: a property test (§5) feeds generated text to `Config::parse` and asserts it returns `Ok` or `Err` and does not panic |
 
-The bound is one level deep per suite. Each suite enumerates mappings of up to 3 distinct keys,
-drawn from that level's known keys and one unknown key, with each value one of null, `true`, `0`,
-`"a"`, an empty sequence and an empty mapping:
+The bound is one level deep per suite. Each suite parses its entry inside a fixed, minimal, valid
+document: the current `schema_version` and a `risk` section whose `classes` declares one class,
+`a`. The entry's keys are merged over the fixed document's at its place, replacing any the fixed
+document has there: the top level and `risk` over theirs, a class entry after class `a`, a match
+rule and an `escalate` entry as the only entry of their lists, a trigger entry under one trigger,
+and a check entry as the only check. Each suite enumerates mappings of up to 3 distinct keys, drawn
+from that level's known keys and one unknown key, with each value one of null, `true`, `0`, `"a"`,
+`"test-weakening"`, an empty sequence, `["a"]` and an empty mapping. `"a"` names the declared
+class, `"test-weakening"` names a pure builtin and an undeclared class, and `["a"]` is a non-empty
+list, so a rule with `paths: ["a"]` and `class: a`, and an escalation with `rule: test-weakening`
+and `class: a`, are in the bound and parse to `Ok`.
 
 | Suite | Keys | Values |
 |---|---|---|
-| The top level, and the whole document as each of the five values other than a mapping | 12 + 1 | 64,668 |
-| `risk` | 6 + 1 | 8,359 |
-| A class entry | 5 + 1 | 4,897 |
-| A match rule | 2 + 1 | 343 |
-| A trigger entry | 3 + 1 | 1,105 |
-| A check entry, values from null, `0` and `"a"` only | 23 + 1 | 57,205 |
-| An `escalate` entry | 7 + 1 | 13,153 |
-| Total | | 149,730 |
+| The top level, and the whole document as each of the seven values other than a mapping | 12 + 1 | 151,536 |
+| `risk` | 6 + 1 | 19,321 |
+| A class entry | 5 + 1 | 11,249 |
+| A match rule | 2 + 1 | 729 |
+| A trigger entry | 3 + 1 | 2,465 |
+| A check entry, values from null, `0`, `"test-weakening"` and `["a"]` only | 23 + 1 | 134,049 |
+| An `escalate` entry | 7 + 1 | 30,529 |
+| Total | | 349,878 |
 
 The `escalate` suite is there because `Escalation.class` indexes `classes` too, and
 `RiskPolicy::escalate` reads `self.classes[top]`; its `Ok` configs must name a declared class, as
-the match rules' must. The check entry would have 447,265 values with all six, so it takes three.
+the match rules' must. The covers of §2 require each suite to reach an `Ok` config, so the invariant
+is not met only because nothing parses, and the twin of §4 has a rule naming `test-weakening` to
+accept. The check entry would have 1,054,145 values with all eight, so it takes four.
 Nesting two deep, as the accepted record proposed, is the next bound if it fits the budget of §2.
 The record of the result states which bound held.
 
@@ -307,8 +323,8 @@ so far).
   the concrete test of `MAX_ALTERNATIVES`; the toolchain check, the `unexpected_cfgs` entry and the
   small Kani harnesses with their twins; and a record of each suite's and harness's runtime and
   bound on a CI runner. Done when `cargo test -p garita-core` passes within the budget of §2 and
-  `cargo kani -p garita-core` passes locally, with every twin failing on its property and every
-  cover reached.
+  `cargo kani -p garita-core` passes locally, or §7 recorded that none fits, with every twin
+  failing on its property and every cover reached.
 - **Phase 2:** harness (iii)'s validation part and its twin, and the property test for the YAML
   layer.
 - **Phase 3:** the pinned `kani` CI job as a required job, in a separate guarded pull request.
@@ -344,10 +360,10 @@ Which way next?": "a: exhaustive tests + small Kani" (decision 581):
 
   | Input | Accepted | Amended |
   |---|---|---|
-  | Patterns and paths in (i) and (ii) | Symbolic patterns of up to 3 segments × 3 characters, plus the templates `{x,y}`, `[x-y]` and `[!x]`; symbolic structured paths of up to 4 segments | The fixed sets P (4 patterns) and Q (5 paths), and Q widened by 7 paths for the real list |
+  | Patterns and paths in (i) and (ii) | Symbolic patterns of up to 3 segments × 3 characters, plus the templates `{x,y}`, `[x-y]` and `[!x]`; symbolic structured paths of up to 4 segments | The fixed sets P (4 patterns) and Q (5 paths), and Q widened by 9 paths for the real list |
   | A change | Up to 2 touched paths, each possibly a rename | No path, one path, two distinct paths, one rename, or a rename and a path that is one of its sides or `README` (88); for (ii), the 36 with no path beside a rename, and none, one path or one rename on the widened set |
   | (ii)'s built-in list, as an input | Up to 2 symbolic patterns | No pattern or one from P |
-  | (iii)'s parsed values | Mappings nested two deep, scalars from a small set | One level deep per section, the accepted record's fallback; six values, three for a check entry |
+  | (iii)'s parsed values | Mappings nested two deep, scalars from a small set | One level deep per section, the accepted record's fallback, inside a fixed valid document; eight values, four for a check entry |
   | The glob matcher | Symbolic patterns and paths of up to 3 segments × 3 characters | Every string of 0–3 characters over the same 15-character alphabet |
 
 - **What does not change.** The three properties keep their meaning, and none is weakened. Only
