@@ -1,0 +1,14 @@
+/.github/                                              @beauwilliams
+/.garita/                                              @beauwilliams
+/knope.toml                                            @beauwilliams
+/scripts/install.sh                                    @beauwilliams
+/rust/crates/garita-io/src/hooks.rs                    @beauwilliams
+/docs/rfc/                                             @beauwilliams
+/CHANGELOG.md                                          @beauwilliams
+/rust/crates/garita-core/tests/contract/VERSION        @beauwilliams
+/rust/crates/garita-core/tests/contract/SHA256SUMS     @beauwilliams
+/rust/crates/garita-core/tests/contract/*.schema.json  @beauwilliams
+*.tla                                                  @beauwilliams
+*.TLA                                                  @beauwilliams
+*.qnt                                                  @beauwilliams
+*.QNT                                                  @beauwilliams
