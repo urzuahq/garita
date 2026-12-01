@@ -24,7 +24,10 @@ Decision 784 amends decision 643 ("c: GitHub counts"). RFC-11 as drafted says ga
 - RFC-11 §6's "it fails whenever such a need exists" and open question 1 are amended so the status may pass when GitHub's approvals at the head meet group X (decision 784), and the sentence that only a ruleset bypass clears it is restated to match.
 - The Amends entries that decision 784 contradicts are updated: RFC-3's Non-goal "Verifying who approved a change on the forge", which the record calls a non-goal for good; the entry that `approved` stays `null` in every report and means "garita does not count approvals"; and RFC-3 §3's "garita cannot see who approves on the forge", which the record calls the design. Each says what 784 changes, and whether RFC-3 is amended in the same record.
 - RFC-11 §6 names the `pull_request_review` trigger for the poster of `garita/needs-person`, so the status is re-judged when a review is submitted, dismissed or edited, not only on push.
-- RFC-11's open questions are renumbered or amended so that no question still assumes "garita never reads approvals", and `urzua check` passes with the amendment merged.
+- No sentence of RFC-11 still says garita never reads or judges approvals: the Summary, §2's "never whether one approved", and the RFC-9 §1 entry in Amends are each corrected.
+- RFC-11's open questions are amended in place so that none still assumes "garita never reads approvals"; the numbering stays as it is, and no question is renumbered, since other records cite them. `urzua check` passes with the amendment merged.
+- RFC-11 §6 covers `OrganizationAdmin` alongside `risk.people`: which bypass actor types may clear `garita/needs-person` once it can pass on GitHub's approvals, and that `OrganizationAdmin` is matched by its type alone.
+- RFC-11 states where each exclusion comes from: stale dismissal and approval of the most recent push come from GitHub's ruleset settings, and garita itself excludes the author and the accounts that are not members of X, from GitHub's latest review per user at the head.
 
 > **Revision log**
 >

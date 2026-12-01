@@ -24,6 +24,7 @@ The maintainer said on 2026-12-01: "in terms of the plan, I think everything loo
 - Folding: `garita-core`'s matcher judges a path exactly and folded, and combines the two per field; RFC-10's harnesses gain an upper-case letter and a property that the folded result never asks for less than the exact one; `glob.rs` tests cover `é` as a precomposed and a decomposed pair, U+212A KELVIN SIGN against `k`, and `ß` against `ss` and `SS`.
 - Links: a path with a symbolic link in any existing component, a file with more hard links than the paths asked for it, and a changed root identity are each `refuse`, under tests; and a `.git` segment in its HFS+, NTFS and 8.3 spellings is `refuse`.
 - Latency: a benchmark in the repository shows under 100 ms for 100 paths on a local repository, and the query stops at 10 s with `not-run`.
+- The `session` class key (`refuse` or `ask`, `refuse` when omitted) is added to the policy schema, and a test shows an unknown key in a class makes the policy unreadable, which answers `refuse`.
 - `garita describe` declares the command safe, and `garita contract-check` passes.
 
 > **Revision log**

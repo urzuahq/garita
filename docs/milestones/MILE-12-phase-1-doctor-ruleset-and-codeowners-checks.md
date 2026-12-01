@@ -17,7 +17,7 @@ The maintainer said on 2026-12-01: "in terms of the plan, I think everything loo
 
 ## Done means
 
-- `garita doctor` reads the `risk` section at the target branch's tip and reports each finding in RFC-11 §3's table by its id, from `doctor/review-pr-not-required` to `doctor/rules-editable-by-app`, with a test for each that fails first, then passes, against a recorded response. `doctor/status-unpinned` and the verification of who posts `garita/needs-person` are MILE-11's and are not built here.
+- `garita doctor` reads the `risk` section at the target branch's tip and reports each finding in RFC-11 §3's table by its id, from `doctor/review-pr-not-required` to `doctor/rules-editable-by-app`, with a test for each that fails first, then passes, against a recorded response. `doctor/status-unpinned` and the verification of who posts `garita/needs-person` are MILE-13's and are not built here.
 - `doctor/base-not-default` (a `--base` that names a branch other than the default, a `warning`) and `doctor/ruleset-not-active` (a rule found only in an `evaluate` or `disabled` ruleset) are reported, each under a test.
 - The `risk.people` key is added to the policy schema, which rejects unknown keys today: it lists bypass actors as `{actor_type, actor_id}`, limited to `Team` and `OrganizationAdmin`, and is read from the target tip. A test shows `doctor/needs-person-not-required` passes only when every bypass actor of the ruleset that requires `garita/needs-person` is listed in it, and an empty or missing list accepts no bypass.
 - An unreadable source is `doctor/rulesets-unreadable` at `error`, never a pass, and the run's other checks still report.
