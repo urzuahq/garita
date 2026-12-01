@@ -23,6 +23,114 @@ record_types:
         - {name: Summary}
         - {name: Motivation}
         - {name: Proposal}
+  milestone:
+    dir: docs/milestones
+    prefix: MILE
+    revision_log:
+      marker: "**Revision log**"
+      required: true
+      classes: [substantive, structural, evidence]
+      class_column: Class
+      date_column: Date
+      tool_class: structural
+      evidence_class: evidence
+    required_fields: [Status, Phase, Track, Stable-Id]
+    header_shape: yaml-frontmatter
+    known_fields: [Implements, Blocked-on, Depends-on, Blocks, Last-audited, Realized-by, Kind, Non-reference-ids]
+    statuses:
+      values: [Planned, InProgress, Done, WontDo]
+      success: [Done]
+      failure: [WontDo]
+      progress: [InProgress, Done]
+      implementable: [Planned, InProgress, Done]
+      initial: [Planned, Done]
+      transitions:
+        Planned: [InProgress, Done, WontDo]
+        InProgress: [Planned, Done, WontDo]
+        Done: [Planned, InProgress]
+      delivery:
+        delivered_tiers: [Implemented, Verified]
+        unevidenced_tiers: [Not started]
+        not_done: [Planned, InProgress]
+        set_status: Done
+        items:
+          section: Done means
+          clause_separator: " — "
+          evidence_marker: "evidence:"
+          waiver_marker: "waived:"
+          partial_status: InProgress
+          resolving_tiers: [Specified, Implemented, Verified]
+          kind:
+            field: Kind
+            kinds:
+              - {name: build}
+              - name: decision
+                delivered_tiers: [Specified, Implemented, Verified]
+                cited_records: success
+          waiver_categories:
+            - {name: not-applicable}
+            - {name: superseded-by-decision, cite: required}
+            - {name: deferred-to, cite: required, expires: required}
+            - {name: process-outcome}
+            - {name: scope-changed-by-decision}
+          pending:
+            - {pattern: "^Replace this item"}
+            - {pattern: "^Add one item per criterion"}
+    sections:
+      from: headings
+      depth: 2
+      unique_headings: true
+      no_skipped_levels: true
+      order: {from: template}
+      required:
+        - {name: Done means}
+      exempt_statuses: [WontDo]
+    pointer_fields: [Implements, Depends-on, Blocks]
+    narrative_fields: [Blocked-on]
+  bug:
+    dir: docs/bugs
+    prefix: BUG
+    revision_log:
+      marker: "**Revision log**"
+      required: true
+      classes: [substantive, structural, evidence]
+      class_column: Class
+      date_column: Date
+      tool_class: structural
+      evidence_class: evidence
+    required_fields: [Status, Found-in, Stable-Id]
+    header_shape: yaml-frontmatter
+    known_fields: [Last-audited, Realized-by, Implements, Blocked-on]
+    statuses:
+      values: [Open, Fixed, WontFix]
+      success: [Fixed]
+      failure: [WontFix]
+      implementable: [Open]
+      initial: [Open, Fixed]
+      transitions:
+        Open: [Fixed, WontFix]
+        Fixed: [Open]
+        WontFix: [Open]
+      pending:
+        - pending
+        - not yet written
+        - {pattern: '(?i)^(not yet written|planned:)'}
+      delivery:
+        delivered_tiers: [Verified, Implemented]
+        unevidenced_tiers: [Not started]
+        not_done: [Open]
+        set_status: Fixed
+        back_pointer_evidence: false
+    sections:
+      from: headings
+      depth: 2
+      unique_headings: true
+      no_skipped_levels: true
+      order: {from: template}
+      required:
+        - {name: What was wrong, aliases: [What is wrong]}
+    pointer_fields: [Implements]
+    narrative_fields: [Blocked-on]
 rules:
   header.required-fields: error
   status.undeclared-value: error
