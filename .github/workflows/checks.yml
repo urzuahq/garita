@@ -41,16 +41,16 @@ jobs:
         run: cargo fmt --all -- --check
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - uses: urzuahq/platform/ci/actions/install-cargo-tools@897021aff606c9d377b99ff203e528449ba7b9f4 # v0.5.0
+      - uses: urzuahq/platform/ci/actions/install-cargo-tools@21886db0427ea52c580734377df87e3ee8f5cb36 # v0.6.0
       - name: cargo machete (unused dependencies)
         run: cargo machete
       - name: cargo deny (advisories, bans, licenses, sources)
         run: cargo deny check
-      - uses: urzuahq/platform/ci/actions/install-knope@897021aff606c9d377b99ff203e528449ba7b9f4 # v0.5.0
+      - uses: urzuahq/platform/ci/actions/install-knope@21886db0427ea52c580734377df87e3ee8f5cb36 # v0.6.0
       - name: knope.toml is valid
         working-directory: .
         run: knope --validate
-      - uses: urzuahq/platform/ci/actions/workflow-lint@897021aff606c9d377b99ff203e528449ba7b9f4 # v0.5.0
+      - uses: urzuahq/platform/ci/actions/workflow-lint@21886db0427ea52c580734377df87e3ee8f5cb36 # v0.6.0
       - name: release invariants planted-violation cases
         working-directory: .
         run: .github/scripts/release-invariants.test.sh
@@ -113,7 +113,7 @@ jobs:
           workspaces: rust
           shared-key: test-${{ matrix.os }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: urzuahq/platform/ci/actions/install-nextest@897021aff606c9d377b99ff203e528449ba7b9f4 # v0.5.0
+      - uses: urzuahq/platform/ci/actions/install-nextest@21886db0427ea52c580734377df87e3ee8f5cb36 # v0.6.0
       - name: cargo nextest and doctests (and no leaked fixture directories)
         run: .github/scripts/ci-tests.sh
 
@@ -145,7 +145,7 @@ jobs:
         run: |
           scripts/conform-fixture.sh rust/target/debug/garita "$RUNNER_TEMP/garita-fixture"
           echo "$RUNNER_TEMP/garita-fixture/bin" >> "$GITHUB_PATH"
-      - uses: urzuahq/platform/ci/actions/agent-cli-contract@897021aff606c9d377b99ff203e528449ba7b9f4 # v0.5.0
+      - uses: urzuahq/platform/ci/actions/agent-cli-contract@21886db0427ea52c580734377df87e3ee8f5cb36 # v0.6.0
         with:
           binary: rust/target/debug/garita
           schemas-dir: rust/crates/garita-core/tests/contract
