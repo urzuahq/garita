@@ -12,29 +12,33 @@ garita owns which paths need a person, in CI and in the agent's session (the mai
 of 2026-12-01). Today the session gate is a list in urzua's configuration, and CI judges with
 garita's policy, so the two can disagree. This RFC proposes:
 
-1. **A read-only query,** `garita policy --path <p>...`, that answers per path, with no diff and
-   no checks run: the path's class, `needs_person`, what matched it, and a `mode` the agent
-   harness acts on before a write lands.
+1. **A read-only query,** `garita policy`, that answers per path, with no diff and no checks run:
+   the path's class, `needs_person`, what matched it, and a `mode` the agent harness acts on
+   before a write lands.
 2. **A session answer that gates the session only.** A person's chat answer in `ask` mode is bound
-   to the path and the sha256 of the proposed content. It never fills a forge review seat
-   (decision 643, "c: GitHub counts").
-3. **Matching that folds Unicode case and normalises to NFC,** everywhere, so `.Claude/x`, which
-   lands on `.claude/x` on a case-folding filesystem, is judged as `.claude/x`. This amends RFC-3
+   to the path and the sha256 of the resulting file. It never fills a forge review seat (decision
+   643, "c: GitHub counts").
+3. **Matching that folds Unicode case and normalises to NFC,** everywhere, so `.Agent/x`, which
+   lands on `.agent/x` on a case-folding filesystem, is judged as `.agent/x`. This amends RFC-3
    and RFC-10, so it is the maintainer's.
-4. **Links resolved by the harness** before it asks.
+4. **Canonical paths and links,** resolved by the harness and checked by garita.
 5. **A migration** from urzua's path list to garita's policy, with the stricter of the two winning
    until parity is shown.
 
+Where this record puts a requirement on the harness, garita checks what it can and answers
+`refuse` when the check fails; a client that cannot meet a requirement garita cannot check treats
+the write as `refuse`.
+
 ## Amends
 
-- **RFC-3 §3, "Matching is deterministic".** Paths and patterns are compared after NFC
-  normalisation and Unicode case folding, and a path's class is the higher of its exact and its
-  folded match (§3). Guarded: the maintainer's to accept.
+- **RFC-3 §3, "Matching is deterministic".** Paths and patterns are matched exactly and after NFC
+  normalisation and Unicode case folding, and the two results combine per field (§3). Guarded: the
+  maintainer's to accept.
 - **RFC-3 §3, a class's fields.** A class gains `session: refuse | ask`, `refuse` when omitted
   (§1).
-- **RFC-10 §2 and §3.** The reference function matches as §3 says, and the alphabet gains an
-  upper-case letter, so the harnesses reach the folded path (§3). Guarded: the maintainer's to
-  accept.
+- **RFC-10 §2 and §3.** The reference function matches as §3 says, and the inputs gain an
+  upper-case letter, a precomposed and decomposed pair, and non-ASCII folds (§3). Guarded: the
+  maintainer's to accept.
 - **RFC-1 §7, "Agent hook".** The surface gains a `PreToolUse` hook on the agent's file-writing
   tools that runs `garita policy` (§1).
 
@@ -54,32 +58,49 @@ second.
 
 **garita's matcher is case-sensitive.** `glob::matches` compares characters exactly; only the
 `.tla` and `.qnt` built-ins spell both cases with classes (`risk.rs:12`). urzua's gate matches
-case-insensitively. On macOS and Windows a write to `.Claude/settings.json` lands on
-`.claude/settings.json`, and garita would judge it by a path no rule names.
+case-insensitively. On macOS and Windows a write to `.Agent/settings.json` lands on
+`.agent/settings.json`, and garita would judge it by a path no rule names.
 
 ## Proposal
 
 ### 1. The query
 
 ```
-garita policy --base <ref> --path <p> [--path <p>]...
+garita policy --git-dir <dir> --work-tree <dir> --base <oid> --path <p> [--path <p>]...
 ```
 
 A command of its own, not a flag on `risk`: `risk` judges a change and gives one class with
 `pass` or `not-run`; `policy` judges paths that need not exist and gives one answer per path.
 Keeping them apart leaves `risk`'s report and its consumers unchanged. It reads git objects and
-writes nothing, so `describe` declares it safe.
+`lstat`s the paths asked, writes nothing, and `describe` declares it safe.
+
+**What the harness pins.** At session start, the harness records three things the session cannot
+change afterwards, and passes them on every query:
+
+- `--git-dir` and `--work-tree`, resolved once. A linked worktree's `.git` is a file naming the git
+  dir; pinned, a rewritten `.git` cannot point garita at another repository's policy.
+- `--base`, the target branch's tip as a full commit id, read from the forge or from configuration
+  the session cannot write. A ref name is refused: the session can push its own branch, retarget
+  `origin/HEAD` with `git remote set-head`, or change an upstream with `git branch -u`.
+
+**How garita reads.** With `GIT_NO_REPLACE_OBJECTS=1`, `GIT_NO_LAZY_FETCH=1`, and the
+environment `git/isolated.rs` clears (alternates, grafts, the shallow file, the replace ref base,
+global and system configuration). A missing object is unreadable, never fetched.
 
 **Which policy.** The one RFC-3 §3 judges a change by, as amended in PR #92: the `risk` sections at
-the merge base of HEAD with the base ref and at the base ref's tip, the stricter winning, under the
-same rules for a mismatch. `--base` is required and names the session's target branch as a
-remote-tracking ref, such as `origin/main`; a local branch, which the session's own commits move,
-is refused (open question 4). The working tree, the index and HEAD are never
-read, so a session cannot lower its gate by editing `.garita/config.yaml` before it asks, nor by
-committing the edit. That file is built-in protected (RFC-3 §3), so the edit itself is refused or
-asked. With no merge base, the tip's policy judges alone: no diff is needed, and the tip is not
-the session's. With no base ref that resolves, or a policy that is unreadable, every path is
-`refuse`.
+the merge base of HEAD with `--base` and at `--base` itself, combined per field, with the same rules
+for a mismatch. The merge base is an ancestor of the pinned tip, so the session can choose an older
+policy but never one outside the target's history, and the tip's half of the combination covers
+that. The working tree, the index and HEAD's own configuration are never read, so editing or
+committing `.garita/config.yaml` changes nothing a query sees until the edit is on the target.
+
+- **Only the merge base declares `risk:`:** its policy applies (#92).
+- **Only the tip declares it, or either side is unreadable:** the class is unreadable (#92).
+- **Neither declares it:** no policy. `class` is `null`, `source` is `no-policy`, and `mode`
+  follows the table below, so only its refusal rows apply.
+- **No merge base:** the tip's policy judges alone. No diff is read, and the tip is pinned. CI then
+  finds the change unreadable under #92 and needs a person, so the session may allow a write that
+  fails later; it never allows one CI would pass without a person (open question 5).
 
 **The output,** one JSON object, as every garita command prints (RFC-1 §5):
 
@@ -88,11 +109,11 @@ the session's. With no base ref that resolves, or a policy that is unreadable, e
   "schema_version": 1,
   "status": "pass",
   "policy": {
-    "base": "origin/main", "tip": "<commit>", "merge_base": "<commit>",
+    "tip": "<commit>", "merge_base": "<commit>",
     "paths": [
-      { "path": ".claude/settings.json", "class": "guarded", "source": "matched",
+      { "path": ".agent/settings.json", "class": "guarded", "source": "matched",
         "needs_person": true, "mode": "refuse",
-        "matched_by": [ { "pattern": ".claude/**", "class": "guarded", "folded": false } ] },
+        "matched_by": [ { "pattern": ".agent/**", "class": "guarded", "folded": false } ] },
       { "path": "docs/guide.md", "class": "routine", "source": "matched",
         "needs_person": false, "mode": "allow",
         "matched_by": [ { "pattern": "docs/**", "class": "routine", "folded": false } ] }
@@ -102,41 +123,54 @@ the session's. With no base ref that resolves, or a policy that is unreadable, e
 ```
 
 - `class`, `source`, `needs_person` and `matched_by` mean what they mean in RFC-3 §6, for one
-  path. `source` is `base-unreadable` when the class is, with `class` `null`. `folded` is `true`
-  when only the folded match (§3) set the class.
-- **`mode`** is what the harness does before the write:
+  path. `source` is `base-unreadable` when the class is unreadable, with `class` `null`. `folded`
+  is `true` when the entry came from the folded match (§3).
+- **`mode`** is what the harness does before the write. The first row that applies decides:
 
-| The path | `mode` |
-|---|---|
-| `needs_person` is `false` | `allow` |
-| `needs_person` is `true`, and the class's `session` is `ask` | `ask` |
-| `needs_person` is `true`, and `session` is `refuse` or omitted | `refuse` |
-| unreadable class, a `--base` that is missing, local or does not resolve, `..` or an absolute path, or under `.git/` | `refuse` |
+| # | The path | `mode` |
+|---|---|---|
+| 1 | Not canonical (§4): absolute, an empty, `.` or `..` segment, a `\` or NUL, a symbolic link in any existing component, or a file with more links than the paths asked for it | `refuse` |
+| 2 | A segment that names the git dir (below) | `refuse` |
+| 3 | The class is unreadable | `refuse` |
+| 4 | It matches a built-in protected pattern (RFC-3 §3), whatever `session` says, while open question 1 stands | `refuse` |
+| 5 | `needs_person` is `true`, and `session` is `refuse` or omitted | `refuse` |
+| 6 | `needs_person` is `true`, and `session` is `ask` | `ask` |
+| 7 | `needs_person` is `false`, or there is no policy | `allow` |
 
-  The stricter of the two policies decides `session`: `refuse` wins. `enforce: false` does not
-  change `mode`, as it does not change `garita/needs-person` (RFC-11 draft, §6).
-- **Anything else is `refuse`.** A `status` other than `pass`, a path missing from `paths`, a
-  `mode` the harness does not know, or no answer within its ceiling, is `refuse` for every path
-  asked. The harness's `on_unjudged: deny` already does this; the record states it so that a second
-  client does the same.
-- **`.git/` is always `refuse`.** git tracks nothing there, so no policy can name it, and a hook
-  written there runs code.
+  `needs_person` and `session` are combined across the two policies and the two matches (§3):
+  `needs_person` if any says so, `refuse` if any says so. `enforce: false` does not change `mode`,
+  as it does not change `garita/needs-person` (RFC-11 draft, §6).
+- **The git dir, row 2.** A segment names it when, after removing the code points HFS+ ignores,
+  NFC, case folding, cutting at the first `:` (an NTFS stream), and stripping trailing dots and
+  spaces, it equals `.git` or `git~1`. This mirrors git's own `verify_path` with
+  `core.protectHFS` and `core.protectNTFS`, at any depth: `.git`, `.GIT/hooks/x`, `.git./config`,
+  `GIT~1/x` and `sub/.git/x` are all refused. git tracks nothing there, and a hook written there
+  runs code.
+- **Anything else is `refuse`.** A `status` other than `pass`, a missing or malformed flag, a path
+  missing from `paths`, a `mode` the client does not know, or no answer within its ceiling, is
+  `refuse` for every path asked. The harness's `on_unjudged: deny` already does this; the record
+  states it so that a second client does the same.
 
 **Latency.** The query reads two configuration blobs with one `git cat-file --batch` and one
-`git merge-base`, and matches in memory. The budget is 100 ms for up to 100 paths on a local
-repository, measured in a benchmark. garita stops at 10 s and answers `not-run`, well inside the
-harness's 120 s ceiling.
+`git merge-base`, `lstat`s each path's components, and matches in memory. The budget is 100 ms for
+up to 100 paths on a local repository, measured in a benchmark. garita stops at 10 s and answers
+`not-run`, well inside the harness's 120 s ceiling.
 
 **The contract.** The query's shape is garita's extended contract (RFC-1 §5) until a second tool
 answers the same question. Then it is proposed to agent-cli-kit as a profile: a per-path answer
-with `path`, `mode` (`allow`, `ask`, `refuse`), `needs_person` and an opaque `matched_by`, and the
-rule that anything unknown is `refuse`. The kit owns that profile; garita implements it.
+with `path`, `mode` (`allow`, `ask`, `refuse`), `needs_person` and an opaque `matched_by`, the
+pinned inputs, and the rule that anything unknown is `refuse`. The kit owns that profile; garita
+implements it.
 
 ### 2. `ask` gates the session only
 
-- **What the harness binds.** A person's chat answer is bound to the repo-relative path and the
-  sha256 of the full proposed content, optionally with its git blob id. There is no tree id in a
-  session. A different content, path or answer from `garita policy` needs a new answer.
+- **Who may answer.** The harness accepts an answer only from its human-input channel: never from
+  another agent's message, a tool result, a file or a hook's output. With no person attached to the
+  session, `ask` is `refuse`. This is required before `session: ask` is enabled (Phase 3).
+- **What the harness binds.** The answer is bound to the repo-relative path and the sha256 of the
+  full file the write leaves, optionally with its git blob id; for an edit, that is the file after
+  the edit. The harness writes exactly the bytes it hashed. A different content, path or answer
+  from `garita policy` needs a new answer. There is no tree id in a session.
 - **What it never does.** It never counts as a forge approval and never fills a review seat
   (decision 643, RFC-11 draft §8). garita neither reads nor records it.
 - **CI is unchanged.** The change still needs `needs_person` met through the forge: code-owner
@@ -146,31 +180,48 @@ Signed attestation of a chat answer is on hold, and this record proposes none.
 
 ### 3. Case folding and NFC
 
-garita's matcher compares a path and a pattern after NFC normalisation and Unicode full case
-folding of both, in CI and in session, for `match`, `protected` and the built-ins alike.
+garita matches each path twice, in CI and in session, for `match`, `protected` and the built-ins
+alike: exactly, as today, and folded, with both path and pattern NFC-normalised and Unicode
+full-case-folded.
 
-- **The class is the higher of two matches.** A path is matched exactly, as today, and folded; its
-  class is the higher. Folding alone can lower a class: a path that matched nothing took `default`,
-  which may be the highest class, and its folded spelling may match a `routine` rule; a negated
-  class such as `[!a]` matches fewer folded paths. Taking the higher makes the change strictly
-  stricter.
-- **Escapes and classes fold too.** An escaped literal folds like any other. A character class
-  accepts a character when it accepts any character with the same fold.
-- **Why everywhere.** git on Linux can hold both `.claude/x` and `.Claude/x`; a checkout on a
+- **The two results combine per field,** as #92 combines two policies: the class the policy's order
+  ranks higher, `needs_person` if either says so, the larger `approvals` and `requires`,
+  `author_counts` only if both allow it, `refuse` over `ask`. Taking the higher class alone is not
+  enough: classes are ordered by name, not by `approvals`, so in `[core {approvals: 1}, bulk
+  {approvals: 0}]` the higher class needs no person. Per field, the result never asks for less
+  than the exact match does. Folding alone could: a path that matched nothing took `default`, and
+  its folded spelling may match a lower rule; `[!a]` matches fewer folded paths.
+- **Folded tokens.** Escaped literals fold like any other. In the folded arm, `?` and a character
+  class each consume one character of the folded path, and a class accepts it when it accepts any
+  character with the same single-character fold. A character whose fold is several characters
+  (`ß` to `ss`) is matched as those characters; the exact arm still matches `?` against `ß`.
+- **Why everywhere.** git on Linux can hold both `.agent/x` and `.Agent/x`; a checkout on a
   case-folding filesystem writes both to one file. Folding only in session would let CI pass a path
   the session would refuse.
-- **The built-ins stay as written.** `**/*.[tT][lL][aA]` folds to the same matches as `**/*.tla`;
-  the patterns are left alone.
+- **The built-ins stay as written.** `**/*.[tT][lL][aA]` folds to the same matches as `**/*.tla`.
+- **Tests.** RFC-10's harnesses gain an upper-case letter in the alphabet and a property that the
+  folded result never asks for less than the exact one. The unit tests in `glob.rs` gain a
+  precomposed and decomposed pair (`é`, U+00E9, and `e` U+0301), U+212A KELVIN SIGN folding to `k`,
+  and `ß` against `ss` and `SS`. The folding tables are tested, not proved.
 
-### 4. Links
+### 4. Canonical paths and links
 
-- **The harness resolves links before it asks.** For a write through a symbolic link, at the path
-  or in any parent directory, it queries both the path as written and the real repo-relative
-  target, and the stricter answer holds. A target outside the repository is `refuse`.
-- **Hard links.** A file with a link count above 1 is queried under every repo-relative path the
-  harness finds for it; when it cannot list them, the write is `refuse`.
+- **The harness canonicalises before it asks.** It converts `\` to `/`, resolves every symbolic
+  link in the path and its parents, and asks with the canonical on-disk path, made repo-relative.
+  That also turns NTFS trailing-dot, 8.3 and stream forms into the file's real name. A target
+  outside the work tree is `refuse`. When it resolved a link, it asks with the path as written
+  too, and the stricter answer holds.
+- **garita checks it.** It `lstat`s each existing component of each path under the pinned work
+  tree, and a symbolic link anywhere is `refuse` (row 1).
+- **Hard links.** For a file with `st_nlink` above 1, the harness asks with every repo-relative
+  path it finds for it. garita groups the paths asked by device and inode, and refuses a file
+  whose group is smaller than its `st_nlink` (row 1).
+- **The write.** The harness writes to the canonical path it asked about, following no symbolic
+  link in any component (`openat2` with `RESOLVE_NO_SYMLINKS`, or `O_NOFOLLOW` on each
+  component), and serialises judged writes against its Bash tool, so no link appears between the
+  query and the write. A client that cannot do both treats the write as `refuse`.
 - **CI judges each path alone.** git stores no hard links, and stores a symbolic link as a blob
-  holding its target, so in CI each path a change touches is judged by itself.
+  holding its target, so in CI each path a change touches is judged by itself (open question 2).
 
 ### 5. Migration
 
@@ -178,10 +229,10 @@ folding of both, in CI and in session, for `match`, `protected` and the built-in
 |---|---|---|
 | 0 | Each repository's garita policy names every path urzua's `authority.paths` gates, in `risk.protected` or a `match` rule to a class with `approvals` of 1 or more. A component prefix `p` becomes `p` and `p/**`. The forge's CODEOWNERS covers them (RFC-11 draft, §3) | Every gated path is in the repository's policy. garita's built-ins cover only `.garita/**`, `.github/workflows/**` and the spec files, so without this step garita is no superset |
 | 1 | The harness runs a garita client beside urzua's gate. Both answer; the stricter wins | Every repository's sessions query both |
-| 2 | A parity fixture per repository: for every path urzua gates, with a child path, a case variant and an NFD spelling, `garita policy` gives `needs_person: true` and a `mode` at least as strict, ordered `allow` < `ask` < `refuse` | The fixture passes in each repository's CI, and §3 is built |
+| 2 | A parity fixture per repository: for every path urzua gates, a child path, a case variant, an NFD spelling, NTFS (`x.`, `GIT~1`) and HFS+ (ignorable code point) spellings, and a write through a symlinked parent, `garita policy` gives `needs_person: true` and a `mode` at least as strict, ordered `allow` < `ask` < `refuse` | The fixture passes in each repository's CI, and §3 and §4 are built |
 | 3 | `garita risk`, with `garita/needs-person` (RFC-11 draft), is the forge's required check for paths | `garita doctor` is clean on the rules RFC-11 lists |
-| 4 | The maintainer removes `paths:` from urzua's configuration; urzua's own ADR is amended on urzua's side | One source remains |
-| 5 | `ask` mode: classes may set `session: ask` | The maintainer enables it per class |
+| 4 | The maintainer removes `paths:` from urzua's configuration; urzua's own ADR is amended on urzua's side. The harness's own hook configuration stays in each repository's policy and stays refused by the harness itself, as a built-in of its own | One source of path policy remains |
+| 5 | `ask` mode: classes may set `session: ask`, once §2's human-input rule is built | The maintainer enables it per class |
 
 Step 2 needs §3: urzua matches case-insensitively, so parity on a case variant fails until garita
 folds too.
@@ -189,7 +240,7 @@ folds too.
 ## Phases
 
 - **Phase 1:** `garita policy` with `refuse` and `allow` only; §3 in the matcher, with RFC-10's
-  harnesses updated; migration steps 0 to 2.
+  harnesses and the `glob.rs` tests updated; migration steps 0 to 2.
 - **Phase 2:** steps 3 and 4.
 - **Phase 3:** step 5, `session: ask`.
 
@@ -198,25 +249,24 @@ folds too.
 Each has a default that fails closed, which holds until it is answered.
 
 1. **`ask` on built-in protected paths.** Whether a class's `session: ask` reaches `.garita/**`
-   and the CI workflows. Default: those paths are always `refuse` in session.
+   and the CI workflows. Default: those paths are always `refuse` in session (row 4).
 2. **A symbolic link's target in CI.** Whether a change that adds or retargets a symbolic link
    takes the class of its target as well as its own path, and the highest class when the target
    leaves the repository. Default: it does.
 3. **Full or simple case folding.** Full folding (`ß` to `ss`) matches more than simple folding and
    no filesystem folds the same way. Default: full, which matches more.
-4. **Refs a session can move.** Even a remote-tracking ref lives in the session's own clone, and
-   a session with a shell can move it; Bash writes are reported after the fact, not judged before.
-   Whether the harness should read the target tip from the forge instead. Default: a remote-tracking
-   `--base` only (§1); the session gate is an early refusal, and CI is the gate that binds.
-5. **No merge base.** Whether the tip alone judges (§1), or every path is `refuse` as RFC-3 §3
-   treats a change with no merge base. Default: the tip alone, since no diff is read and the tip is
-   not the session's; reverts to `refuse` if the maintainer prefers RFC-3's rule.
+4. **A target that moves.** The tip is pinned at session start, and the target branch may move
+   during a long session. Whether the harness re-reads it. Default: the pin holds for the session;
+   a policy tightened since is enforced in CI, which reads the tip at its own time.
+5. **No merge base.** Whether the tip alone judges (§1), or every path is `refuse`, as RFC-3 §3
+   makes a change with no merge base unreadable. Default: the tip alone, which may allow a write CI
+   later sends to a person, but never one CI would pass without a person.
 
 ## Non-goals
 
 - Counting approvals or reading a chat answer in CI.
 - Judging Bash writes before they land; the harness reports them after.
-- Deciding who answers `ask`; the harness and the forge do.
+- Deciding who answers `ask`, beyond requiring a person on the harness's human-input channel.
 
 ## References
 
@@ -227,4 +277,6 @@ Each has a default that fails closed, which holds until it is answered.
 - RFC-10 §2 and §3: the matcher's inputs and the reference function.
 - The draft RFC-11 in PR #89 (https://github.com/urzuahq/garita/pull/89): approvals belong to the
   forge, `garita/needs-person`, and chat approvals (§8).
-- `rust/crates/garita-core/src/glob.rs` and `rust/crates/garita-core/src/risk.rs`.
+- `rust/crates/garita-core/src/glob.rs`, `rust/crates/garita-core/src/risk.rs` and
+  `rust/crates/garita-io/src/git/isolated.rs`.
+- git's `verify_path`, `core.protectHFS` and `core.protectNTFS`.
