@@ -1,0 +1,31 @@
+---
+Stable-Id: 01M8STNZ7YXJNT2M3SYYF91XG2
+Status: Planned
+Phase: 1
+Track: rfc-12
+Blocked-on: MILE-7 (RFC-12 merged)
+---
+# 9 — Phase 1: `garita policy` query
+
+## What
+
+Build RFC-12 Phase 1: the read-only `garita policy` command, with the pins, the `mode` table (`refuse` and `allow` only), Unicode case folding and NFC in the matcher, canonical path and link checks, and the latency benchmark.
+
+## Why
+
+The maintainer said on 2026-12-01: "in terms of the plan, I think everything looks good ... Yeah, I'm happy with the direction of everything." The approved plan has CI, pre-commit and the agent harness all calling garita, so that the session gate and CI read one policy. Today the session gate is a path list in urzua's configuration and CI judges with garita's policy, so the two can disagree. Decision 785 (a) makes the harness seam explicit inside urzua now; this query is what the seam calls once the harness becomes a component of its own. Decision 784 leaves approvals to the forge; this query answers "which path needs a person" and never "who approved".
+
+## Done means
+
+- Pins: `garita policy --git-dir --work-tree --root-id --base --path` reads the policy at the merge base and the tip through a private git dir, and a test that fails first, then passes, shows a changed `.garita/config.yaml` in the work tree changes no answer.
+- Mode table: each of RFC-12's seven rows has a test that fails first, then passes, and any `status` other than `pass` or a missing path is `refuse`; `ask` is not built.
+- Folding: `garita-core`'s matcher judges a path exactly and folded, and combines the two per field; RFC-10's harnesses gain an upper-case letter and a property that the folded result never asks for less than the exact one; `glob.rs` tests cover `é` as a precomposed and a decomposed pair, U+212A KELVIN SIGN against `k`, and `ß` against `ss` and `SS`.
+- Links: a path with a symbolic link in any existing component, a file with more hard links than the paths asked for it, and a changed root identity are each `refuse`, under tests; and a `.git` segment in its HFS+, NTFS and 8.3 spellings is `refuse`.
+- Latency: a benchmark in the repository shows under 100 ms for 100 paths on a local repository, and the query stops at 10 s with `not-run`.
+- `garita describe` declares the command safe, and `garita contract-check` passes.
+
+> **Revision log**
+>
+> | Date | Change | Class |
+> |---|---|---|
+> | 2026-12-01 | Filed | structural |
