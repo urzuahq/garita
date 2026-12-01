@@ -13,8 +13,8 @@ of 2026-12-01). Today the session gate is a list in urzua's configuration, and C
 garita's policy, so the two can disagree. This RFC proposes:
 
 1. **A read-only query,** `garita policy`, that answers per path, with no diff and no checks run:
-   the path's class, `needs_person`, what matched it, and a `mode` the agent harness acts on
-   before a write lands.
+   the path's class, `needs_person`, what matched it, and a `mode` the agent harness
+   (`agent-harness`, a component of its own) acts on before a write lands.
 2. **A session answer that gates the session only.** A person's chat answer in `ask` mode is bound
    to the path and the sha256 of the resulting file. It never fills a forge review seat (decision
    643, "c: GitHub counts").
@@ -25,9 +25,11 @@ garita's policy, so the two can disagree. This RFC proposes:
 5. **A migration** from urzua's path list to garita's policy, with the stricter of the two winning
    until parity is shown.
 
-Where this record puts a requirement on the harness, garita checks what it can and answers
+Where this record puts a requirement on the agent harness, garita checks what it can and answers
 `refuse` when the check fails; a client that cannot meet a requirement garita cannot check treats
-the write as `refuse`.
+the write as `refuse`. "The harness" below is the agent harness.
+
+A follow-up record, "Judging a proposed edit", extends this query to content and adapters.
 
 ## Amends
 
