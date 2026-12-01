@@ -3,30 +3,36 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use garita_core::adapter::ToolFinding;
-use garita_core::clean_tree::{DIRTY, unclean};
+use garita_core::clean_tree::{DIRTY, Unclean, unclean};
 use garita_core::report::{RunError, Severity, rerun_argv};
 
 use super::{Found, Job, Stop};
 use crate::engine::regenerate::{bytes_of, refused_path, shown, under};
-use crate::git;
+use crate::git::{self, EntryKind, Isolated};
+
+/// garita's own directory, which it writes during the run and the tree must not hold.
+const RECEIPTS: &str = ".garita/receipts";
 
 pub(super) fn run(job: &Job<'_>, deadline: Instant) -> Result<Found, Stop> {
-    let status = git::worktree_status(job.root, job.tree, deadline)
-        .map_err(|e| Stop::git(e, "read the working tree"))?;
-    let dirty = unclean(&status).map_err(RunError::environment)?;
-    let entries =
-        git::ls_tree(job.root, job.tree, deadline).map_err(|e| Stop::git(e, "read the tree"))?;
-    let examined = u64::try_from(entries.len()).unwrap_or(u64::MAX);
-    if dirty.is_empty() {
-        let paths: Vec<&[u8]> = entries.iter().map(|e| e.path.as_slice()).collect();
-        kept_as_named(job.root, &paths)?;
-    }
+    let objects =
+        git::objects_dir(job.root).map_err(|e| Stop::git(e, "find the object directory"))?;
+    let format =
+        git::object_format(job.root).map_err(|e| Stop::git(e, "read the object format"))?;
+    let top = Tree {
+        worktree: job.root.to_path_buf(),
+        prefix: Vec::new(),
+        objects,
+        oid: job.tree.as_str().to_string(),
+    };
+    let mut judged = Judged::default();
+    judge(&top, &format, deadline, &mut judged)?;
     let repro = rerun_argv(Some(job.trigger), &[&job.check.name], &[]);
-    let findings = dirty
+    let findings = judged
+        .dirty
         .into_iter()
         .map(|u| {
             let file = shown(&u.path);
@@ -48,11 +54,136 @@ pub(super) fn run(job: &Job<'_>, deadline: Instant) -> Result<Found, Stop> {
             f
         })
         .collect();
+    let no_op = (judged.examined == 0).then(|| {
+        format!(
+            "{} compared nothing: the tree being judged holds no path",
+            job.check.name
+        )
+    });
     Ok(Found {
         findings,
-        examined: Some(examined),
+        examined: Some(judged.examined),
+        no_op,
         ..Found::default()
     })
+}
+
+/// A tree to judge and the working directory that should hold it.
+struct Tree {
+    worktree: PathBuf,
+    /// The repository-relative path of `worktree` with a trailing `/`; empty at the top.
+    prefix: Vec<u8>,
+    objects: PathBuf,
+    oid: String,
+}
+
+#[derive(Default)]
+struct Judged {
+    dirty: Vec<Unclean>,
+    examined: u64,
+}
+
+/// Every working path under `tree.worktree` that is not as `tree` holds it, each submodule
+/// read the same way against the commit the tree records for it.
+fn judge(tree: &Tree, format: &str, deadline: Instant, out: &mut Judged) -> Result<(), Stop> {
+    let top = tree.prefix.is_empty();
+    let git = Isolated::new(&tree.worktree, &tree.objects, format)
+        .map_err(|e| Stop::git(e, "make a git directory to read the working tree from"))?;
+    let entries = git
+        .ls_tree(&tree.oid, deadline)
+        .map_err(|e| Stop::git(e, "read the tree"))?;
+    if let Some(e) = entries.iter().find(|e| top && in_receipts(&e.path)) {
+        return Err(Stop::environment(format!(
+            "the tree holds `{}`, inside {RECEIPTS}, which garita writes during the run",
+            shown(&e.path)
+        )));
+    }
+    out.examined = out
+        .examined
+        .saturating_add(u64::try_from(entries.len()).unwrap_or(u64::MAX));
+    git.read_tree(&tree.oid, deadline)
+        .map_err(|e| Stop::git(e, "read the tree"))?;
+    let exclude: &[&str] = if top { &[RECEIPTS] } else { &[] };
+    let status = git
+        .status(exclude, deadline)
+        .map_err(|e| Stop::git(e, "read the working tree"))?;
+    let dirty = unclean(&status).map_err(RunError::environment)?;
+    if dirty.is_empty() {
+        let paths: Vec<&[u8]> = entries.iter().map(|e| e.path.as_slice()).collect();
+        kept_as_named(&tree.worktree, &paths).map_err(|e| prefixed(e, &tree.prefix))?;
+    }
+    out.dirty.extend(dirty.into_iter().map(|u| Unclean {
+        path: [tree.prefix.as_slice(), &u.path].concat(),
+        how: u.how,
+    }));
+    for e in entries.iter().filter(|e| e.kind == EntryKind::Gitlink) {
+        let path = [tree.prefix.as_slice(), &e.path].concat();
+        let worktree = under(&tree.worktree, &e.path)?;
+        let sub = Tree {
+            objects: submodule_objects(&worktree, &path)?,
+            worktree,
+            prefix: [path.as_slice(), b"/"].concat(),
+            oid: e.oid.clone(),
+        };
+        judge(&sub, format, deadline, out)?;
+    }
+    Ok(())
+}
+
+fn in_receipts(path: &[u8]) -> bool {
+    let dir = RECEIPTS.as_bytes();
+    path == dir
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with(b"/"))
+}
+
+fn prefixed(e: RunError, prefix: &[u8]) -> RunError {
+    if prefix.is_empty() {
+        return e;
+    }
+    let message = format!(
+        "in the submodule `{}`: {}",
+        shown(prefix.strip_suffix(b"/").unwrap_or(prefix)),
+        e.message
+    );
+    e.with_message(message)
+}
+
+/// The object directory of the submodule checked out at `dir`; one that is not checked out
+/// cannot be judged.
+fn submodule_objects(dir: &Path, path: &[u8]) -> Result<PathBuf, Stop> {
+    let unjudged = |why: String| {
+        Stop::environment(format!(
+            "the submodule `{}` {why}, so its working tree cannot be judged",
+            shown(path)
+        ))
+    };
+    let dot = dir.join(".git");
+    let meta = fs::symlink_metadata(&dot).map_err(|_| unjudged("is not checked out".into()))?;
+    let mut gitdir = if meta.is_dir() {
+        dot
+    } else if meta.is_file() {
+        let text = fs::read_to_string(&dot)
+            .map_err(|e| unjudged(format!("has a `.git` file garita cannot read: {e}")))?;
+        let target = text
+            .strip_prefix("gitdir: ")
+            .map(str::trim_end)
+            .ok_or_else(|| unjudged("has a `.git` file that names no git directory".into()))?;
+        dir.join(target)
+    } else {
+        return Err(unjudged(
+            "has a `.git` that is neither a directory nor a file".into(),
+        ));
+    };
+    if let Ok(common) = fs::read_to_string(gitdir.join("commondir")) {
+        gitdir = gitdir.join(common.trim_end());
+    }
+    let objects = gitdir.join("objects");
+    if !objects.is_dir() {
+        return Err(unjudged("has no object directory".into()));
+    }
+    Ok(objects)
 }
 
 /// Fails unless every component of every tree path is in its directory's listing under exactly

@@ -95,7 +95,7 @@ fn weaken(
     at: &At<'_>,
     touched: &[String],
     settings: &Settings,
-) -> Result<(Vec<Weakening>, usize), String> {
+) -> Result<(Vec<Weakening>, Vec<String>), String> {
     let fail = |e: git::GitError| e.to_string();
     let changed = git::raw_changes(at.root, at.merge_base, at.staged, at.deadline).map_err(fail)?;
     let read: Vec<&git::DiffPath> = changed.iter().filter(|c| settings.reads(&c.name)).collect();
@@ -104,7 +104,7 @@ fn weaken(
             "{missing} changed, but the pass's diff does not list it"
         ));
     }
-    let count = read.len();
+    let names: Vec<String> = read.iter().map(|c| c.name.clone()).collect();
     let mut found = Vec::new();
     let mut text = Vec::new();
     for path in read {
@@ -115,7 +115,7 @@ fn weaken(
         }
     }
     if text.is_empty() {
-        return Ok((found, count));
+        return Ok((found, names));
     }
     let bytes: Vec<&[u8]> = text.iter().map(|p| p.bytes.as_slice()).collect();
     let stats =
@@ -135,7 +135,7 @@ fn weaken(
             .map_err(fail)?;
         found.extend(examine(settings, &path.name, Change::Patch(&patch)));
     }
-    Ok((found, count))
+    Ok((found, names))
 }
 
 /// A `test-weakening` check: the escalation's pass with the check's own settings and timeout,
@@ -157,12 +157,14 @@ pub(crate) fn check(job: &Job<'_>, settings: &Settings, deadline: Instant) -> Re
             staged,
             deadline,
         };
-        let (found, read) = weaken(&at, &[], &owned)?;
-        let in_tree = read > 0 || reads_tree(&at, &tree, &owned)?;
-        Ok::<_, String>((found, read, in_tree))
+        let (found, mut read) = weaken(&at, &[], &owned)?;
+        read.extend(read_in_tree(&at, &tree, &owned)?);
+        read.sort();
+        read.dedup();
+        Ok::<_, String>((found, read.len()))
     };
     let remaining = deadline.saturating_duration_since(Instant::now());
-    let (found, read, in_tree) = match within(remaining, work) {
+    let (found, read) = match within(remaining, work) {
         Ok(Ok(done)) => done,
         Ok(Err(_)) | Err(_) if Instant::now() >= deadline => return Err(Stop::TimedOut),
         Ok(Err(why)) | Err(why) => {
@@ -178,9 +180,9 @@ pub(crate) fn check(job: &Job<'_>, settings: &Settings, deadline: Instant) -> Re
             findings.push(f);
         }
     }
-    let no_op = (!in_tree).then(|| {
+    let no_op = (read == 0).then(|| {
         format!(
-            "{} read nothing: no file in the tree matches `tests` or `expected`",
+            "{} read nothing: no file in the tree or the change matches `tests` or `expected`",
             job.check.name
         )
     });
@@ -192,12 +194,15 @@ pub(crate) fn check(job: &Job<'_>, settings: &Settings, deadline: Instant) -> Re
     })
 }
 
-/// Whether any path of `tree` is one the settings read; a path that is not UTF-8 matches no glob.
-fn reads_tree(at: &At<'_>, tree: &ObjectId, settings: &Settings) -> Result<bool, String> {
+/// The paths of `tree` the settings read; a path that is not UTF-8 matches no glob.
+fn read_in_tree(at: &At<'_>, tree: &ObjectId, settings: &Settings) -> Result<Vec<String>, String> {
     let entries = git::ls_tree(at.root, tree, at.deadline).map_err(|e| e.to_string())?;
     Ok(entries
         .iter()
-        .any(|e| std::str::from_utf8(&e.path).is_ok_and(|p| settings.reads(p))))
+        .filter_map(|e| std::str::from_utf8(&e.path).ok())
+        .filter(|p| settings.reads(p))
+        .map(str::to_string)
+        .collect())
 }
 
 /// `work`'s result, or why there is none: it ran past `timeout` or panicked.

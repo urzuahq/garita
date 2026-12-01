@@ -229,6 +229,8 @@ fn a_submodule_that_is_not_checked_out_is_not_run() {
         CheckStatus::NotRun,
         "{report:#?}"
     );
+    let error = report.error.as_deref().unwrap_or_default();
+    assert!(error.contains("`sub` is not checked out"), "{error}");
 }
 
 /// A repository whose `writer` check runs `body` from the root, before `clean-tree`.
@@ -263,12 +265,27 @@ fn clean_tree_runs_no_filter_the_repository_configures() {
     let marker = repo.base().join("filter-ran");
     repo.write(".gitattributes", "*.txt filter=probe\n");
     repo.commit_all("attributes");
-    let command = format!("sh -c 'touch {}; cat'", marker.display());
+    let command = format!("sh -c 'echo x >> {}; cat'", marker.display());
     repo.git(&["config", "filter.probe.clean", &command]);
     repo.git(&["config", "filter.probe.smudge", "cat"]);
+    let runs = || {
+        fs::read_to_string(&marker)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    repo.run_named(Trigger::Ci, &["ok"]);
+    let without = runs();
+    repo.run_named(Trigger::Ci, &["ok"]);
+    let before = runs();
+    assert_eq!(
+        before - without,
+        without,
+        "the filter runs a fixed number of times per run"
+    );
     let report = clean(&repo, Trigger::Ci);
     assert_passes(&report);
-    assert!(!marker.exists(), "clean-tree ran a filter");
+    assert_eq!(runs() - before, without, "clean-tree ran a filter");
 }
 
 #[test]
@@ -329,8 +346,9 @@ fn a_file_a_check_in_a_later_stage_writes_makes_the_tree_dirty() {
 #[test]
 fn a_tree_that_tracks_a_file_under_the_receipts_directory_is_not_run() {
     let repo = clean_repo();
+    repo.write(".gitignore", ".turbo/\n");
     repo.write(".garita/receipts/kept.txt", "k\n");
-    repo.git(&["add", "-f", ".garita/receipts/kept.txt"]);
+    repo.git(&["add", ".gitignore", ".garita/receipts/kept.txt"]);
     repo.git(&["commit", "-q", "-m", "tracked receipt"]);
     let report = clean(&repo, Trigger::Ci);
     assert_eq!(
@@ -338,6 +356,8 @@ fn a_tree_that_tracks_a_file_under_the_receipts_directory_is_not_run() {
         CheckStatus::NotRun,
         "{report:#?}"
     );
+    let error = report.error.as_deref().unwrap_or_default();
+    assert!(error.contains(".garita/receipts/kept.txt"), "{error}");
 }
 
 #[test]

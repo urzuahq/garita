@@ -13,8 +13,10 @@ use garita_core::ObjectId;
 use garita_core::risk::Touched;
 use thiserror::Error;
 
+mod isolated;
 mod tree;
 
+pub use isolated::{Isolated, object_format, objects_dir};
 pub use tree::{EntryKind, TreeEntry, cat_blobs, diff_files, ls_tree};
 
 const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
@@ -47,6 +49,8 @@ pub enum GitError {
     Sink(String),
     #[error("could not use the temporary index {path}: {source}")]
     TempIndex { path: String, source: io::Error },
+    #[error("could not make the temporary git directory {path}: {source}")]
+    TempDir { path: String, source: io::Error },
 }
 
 /// A `git` command that ignores user settings that would change its output, and never prompts.
@@ -436,6 +440,8 @@ fn run_until_codes(mut cmd: Command, deadline: Instant, ok: &[i32]) -> Result<Ve
     let desc = describe(&cmd);
     let root = cmd.get_args().nth(1).map(PathBuf::from);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd.spawn().map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => GitError::GitMissing,
         _ => GitError::Spawn(e),
@@ -463,6 +469,7 @@ fn run_until_codes(mut cmd: Command, deadline: Instant, ok: &[i32]) -> Result<Ve
     );
     let status = loop {
         if Instant::now() >= deadline {
+            crate::process::kill_group(child.id());
             let _ = child.kill();
             let _ = child.wait();
             return Err(GitError::TimedOut(desc));
@@ -682,43 +689,6 @@ pub fn worktree_tree(root: &Path) -> Result<ObjectId, GitError> {
     let mut write = temp.command(root);
     write.arg("write-tree");
     object_id("write-tree", &run_cmd(write)?)
-}
-
-/// `git status --porcelain=v1 -z` of the working files against `tree`, read into a new index
-/// so no flag, stat cache or setting of the repository's own index or config can hide a change,
-/// and killed at `deadline`. Ignored files are left out; `.garita/receipts` is garita's own.
-pub fn worktree_status(
-    root: &Path,
-    tree: &ObjectId,
-    deadline: Instant,
-) -> Result<Vec<u8>, GitError> {
-    let temp = TempIndex::fresh(root)?;
-    let mut read = temp.command(root);
-    read.args(["read-tree", tree.as_str()]);
-    run_until(read, deadline)?;
-    let mut status = temp.command(root);
-    for setting in [
-        "core.fsmonitor=false",
-        "core.untrackedCache=false",
-        "core.ignoreStat=false",
-        "core.ignorecase=false",
-        "core.precomposeunicode=false",
-        "core.sparseCheckout=false",
-    ] {
-        status.args(["-c", setting]);
-    }
-    status.args([
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "--no-renames",
-        "--untracked-files=normal",
-        "--ignore-submodules=none",
-        "--",
-        ".",
-        ":(exclude).garita/receipts",
-    ]);
-    run_until(status, deadline)
 }
 
 /// Whether the working files differ from `tree`.

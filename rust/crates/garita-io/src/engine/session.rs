@@ -206,6 +206,7 @@ impl<'a> Session<'a> {
         let mut slots: Vec<Option<CheckResult>> = picks.iter().map(|_| None).collect();
         let mut skipped: Vec<Option<Stop>> = Vec::new();
         let mut stop: Option<Stop> = None;
+        let mut deferred: Vec<usize> = Vec::new();
         for stage in 0..config.stages.len().max(1) {
             let members: Vec<usize> = (0..picks.len())
                 .filter(|&i| group.get(i).copied().flatten() == Some(stage))
@@ -234,7 +235,11 @@ impl<'a> Session<'a> {
                     }
                 }
                 None => {
-                    self.run_group(picks, &members, scope, &mut slots);
+                    let (last, now): (Vec<usize>, Vec<usize>) = members
+                        .iter()
+                        .partition(|&&i| picks.get(i).is_some_and(runs_last));
+                    deferred.extend(last);
+                    self.run_group(picks, &now, scope, &mut slots);
                     let done: Vec<&CheckResult> = members
                         .iter()
                         .filter_map(|&i| slots.get(i)?.as_ref())
@@ -249,6 +254,7 @@ impl<'a> Session<'a> {
                 }
             }
         }
+        self.run_group(picks, &deferred, scope, &mut slots);
         self.staged(picks, &group, slots, &skipped)
     }
 
@@ -370,7 +376,6 @@ impl<'a> Session<'a> {
                 *entry = Some(regenerate::run(&job));
             }
         }
-        builtins.sort_by_key(|(_, job)| job.runs_last());
         for (slot, job) in builtins {
             if let Some(entry) = slots.get_mut(slot) {
                 *entry = Some(builtin::run(&job));
@@ -658,6 +663,18 @@ struct Ran {
     finding: Option<Finding>,
     /// The checks skipped past the trigger's budget.
     budget_skipped: Vec<String>,
+}
+
+/// Whether the pick is a `clean-tree` check, which runs after every check of every stage that
+/// ran, so it holds them all to leaving the tree as it was (RFC-1 §10).
+fn runs_last(pick: &Pick<'_>) -> bool {
+    matches!(
+        pick,
+        Pick::Run(owned) if matches!(
+            owned.check.form,
+            CheckForm::Builtin { builtin: Builtin::CleanTree, .. }
+        )
+    )
 }
 
 /// The check a pick names, when it names one in the config.

@@ -51,11 +51,6 @@ impl Job<'_> {
             _ => None,
         }
     }
-
-    /// Whether the check must run after every other check of its stage.
-    pub fn runs_last(&self) -> bool {
-        self.builtin() == Some(Builtin::CleanTree)
-    }
 }
 
 /// What a builtin's verdict is read against.

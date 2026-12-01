@@ -144,6 +144,7 @@ pub fn run(inv: &Invocation) -> Result<Outcome, ProcessError> {
     let duration = clock.elapsed();
     let finished = SystemTime::now();
     let streams = readers.finish(&child);
+    kill_group(child.id());
     if let Some(e) = streams.error {
         return Err(output_err(e));
     }
@@ -316,10 +317,16 @@ impl Readers {
     }
 }
 
-#[cfg(unix)]
 fn kill_leftovers(child: &Child) {
+    kill_group(child.id());
+}
+
+/// Kills every process left in the group `leader` started, which the system `kill` reaches
+/// and std, without `unsafe`, does not.
+#[cfg(unix)]
+pub(crate) fn kill_group(leader: u32) {
     let _ = Command::new("kill")
-        .args(["-s", "KILL", "--", &format!("-{}", child.id())])
+        .args(["-s", "KILL", "--", &format!("-{leader}")])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -327,7 +334,7 @@ fn kill_leftovers(child: &Child) {
 }
 
 #[cfg(not(unix))]
-fn kill_leftovers(_child: &Child) {}
+pub(crate) fn kill_group(_leader: u32) {}
 
 fn spawn_reader<R: io::Read + Send + 'static>(
     mut stream: R,
