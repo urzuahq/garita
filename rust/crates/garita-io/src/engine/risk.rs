@@ -1,4 +1,5 @@
-//! The change's risk class, judged by the merge base's policy (RFC-3 §3).
+//! The change's risk class, judged by the policies at the merge base and the target branch's tip
+//! (RFC-3 §3).
 
 use std::path::Path;
 
@@ -7,6 +8,7 @@ use garita_core::config::Config;
 use garita_core::report::{
     Finding, Report, RequiredCheck, Risk, RunContext, RunError, Severity, Trigger,
 };
+use garita_core::risk::RiskPolicy;
 
 use super::checks;
 use super::finding::run_finding;
@@ -40,29 +42,48 @@ pub(crate) fn read(dir: &Path, version: &str, base: Option<&str>) -> Report {
     if let Some(error) = requires_error(&loaded.config, version) {
         return Report::not_run(context, RunError::config(error));
     }
-    let judged = judge(&root, base, false);
+    let mut judged = judge(&root, base, false);
     let requires_none = judged.requires_none(&loaded.config);
-    let mut findings = judged.findings;
+    let mut findings = std::mem::take(&mut judged.findings);
     if let Some(base) = &judged.base {
         findings.extend(checks::from_base(&loaded.config, base, Trigger::Ci, |_| {
             true
         }));
+        if let Some(tip) = &judged.tip {
+            let all = |_: &str| true;
+            findings.extend(checks::from_tip(
+                &loaded.config,
+                base,
+                tip,
+                Trigger::Ci,
+                all,
+            ));
+        }
     }
     let required = if requires_none {
         Vec::new()
     } else {
-        required_at_ci(judged.base.as_ref().unwrap_or(&loaded.config))
+        required_at_ci(&loaded.config, &judged)
     };
     let mut report = Report::from_run(context, Vec::new(), findings, None);
     report.risk = Some(judged.risk.map(|risk| risk.with_required(required)));
     report
 }
 
-/// The checks the `ci` trigger runs that can block, with no status since none ran.
-fn required_at_ci(config: &Config) -> Vec<RequiredCheck> {
-    checks::required_by(config, Trigger::Ci)
-        .map(|c| RequiredCheck {
-            check: c.name.clone(),
+/// The checks the `ci` trigger runs that the class requires, with no status since none ran: the
+/// policies' required checks when they are readable, otherwise the head's own blocking checks.
+fn required_at_ci(head: &Config, judged: &Judged) -> Vec<RequiredCheck> {
+    let checks = checks::Checks::new(head, judged.base.as_ref(), judged.tip.as_ref(), Trigger::Ci);
+    let names: Vec<&str> = match checks.required_names() {
+        Some(names) => names.to_vec(),
+        None => checks::required_by(head, Trigger::Ci)
+            .map(|c| c.name.as_str())
+            .collect(),
+    };
+    names
+        .into_iter()
+        .map(|name| RequiredCheck {
+            check: name.to_string(),
             system: 0,
             status: None,
             met_by: None,
@@ -77,6 +98,9 @@ pub(crate) struct Judged {
     pub findings: Vec<Finding>,
     /// The merge base's config, when it declares a readable policy; its required checks are used.
     pub base: Option<Config>,
+    /// The base ref's tip's config, when it declares a policy that differs from the merge base's;
+    /// its required checks are used too.
+    pub tip: Option<Config>,
     /// Every path the class was matched on, both sides of a rename and deleted paths among them.
     pub touched: Vec<String>,
     /// Whether the class is unreadable for want of a merge base, rather than an unreadable policy.
@@ -90,6 +114,7 @@ impl Judged {
             risk: Some(Risk::base_unreadable()),
             findings: vec![run_finding(Severity::Info, "risk-unreadable", message)],
             base: None,
+            tip: None,
             touched: Vec::new(),
             no_merge_base: false,
         }
@@ -112,77 +137,125 @@ impl Judged {
         risk: None,
         findings: Vec::new(),
         base: None,
+        tip: None,
         touched: Vec::new(),
         no_merge_base: false,
     };
 }
 
 /// Matches the change against the policy at its merge base with `base` (chosen as the `changed`
-/// scope chooses it), then raises the class by that policy's `escalate` entries, so nothing in
-/// the head's config reaches either. `staged` judges the index rather than HEAD, against the merge base, or
-/// against HEAD when no merge base is found and no `base` was given, since a staged change cannot alter HEAD's
-/// policy; `push` and `ci` judge the commits again. Otherwise, without a merge base the class is
-/// unreadable whatever the head declares, since the head is the change being judged; only a
-/// repository with no commit on any ref has no policy, as none was ever committed.
+/// scope chooses it) and the policy at that base ref's tip, then raises each class by its own
+/// policy's `escalate` entries, so nothing in the head's config reaches either; the stricter of
+/// the two judges the change, so a change cannot pick a weaker policy by where it branched from.
+/// When the tip declares a policy and the merge base does not, or either cannot be read, the
+/// class is unreadable. `staged` judges the index rather than HEAD, against the merge base, or
+/// against HEAD alone when no merge base is found and no `base` was given, since a staged change
+/// cannot alter HEAD's policy; `push` and `ci` judge the commits again. Otherwise, without a merge
+/// base the class is unreadable whatever the head declares, since the head is the change being
+/// judged; only a repository with no commit on any ref has no policy, as none was ever committed.
+/// A git error is unreadable too.
 pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool) -> Judged {
-    let merge_base = match change_base(root, base, staged) {
-        Ok(merge_base) => merge_base,
-        Err(_) if git::has_commits(root).is_ok_and(|any| !any) => return Judged::NO_POLICY,
-        Err(why) => return Judged::without_merge_base(&why),
+    let at = match change_base(root, base, staged) {
+        Ok(at) => at,
+        Err(NoBase::Failed(why)) => return Judged::unreadable(&why),
+        Err(NoBase::Missing(why)) => {
+            return match git::has_commits(root) {
+                Ok(false) => Judged::NO_POLICY,
+                Ok(true) => Judged::without_merge_base(&why),
+                Err(e) => Judged::unreadable(&format!(
+                    "could not tell whether the repository has a commit: {e}"
+                )),
+            };
+        }
     };
-    match at_merge_base(root, &merge_base, staged) {
-        Ok(Some(AtBase {
-            risk,
-            base,
-            findings,
-            touched,
-        })) => Judged {
-            risk: Some(risk),
-            findings,
-            base: Some(base),
-            touched,
-            no_merge_base: false,
-        },
+    let judged = policies(root, &at).and_then(|found| {
+        found
+            .map(|(base, tip)| judged_by(root, &at, staged, base, tip))
+            .transpose()
+    });
+    match judged {
+        Ok(Some(judged)) => judged,
         Ok(None) => Judged::NO_POLICY,
         Err(why) => Judged::unreadable(&why),
     }
 }
 
-/// The commit a change is judged against: the merge base with `base` (chosen as the `changed`
-/// scope chooses it), or HEAD when `staged` and no base ref is found, since a staged change
-/// cannot alter HEAD.
+/// The commits a change is judged against: its merge base, and the tip of the base ref it was
+/// found with; no tip when a staged change is judged against HEAD alone.
+pub(crate) struct ChangeBase {
+    pub merge_base: ObjectId,
+    pub tip: Option<ObjectId>,
+}
+
+/// Why there is no [`ChangeBase`]: none was found, or git failed looking for one.
+pub(crate) enum NoBase {
+    Missing(String),
+    Failed(String),
+}
+
+impl NoBase {
+    pub fn why(self) -> String {
+        match self {
+            NoBase::Missing(why) | NoBase::Failed(why) => why,
+        }
+    }
+}
+
+/// The commits a change is judged against: the merge base with `base` (chosen as the `changed`
+/// scope chooses it) and that ref's tip, or HEAD alone when `staged`, no `base` was given and no
+/// merge base is found, since a staged change cannot alter HEAD.
 pub(crate) fn change_base(
     root: &Path,
     base: Option<&str>,
     staged: bool,
-) -> Result<ObjectId, String> {
-    match scope::merge_base(root, base) {
-        Ok(Ok((_, merge_base))) => Ok(merge_base),
-        Ok(Err(_)) if staged && base.is_none() => git::head_commit(root)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| "there is no commit yet".to_string()),
-        Ok(Err(why)) => Err(why),
-        Err(e) => Err(e.to_string()),
+) -> Result<ChangeBase, NoBase> {
+    let failed = |e: git::GitError| NoBase::Failed(e.to_string());
+    match scope::merge_base(root, base).map_err(failed)? {
+        Ok((name, merge_base)) => match git::resolve_commit(root, &name).map_err(failed)? {
+            Some(tip) => Ok(ChangeBase {
+                merge_base,
+                tip: Some(tip),
+            }),
+            None => Err(NoBase::Failed(format!("`{name}` no longer names a commit"))),
+        },
+        Err(_) if staged && base.is_none() => match git::head_commit(root).map_err(failed)? {
+            Some(head) => Ok(ChangeBase {
+                merge_base: head,
+                tip: None,
+            }),
+            None => Err(NoBase::Missing("there is no commit yet".to_string())),
+        },
+        Err(why) => Err(NoBase::Missing(why)),
     }
 }
 
-/// The class judged by the merge base's policy, the policy's config, the escalation pass's
-/// findings, and every path the class was matched on.
-struct AtBase {
-    risk: Risk,
-    base: Config,
-    findings: Vec<Finding>,
-    touched: Vec<String>,
+/// The merge base's config and the tip's, each only when it declares a policy, the tip's only
+/// when it differs from the merge base's; `None` when neither declares one.
+fn policies(root: &Path, at: &ChangeBase) -> Result<Option<(Config, Option<Config>)>, String> {
+    let base = policy_at(root, &at.merge_base, "the merge base")?;
+    let tip = match &at.tip {
+        Some(tip) if *tip != at.merge_base => policy_at(root, tip, "the target branch's tip")?,
+        _ => None,
+    };
+    match (base, tip) {
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(
+            "the target branch declares `risk` and the merge base does not, so the change was cut \
+             from before its policy"
+                .to_string(),
+        ),
+        (Some(base), tip) => {
+            let tip = tip.filter(|tip| *tip != base);
+            Ok(Some((base, tip)))
+        }
+    }
 }
 
-fn at_merge_base(
-    root: &Path,
-    merge_base: &ObjectId,
-    staged: bool,
-) -> Result<Option<AtBase>, String> {
+/// The config at `commit` when it declares a policy.
+fn policy_at(root: &Path, commit: &ObjectId, label: &str) -> Result<Option<Config>, String> {
     let path = config_file::PATH;
-    let at = format!("{path} at the merge base {}", short(merge_base));
-    let text = match git::show_file(root, merge_base.as_str(), path) {
+    let at = format!("{path} at {label} {}", short(commit));
+    let text = match git::show_file(root, commit.as_str(), path) {
         Ok(Some(text)) => text,
         Ok(None) => return Ok(None),
         Err(e) => return Err(format!("could not read {at}: {e}")),
@@ -191,30 +264,81 @@ fn at_merge_base(
         return Ok(None);
     }
     let config = Config::parse(&text).map_err(|e| format!("{at} is not a valid config: {e}"))?;
-    let Some(policy) = &config.risk else {
-        return Ok(None);
-    };
-    let touched = git::touched_since(root, merge_base, staged)
+    Ok(config.risk.is_some().then_some(config))
+}
+
+/// The change judged by the merge base's policy, and by the tip's when it differs.
+fn judged_by(
+    root: &Path,
+    at: &ChangeBase,
+    staged: bool,
+    base: Config,
+    tip: Option<Config>,
+) -> Result<Judged, String> {
+    let touched = git::touched_since(root, &at.merge_base, staged)
         .map_err(|e| format!("could not list the paths the change touches: {e}"))?;
-    let found = weakening::escalations(root, merge_base, staged, &touched, policy);
-    let matched = policy.escalate(policy.match_change(&touched), &found);
-    let mut findings: Vec<Finding> = Vec::new();
-    for finding in found.iter().map(|f| f.weakening.finding()) {
-        if !findings.contains(&finding) {
-            findings.push(finding);
+    let mut findings = Vec::new();
+    let mut judge_by = |config: &Config| {
+        let policy = config
+            .risk
+            .as_ref()
+            .expect("policy_at keeps only a declared policy");
+        let found = weakening::escalations(root, &at.merge_base, staged, &touched, policy);
+        for finding in found.iter().map(|f| f.weakening.finding()) {
+            if !findings.contains(&finding) {
+                findings.push(finding);
+            }
         }
+        policy.report(policy.escalate(policy.match_change(&touched), &found))
+    };
+    let mut risk = judge_by(&base);
+    if let Some(tip) = &tip {
+        let at_tip = judge_by(tip);
+        risk = stricter(tip.risk.as_ref().expect("a declared policy"), at_tip, risk)?;
     }
-    let paths = touched
+    let touched = touched
         .into_iter()
         .flat_map(|t| [Some(t.path), t.from])
         .flatten()
         .collect();
-    Ok(Some(AtBase {
-        risk: policy.report(matched),
-        base: config,
+    Ok(Judged {
+        risk: Some(risk),
         findings,
-        touched: paths,
-    }))
+        base: Some(base),
+        tip,
+        touched,
+        no_merge_base: false,
+    })
+}
+
+/// The stricter of the class at the tip and at the merge base: the class `order` ranks higher,
+/// the merge base's on a tie, with each property at its stricter value.
+fn stricter(order: &RiskPolicy, tip: Risk, base: Risk) -> Result<Risk, String> {
+    let rank = |risk: &Risk| {
+        let name = risk.class.as_deref()?;
+        order.classes.iter().position(|c| c.name == name)
+    };
+    let (Some(at_tip), Some(at_base)) = (rank(&tip), rank(&base)) else {
+        return Err(format!(
+            "the merge base's class `{}` is not a class at the target branch's tip, so the two \
+             policies cannot be compared",
+            base.class.unwrap_or_default()
+        ));
+    };
+    let (mut out, other) = if at_tip > at_base {
+        (tip, base)
+    } else {
+        (base, tip)
+    };
+    out.needs_person |= other.needs_person;
+    out.approvals = out.approvals.max(other.approvals);
+    out.requires = out.requires.max(other.requires);
+    out.author_counts = out
+        .author_counts
+        .zip(other.author_counts)
+        .map(|(a, b)| a && b);
+    out.enforced = out.enforced.zip(other.enforced).map(|(a, b)| a || b);
+    Ok(out)
 }
 
 fn short(id: &ObjectId) -> &str {

@@ -77,6 +77,8 @@ struct Session<'a> {
     risk_findings: Vec<Finding>,
     /// The merge base's config, whose definitions the required checks use.
     base: Option<Config>,
+    /// The base ref's tip's config, when its policy differs from the merge base's.
+    tip: Option<Config>,
     /// Every path the class was matched on; a counted no-input skip selects none of them.
     touched: Vec<String>,
     /// No check is required: no merge base, and no `risk` in the change's config.
@@ -121,6 +123,7 @@ impl<'a> Session<'a> {
             risk: None,
             risk_findings: Vec::new(),
             base: None,
+            tip: None,
             touched: Vec::new(),
             requires_none: false,
         })
@@ -136,6 +139,7 @@ impl<'a> Session<'a> {
         self.risk = judged.risk;
         self.risk_findings.extend(judged.findings);
         self.base = judged.base;
+        self.tip = judged.tip;
         self.touched = judged.touched;
         if let Some(error) = requires_error(&self.loaded.config, &self.request.version) {
             return self.finish(None, Ran::default(), Some(RunError::config(error)));
@@ -199,6 +203,7 @@ impl<'a> Session<'a> {
         Checks::new(
             &self.loaded.config,
             self.base.as_ref(),
+            self.tip.as_ref(),
             self.request.trigger,
         )
     }
@@ -559,6 +564,10 @@ impl<'a> Session<'a> {
             let ran = |name: &str| results.iter().any(|r| r.entry.name == name);
             let trigger = self.request.trigger;
             findings.extend(checks::from_base(&self.loaded.config, base, trigger, ran));
+            if let Some(tip) = &self.tip {
+                let head = &self.loaded.config;
+                findings.extend(checks::from_tip(head, base, tip, trigger, ran));
+            }
         }
         findings.extend(scope.map(|s| s.findings.clone()).unwrap_or_default());
         findings.extend(results.iter().flat_map(|r| r.findings.iter().cloned()));

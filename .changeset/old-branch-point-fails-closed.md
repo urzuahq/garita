@@ -1,0 +1,7 @@
+---
+default: minor
+---
+
+A change is judged by the policy at its merge base and the policy at the target branch's tip, the tip of the base ref the merge base was found with, so where a branch was cut from no longer picks a weaker policy. When the tip declares `risk` and the merge base does not, or the tip's config cannot be read, the class is unreadable: `risk` has a null class, `source: base-unreadable` and `needs_person: true`, with a `risk-unreadable` finding at `info`, and the change's own blocking checks are required. When both declare `risk`, each matches the change and runs its own `escalate` entries, and the stricter result is reported: the class the tip ranks higher, `needs_person` and `enforced` when either side has them, the larger `approvals` and `requires`, and `author_counts` only when both allow it. A merge base class the tip no longer has is unreadable. The required checks are both sides' together; a check both require keeps the merge base's definition, and one only the tip requires runs with the tip's, with a `risk/check-from-base` finding when the change lacks it or defines it otherwise. When only the merge base declares `risk`, its policy applies as before.
+
+A git error while finding the merge base, reading HEAD for a staged change or checking for any commit is unreadable and requires the change's own blocking checks; before, it was taken for a missing merge base, which requires none when the change's config has no `risk`.

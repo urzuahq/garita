@@ -142,11 +142,14 @@ fn weaken(
 /// its findings carried by the check. With no merge base to compare with it cannot run.
 pub(crate) fn check(job: &Job<'_>, settings: &Settings, deadline: Instant) -> Result<Found, Stop> {
     let staged = job.trigger == Trigger::Commit;
-    let merge_base = risk::change_base(job.root, job.base, staged).map_err(|why| {
-        Stop::environment(format!(
-            "there is no merge base to compare the tests with: {why}"
-        ))
-    })?;
+    let merge_base = risk::change_base(job.root, job.base, staged)
+        .map_err(|no| {
+            Stop::environment(format!(
+                "there is no merge base to compare the tests with: {}",
+                no.why()
+            ))
+        })?
+        .merge_base;
     let root = job.root.to_path_buf();
     let tree = job.tree.clone();
     let owned = settings.clone();

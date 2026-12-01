@@ -1,5 +1,6 @@
 //! Which definition of each check a run uses: the merge base's for a check its policy requires
-//! (RFC-3 §3), the change's own for every other.
+//! (RFC-3 §3), the target branch tip's for one only its policy requires, the change's own for
+//! every other.
 
 use garita_core::config::{Check, Config};
 use garita_core::report::{Finding, Severity, Trigger};
@@ -14,50 +15,62 @@ pub struct Owned<'a> {
     pub check: &'a Check,
 }
 
-/// The checks a run may use, in the head's order with the merge base's required checks the head
-/// lacks at the end.
+/// The checks a run may use, in the head's order with the required checks the head lacks at the
+/// end: the merge base's, then the ones only the tip requires.
 pub struct Checks<'a> {
     list: Vec<Owned<'a>>,
-    /// The names the merge base requires at the trigger; `None` without a readable base policy.
+    /// The names the policies require at the trigger; `None` without a readable base policy.
     required: Option<Vec<&'a str>>,
 }
 
 impl<'a> Checks<'a> {
-    pub fn new(head: &'a Config, base: Option<&'a Config>, trigger: Trigger) -> Self {
+    /// `tip` is the base ref's tip's config: a check both require keeps the merge base's
+    /// definition, since the change's tree was cut from it.
+    pub fn new(
+        head: &'a Config,
+        base: Option<&'a Config>,
+        tip: Option<&'a Config>,
+        trigger: Trigger,
+    ) -> Self {
         let Some(base) = base else {
             return Self {
                 list: owned_by(head),
                 required: None,
             };
         };
-        let required: Vec<&Check> = required_by(base, trigger).collect();
-        let from_base = |name: &str| required.iter().copied().find(|c| c.name == name);
+        let mut required: Vec<Owned<'a>> = required_by(base, trigger)
+            .map(|check| Owned {
+                config: base,
+                check,
+            })
+            .collect();
+        if let Some(config) = tip {
+            for check in required_by(config, trigger) {
+                if !required.iter().any(|o| o.check.name == check.name) {
+                    required.push(Owned { config, check });
+                }
+            }
+        }
+        let from_policy = |name: &str| required.iter().copied().find(|o| o.check.name == name);
         let mut list: Vec<Owned<'a>> = head
             .checks
             .iter()
-            .map(|check| match from_base(&check.name) {
-                Some(check) => Owned {
-                    config: base,
-                    check,
-                },
-                None => Owned {
+            .map(|check| {
+                from_policy(&check.name).unwrap_or(Owned {
                     config: head,
                     check,
-                },
+                })
             })
             .collect();
         list.extend(
             required
                 .iter()
-                .filter(|c| head.check(&c.name).is_none())
-                .map(|check| Owned {
-                    config: base,
-                    check,
-                }),
+                .copied()
+                .filter(|o| head.check(&o.check.name).is_none()),
         );
         Self {
             list,
-            required: Some(required.iter().map(|c| c.name.as_str()).collect()),
+            required: Some(required.iter().map(|o| o.check.name.as_str()).collect()),
         }
     }
 
@@ -69,7 +82,7 @@ impl<'a> Checks<'a> {
         self.iter().find(|o| o.check.name == name)
     }
 
-    /// The names the merge base requires at the trigger; `None` without a readable base policy.
+    /// The names the policies require at the trigger; `None` without a readable base policy.
     pub fn required_names(&self) -> Option<&[&'a str]> {
         self.required.as_deref()
     }
@@ -100,28 +113,80 @@ pub fn from_base(
     used: impl Fn(&str) -> bool,
 ) -> Vec<Finding> {
     let path = config_file::PATH;
-    required_by(base, trigger)
-        .filter(|b| used(&b.name))
-        .filter_map(|b| {
-            let edit = match head.check(&b.name) {
-                None => "removes it from",
-                Some(h) if same(head, h, base, b, trigger) => return None,
-                Some(_) => "edits its entry, or a top-level key it inherits, in",
+    differing(head, base, trigger, used)
+        .into_iter()
+        .map(|(name, dropped)| {
+            let edit = if dropped {
+                "removes it from"
+            } else {
+                "edits its entry, or a top-level key it inherits, in"
             };
-            let message = format!(
-                "the merge base requires `{}` at `{}`, and this change {edit} {path}; \
+            from_policy(format!(
+                "the merge base requires `{name}` at `{}`, and this change {edit} {path}; \
                  the merge base's definition is used until the change merges",
-                b.name,
                 trigger.as_str()
-            );
-            Some(run_file_finding(
-                Severity::Info,
-                "risk/check-from-base",
-                Some(path.to_string()),
-                message,
             ))
         })
         .collect()
+}
+
+/// A finding for each check only the tip requires at `trigger` that the head lacks or defines
+/// otherwise; only for checks `used` says were.
+pub fn from_tip(
+    head: &Config,
+    base: &Config,
+    tip: &Config,
+    trigger: Trigger,
+    used: impl Fn(&str) -> bool,
+) -> Vec<Finding> {
+    let path = config_file::PATH;
+    let at_base: Vec<&str> = required_by(base, trigger)
+        .map(|c| c.name.as_str())
+        .collect();
+    differing(head, tip, trigger, |name| {
+        used(name) && !at_base.contains(&name)
+    })
+    .into_iter()
+    .map(|(name, lacks)| {
+        let edit = if lacks {
+            "lacks it in"
+        } else {
+            "defines it, or a top-level key it inherits, otherwise in"
+        };
+        from_policy(format!(
+            "the target branch requires `{name}` at `{}`, and this change {edit} {path}; \
+                 the target branch's definition is used until the change merges",
+            trigger.as_str()
+        ))
+    })
+    .collect()
+}
+
+/// The checks `policy` requires at `trigger` that `used` says were and the head defines
+/// otherwise, each with whether the head lacks it.
+fn differing<'a>(
+    head: &Config,
+    policy: &'a Config,
+    trigger: Trigger,
+    used: impl Fn(&str) -> bool,
+) -> Vec<(&'a str, bool)> {
+    required_by(policy, trigger)
+        .filter(|p| used(&p.name))
+        .filter_map(|p| match head.check(&p.name) {
+            None => Some((p.name.as_str(), true)),
+            Some(h) if same(head, h, policy, p, trigger) => None,
+            Some(_) => Some((p.name.as_str(), false)),
+        })
+        .collect()
+}
+
+fn from_policy(message: String) -> Finding {
+    run_file_finding(
+        Severity::Info,
+        "risk/check-from-base",
+        Some(config_file::PATH.to_string()),
+        message,
+    )
 }
 
 fn same(head: &Config, h: &Check, base: &Config, b: &Check, trigger: Trigger) -> bool {

@@ -381,7 +381,8 @@ pub struct Report {
     pub next_action_inputs: Vec<NextActionInput>,
     pub receipt: Option<String>,
     /// The change's risk class (RFC-3 §6): absent on a report that judges no change, null when
-    /// the merge base declares no policy or the repository has no commit at all.
+    /// neither the merge base nor the target branch's tip declares a policy, or the repository has no
+    /// commit at all.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

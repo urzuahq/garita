@@ -379,3 +379,173 @@ fn a_report_that_could_not_start_carries_no_risk() {
     let json = garita_io::engine::to_json(&out.report);
     assert!(!json.contains("\"risk\""), "{json}");
 }
+
+/// `feature` is cut from `main` holding `base_risk` and commits `files`; `main` then moves on to
+/// `tip_risk`, adding a check for each of `tip_checks`, a name and its script.
+fn cut_before(
+    base_risk: &str,
+    tip_risk: &str,
+    tip_checks: &[(&str, &str)],
+    files: &[&str],
+) -> Repo {
+    let repo = branched(base_risk, files);
+    repo.commit_all("change");
+    repo.git(&["switch", "-q", "main"]);
+    let mut tip = config(&repo, tip_risk);
+    for (name, script) in tip_checks {
+        let tool = repo.tool(name, script);
+        tip.push_str(&format!("  {name}:\n    run: {tool}\n"));
+    }
+    repo.config(&tip);
+    repo.commit_all("tip");
+    repo.git(&["switch", "-q", "feature"]);
+    repo
+}
+
+fn judged(repo: &Repo) -> (Risk, Risk) {
+    let ran = repo.run_at(Trigger::Push).report.risk.unwrap().unwrap();
+    let read = garita_io::engine::risk(&repo.root(), "0.1.0", None)
+        .risk
+        .unwrap()
+        .unwrap();
+    (ran, read)
+}
+
+#[test]
+fn a_branch_cut_before_the_policy_existed_is_unreadable() {
+    let repo = cut_before("", POLICY, &[], &["docs/a.md"]);
+    let out = repo.run_at(Trigger::Push);
+    let risk = out.report.risk.clone().unwrap().unwrap();
+    assert_eq!(risk.class, None);
+    assert_eq!(risk.source, RiskSource::BaseUnreadable);
+    assert!(risk.needs_person);
+    let f = finding(&out.report, "risk-unreadable");
+    assert_eq!(f.severity, Severity::Info);
+    assert!(f.message.contains("the target branch"), "{}", f.message);
+    let names: Vec<&str> = risk.required.iter().map(|r| r.check.as_str()).collect();
+    assert_eq!(names, ["ok"]);
+}
+
+#[test]
+fn a_branch_cut_before_the_config_existed_is_unreadable() {
+    let repo = Repo::new();
+    repo.write("README.md", "r\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.config(&config(&repo, ""));
+    repo.commit_all("change");
+    repo.git(&["switch", "-q", "main"]);
+    repo.config(&config(&repo, POLICY));
+    repo.commit_all("tip");
+    repo.git(&["switch", "-q", "feature"]);
+    for risk in <[Risk; 2]>::from(judged(&repo)) {
+        assert_eq!(risk.source, RiskSource::BaseUnreadable);
+        assert!(risk.needs_person);
+    }
+}
+
+#[test]
+fn a_branch_cut_before_approvals_were_raised_gets_the_raise() {
+    let raised = POLICY.replace("routine, approvals: 0", "routine, approvals: 1");
+    let repo = cut_before(POLICY, &raised, &[], &["docs/a.md"]);
+    for risk in <[Risk; 2]>::from(judged(&repo)) {
+        assert_eq!(risk.class.as_deref(), Some("routine"));
+        assert_eq!(risk.approvals, Some(1));
+        assert!(risk.needs_person);
+    }
+}
+
+#[test]
+fn a_branch_cut_before_enforce_was_turned_on_is_enforced() {
+    let observed = format!("{POLICY}  enforce: false\n");
+    let repo = cut_before(&observed, POLICY, &[], &["docs/a.md"]);
+    for risk in <[Risk; 2]>::from(judged(&repo)) {
+        assert_eq!(risk.enforced, Some(true));
+    }
+}
+
+#[test]
+fn a_tip_that_deletes_the_policy_keeps_the_merge_bases() {
+    let repo = cut_before(POLICY, "", &[], &["docs/a.md"]);
+    for risk in <[Risk; 2]>::from(judged(&repo)) {
+        assert_eq!(risk.class.as_deref(), Some("routine"));
+        assert_eq!(risk.source, RiskSource::Matched);
+        assert!(!risk.needs_person);
+    }
+}
+
+#[test]
+fn the_tips_higher_class_is_reported() {
+    let moved = POLICY.replace(
+        "\"docs/**\"], class: routine",
+        "\"docs/**\"], class: guarded",
+    );
+    let repo = cut_before(POLICY, &moved, &[], &["docs/a.md"]);
+    for risk in <[Risk; 2]>::from(judged(&repo)) {
+        assert_eq!(risk.class.as_deref(), Some("guarded"));
+        assert_eq!(risk.matched_by, [by("docs/a.md", "docs/**", "guarded")]);
+        assert_eq!((risk.approvals, risk.author_counts), (Some(1), Some(false)));
+    }
+}
+
+#[test]
+fn a_class_the_tip_no_longer_has_is_unreadable() {
+    let renamed = POLICY
+        .replace("name: routine", "name: docs")
+        .replace("class: routine", "class: docs");
+    let repo = cut_before(POLICY, &renamed, &[], &["docs/a.md"]);
+    let out = repo.run_at(Trigger::Push);
+    let risk = out.report.risk.clone().unwrap().unwrap();
+    assert_eq!(risk.source, RiskSource::BaseUnreadable);
+    let f = finding(&out.report, "risk-unreadable");
+    assert!(f.message.contains("`routine`"), "{}", f.message);
+}
+
+#[test]
+fn a_check_only_the_tip_requires_is_required() {
+    let repo = cut_before(POLICY, POLICY, &[("extra", "exit 1")], &["docs/a.md"]);
+    let out = repo.run_at(Trigger::Push);
+    assert_eq!(out.report.status, RunStatus::Fail);
+    let (ran, read) = judged(&repo);
+    for risk in [ran, read] {
+        let names: Vec<&str> = risk.required.iter().map(|r| r.check.as_str()).collect();
+        assert_eq!(names, ["ok", "extra"]);
+    }
+    let f = finding(&out.report, "risk/check-from-base");
+    assert!(
+        f.message.contains("the target branch requires `extra`"),
+        "{}",
+        f.message
+    );
+}
+
+#[test]
+fn a_git_error_finding_the_merge_base_is_unreadable_not_exempt() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, ""));
+    repo.commit_all("root");
+    repo.write("README.md", "r\n");
+    repo.commit_all("base");
+    let lost = git_in(&repo.root(), &["rev-parse", "HEAD"]);
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("docs/a.md", "x\n");
+    repo.commit_all("change");
+    repo.git(&["switch", "-q", "main"]);
+    repo.write("docs/b.md", "b\n");
+    repo.commit_all("tip");
+    repo.git(&["switch", "-q", "feature"]);
+    let lost = lost.trim();
+    let object = repo
+        .root()
+        .join(".git/objects")
+        .join(&lost[..2])
+        .join(&lost[2..]);
+    std::fs::remove_file(object).unwrap();
+    let out = garita_io::engine::risk(&repo.root(), "0.1.0", None);
+    let risk = out.risk.clone().unwrap().unwrap();
+    assert_eq!(risk.source, RiskSource::BaseUnreadable);
+    assert!(risk.needs_person);
+    assert_eq!(risk.required.len(), 1, "{risk:?}");
+    let f = finding(&out, "risk-unreadable");
+    assert!(!f.message.contains("no merge base"), "{}", f.message);
+}
