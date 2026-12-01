@@ -601,6 +601,11 @@ pub fn all_files(root: &Path) -> Result<Vec<PathBuf>, GitError> {
     run(root, ["ls-files", "-z", "--cached"]).map(|b| paths(&b))
 }
 
+/// Whether any ref or HEAD reaches a commit; false only in a repository with no history at all.
+pub fn has_commits(root: &Path) -> Result<bool, GitError> {
+    run(root, ["rev-list", "-n", "1", "--all"]).map(|out| !trimmed(&out).is_empty())
+}
+
 pub fn is_shallow(root: &Path) -> Result<bool, GitError> {
     let out = run(root, ["rev-parse", "--is-shallow-repository"])?;
     match line(&out).as_str() {

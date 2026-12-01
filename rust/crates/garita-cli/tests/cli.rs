@@ -720,6 +720,10 @@ fn garita_run_passes_clean_tree_on_a_clean_tree_and_fails_it_on_a_dirty_one() {
     assert_eq!(dirty.status.code(), Some(1), "{}", stderr(&dirty));
     let report = report_of(&dirty);
     assert_eq!(report.status, RunStatus::Fail);
-    assert_eq!(report.findings[0].rule, "clean-tree/dirty");
-    assert_eq!(report.findings[0].file.as_deref(), Some("a.txt"));
+    let dirty = report
+        .findings
+        .iter()
+        .find(|f| f.rule == "clean-tree/dirty")
+        .expect("a clean-tree/dirty finding");
+    assert_eq!(dirty.file.as_deref(), Some("a.txt"));
 }

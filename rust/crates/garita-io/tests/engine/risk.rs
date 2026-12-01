@@ -2,7 +2,7 @@ use garita_core::report::{
     CheckStatus, MatchedBy, RequiredCheck, Risk, RiskSource, RunStatus, Severity, Trigger,
 };
 
-use crate::support::{Repo, finding, git_in, run_rules};
+use crate::support::{Repo, finding, git_in};
 
 const POLICY: &str = "risk:
   classes:
@@ -202,9 +202,11 @@ fn an_invalid_base_policy_is_unreadable_and_the_run_goes_on() {
     assert!(f.message.contains("a person must approve"), "{}", f.message);
 }
 
-#[test]
-fn a_shallow_clone_without_the_merge_base_is_unreadable() {
+/// A depth-1 clone of `feature`, whose head declares `head_risk`, so the merge base with `main`
+/// is not fetched; the origin is returned too, since the clone's checks run its tools.
+fn shallow(head_risk: &str) -> (Repo, Repo) {
     let origin = branched(POLICY, &["crates/core/a.rs"]);
+    origin.config(&config(&origin, head_risk));
     origin.commit_all("change");
     origin.git(&["switch", "-q", "main"]);
     origin.write("docs/b.md", "b\n");
@@ -225,22 +227,63 @@ fn a_shallow_clone_without_the_merge_base_is_unreadable() {
             clone.to_str().unwrap(),
         ],
     );
-    let repo = origin.adopt("clone");
+    let clone = origin.adopt("clone");
+    (origin, clone)
+}
+
+/// `main` holds the policy; the checked-out `feature` shares no history with it.
+fn unrelated(head_risk: &str) -> Repo {
+    let repo = Repo::new();
+    repo.config(&config(&repo, POLICY));
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "--orphan", "feature"]);
+    repo.config(&config(&repo, head_risk));
+    repo.write("crates/core/a.rs", "x\n");
+    repo
+}
+
+fn assert_unreadable(repo: &Repo) {
     let out = repo.run_at(Trigger::Push);
     let risk = out.report.risk.clone().unwrap().unwrap();
+    assert_eq!(risk.class, None);
     assert_eq!(risk.source, RiskSource::BaseUnreadable);
-    assert!(run_rules(&out.report).contains(&"risk-unreadable"));
+    assert!(risk.needs_person);
+    let f = finding(&out.report, "risk-unreadable");
+    assert_eq!(f.severity, Severity::Info);
+    assert!(f.message.contains("no merge base"), "{}", f.message);
     assert_eq!(out.report.status, RunStatus::Pass);
 }
 
 #[test]
-fn with_no_base_ref_a_head_without_a_policy_has_none() {
+fn a_shallow_clone_without_the_merge_base_is_unreadable() {
+    assert_unreadable(&shallow(POLICY).1);
+}
+
+#[test]
+fn a_shallow_clone_whose_head_deletes_the_policy_is_unreadable() {
+    assert_unreadable(&shallow("").1);
+}
+
+#[test]
+fn an_unrelated_history_is_unreadable() {
+    let repo = unrelated(POLICY);
+    repo.commit_all("change");
+    assert_unreadable(&repo);
+}
+
+#[test]
+fn an_unrelated_history_whose_head_has_no_policy_is_unreadable() {
+    let repo = unrelated("");
+    repo.commit_all("change");
+    assert_unreadable(&repo);
+}
+
+#[test]
+fn with_no_base_ref_a_head_without_a_policy_is_unreadable() {
     let repo = Repo::new();
     repo.config(&config(&repo, ""));
     repo.commit_all("only");
-    let out = repo.run_at(Trigger::Push);
-    assert_eq!(out.report.risk, Some(None));
-    assert!(!run_rules(&out.report).contains(&"risk-unreadable"));
+    assert_unreadable(&repo);
 }
 
 #[test]
@@ -248,9 +291,35 @@ fn with_no_base_ref_a_head_with_a_policy_is_unreadable() {
     let repo = Repo::new();
     repo.config(&config(&repo, POLICY));
     repo.commit_all("only");
-    let out = repo.run_at(Trigger::Push);
-    let risk = out.report.risk.clone().unwrap().unwrap();
-    assert_eq!(risk.source, RiskSource::BaseUnreadable);
+    assert_unreadable(&repo);
+}
+
+#[test]
+fn with_no_base_ref_a_staged_deletion_is_judged_by_head() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, POLICY));
+    repo.write("crates/signing/k.rs", "k\n");
+    repo.commit_all("only");
+    repo.config(&config(&repo, ""));
+    repo.write("crates/signing/k.rs", "changed\n");
+    repo.stage(&[".garita/config.yaml", "crates/signing/k.rs"]);
+    let risk = repo.run().report.risk.unwrap().unwrap();
+    assert_eq!(risk.class.as_deref(), Some("guarded"));
+}
+
+#[test]
+fn with_no_commit_at_all_there_is_no_policy() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, ""));
+    repo.stage(&[".garita/config.yaml"]);
+    let out = repo.run();
+    assert_eq!(out.report.risk, Some(None));
+    assert!(
+        out.report
+            .findings
+            .iter()
+            .all(|f| f.rule != "risk-unreadable")
+    );
 }
 
 #[test]

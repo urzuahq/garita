@@ -40,7 +40,7 @@ pub(crate) fn read(dir: &Path, version: &str, base: Option<&str>) -> Report {
     if let Some(error) = requires_error(&loaded.config, version) {
         return Report::not_run(context, RunError::config(error));
     }
-    let judged = judge(&root, base, false, loaded.config.risk.is_some());
+    let judged = judge(&root, base, false);
     let mut findings = judged.findings;
     if let Some(base) = &judged.base {
         findings.extend(checks::from_base(&loaded.config, base, Trigger::Ci, |_| {
@@ -99,14 +99,15 @@ impl Judged {
 /// scope chooses it), then raises the class by that policy's `escalate` entries, so nothing in
 /// the head's config reaches either. `staged` judges the index rather than HEAD, against the merge base, or HEAD
 /// when there is no base ref, since a staged change cannot alter HEAD's policy. Without a merge base the class is
-/// unreadable when the head declares a policy, and there is no policy when it does not.
-pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool, head_declares: bool) -> Judged {
+/// unreadable whatever the head declares, since the head is the change being judged; only a
+/// repository with no commit on any ref has no policy, as none was ever committed.
+pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool) -> Judged {
     let merge_base = match change_base(root, base, staged) {
         Ok(merge_base) => merge_base,
-        Err(why) if head_declares => {
+        Err(_) if git::has_commits(root).is_ok_and(|any| !any) => return Judged::NO_POLICY,
+        Err(why) => {
             return Judged::unreadable(&format!("no merge base, so no policy to judge by: {why}"));
         }
-        Err(_) => return Judged::NO_POLICY,
     };
     match at_merge_base(root, &merge_base, staged) {
         Ok(Some(AtBase {

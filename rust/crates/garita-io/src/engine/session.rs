@@ -128,7 +128,6 @@ impl<'a> Session<'a> {
             &self.root,
             self.request.base.as_deref(),
             self.request.trigger == Trigger::Commit,
-            self.loaded.config.risk.is_some(),
         );
         self.risk = judged.risk;
         self.risk_findings.extend(judged.findings);
