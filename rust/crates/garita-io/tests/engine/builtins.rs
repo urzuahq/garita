@@ -650,3 +650,25 @@ fn a_tree_that_sends_paths_through_git_lfs_is_not_run_naming_them() {
         "{error}"
     );
 }
+
+#[test]
+fn an_ignore_file_named_in_another_case_cannot_hide_a_new_file() {
+    let repo = writer_repo(
+        "printf '*\\n' > src/.GITIGNORE\necho x > src/n",
+        "",
+        ("", ""),
+    );
+    repo.commit_all("base");
+    let folds = folds_case(&repo.root());
+    let report = repo.run_at(Trigger::Ci).report;
+    assert_eq!(
+        check(&report, "clean").status,
+        CheckStatus::Fail,
+        "{report:#?}"
+    );
+    let files = dirty_files(&report);
+    if folds {
+        assert!(files.iter().any(|f| f == "src/.gitignore"), "{files:?}");
+    }
+    assert!(files.iter().any(|f| f == "src/.GITIGNORE"), "{files:?}");
+}

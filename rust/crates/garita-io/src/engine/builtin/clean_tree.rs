@@ -315,6 +315,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_control_file_on_disk_the_tree_lacks_is_found_by_the_name_git_opens() {
+        let dir = std::env::temp_dir().join(format!("garita-probe-{}", ulid::Ulid::generate()));
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/.gitignore"), "*\n").unwrap();
+        fs::write(dir.join(".gitattributes"), "").unwrap();
+        let dirs: BTreeSet<Vec<u8>> = [b"".to_vec(), b"src".to_vec(), b"gone".to_vec()].into();
+        let held: BTreeSet<&[u8]> = [&b".gitattributes"[..]].into();
+        assert_eq!(
+            unheld_controls(&dir, &dirs, &held).unwrap(),
+            [b"src/.gitignore".to_vec()]
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_name_the_listing_lacks_is_refused() {
         let dir = std::env::temp_dir().join(format!("garita-kept-{}", ulid::Ulid::generate()));
         fs::create_dir_all(dir.join("d")).unwrap();
