@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.3.0 (2026-12-01)
+
+### Breaking Changes
+
+#### A run that passed under 0.2 can fail or need a person under 0.3.
+
+A required, enforced check that examined nothing is an error. Under a `risk` policy, a change touching a `.tla` or `.qnt` file gets the highest class, and a change that weakens tests escalates its class when a `risk.escalate` entry matches it. A configuration using `stages`, `risk.escalate` or `builtin: regenerated` is refused by 0.2.
+
+### Features
+
+#### TLA+ and Quint specifications are protected by default.
+
+The built-in protected set gains `**/*.[tT][lL][aA]` and `**/*.[qQ][nN][tT]` (`.tla` and `.qnt` in any case), beside `.garita/**` and `.github/workflows/**`, so a change touching such a file matches the highest declared class whatever the policy's `match` says, and `risk.matched_by` names the built-in pattern. A repository with a `risk` policy at its merge base gets a higher class for changes to such files when it upgrades; a repository without one gets no class, so nothing changes for it. `docs/reference/config-template.yaml` is a starting policy to copy: three classes (`routine`, `standard`, `guarded`), `enforce: false`, and a `protected` list covering specs, verification and acceptance locks, and dedicated test-runner configuration files.
+
+#### A `regenerated` check fails when a committed generated file is not what its generator writes from the tree.
+
+A check with `builtin: regenerated` takes `generate`, the generator's argv as a list or as a string split like a `run` string with no shell and no placeholder; `paths`, the globs naming the generated files, required and not empty; and `env`, the names of variables passed through to the generator. These keys are valid on no other check. The check extracts the tree being judged (the index's at `commit`, HEAD's at the other triggers) from git objects into a new temporary directory outside the repository, with no `.git`, writing each blob as stored with its executable bit and each symlink as a symlink, and applying no attribute, filter or end-of-line conversion. It deletes the files matching `paths`, runs the generator there under the check's timeout with only `PATH`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR`, `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN` and the names in `env` passed through, `HOME` set to a new empty directory, `GIT_CEILING_DIRECTORIES` set to the directory's parent and every other `GIT_*` variable cleared, then compares byte for byte with the committed blobs and removes the directory, whatever happened. The working tree and the index are never written.
+
+Its findings are `regenerated/differs`, `missing` and `extra` (`error`, each with `file`, the generator as `fix` and `fix_argv`, and `repro_argv`, a new finding key that re-runs the check), `generator-failed` (`error`), `submodule-skipped` (`info`, naming each submodule entry, which is not written) and `outside-paths` (`info`, listing the files outside `paths` the generator created, changed or deleted). `examined.files` counts the files compared; when `paths` matches nothing on either side the check reports `no-op`. The check's output holds the generator's output and a unified diff of each differing file. A generator that cannot start is `not-run`, one killed at its timeout is a `crash`, and a tree garita cannot read or write, such as one with a `..` or `.git` path component, is `not-run`. When the class requires the check, its `generate`, `paths` and `env` are the merge base's. `garita doctor` no longer reports a `regenerated` check as unsupported; the other builtins still do not run.
+
+garita's own configuration gains `contract-sums`, which regenerates the vendored contract's `SHA256SUMS` at `push` and `ci`.
+
+#### Checks run in stages, and a failed stage skips the stages after it.
+
+A top-level `stages` list names the stages in the order they run, and a check's `stage` key places it in one; a check without `stage` runs in the last stage. The checks inside a stage still run in parallel. When a check in a stage fails or could not start, no later stage starts: each of its checks is reported `skipped` with a `stage-blocked` finding at `info` that names the failed stage and its failing checks, and `next_action` re-runs the failing checks alone. With `budgets.stages: skip`, a stage that would start after the trigger's budget is spent is skipped with the stages after it: each skipped check gets a `stage-budget-skipped` finding at `info`, the run gets a `stage-budget` finding at `error` (a `warning` when every skipped check is advisory), so the run fails, and `next_action` runs the skipped checks by name. A check in a later stage whose form this garita does not support is skipped the same way, not reported `not-run`. The default, `budgets.stages: run`, starts every stage however long the earlier ones took. When the merge base's `risk` policy is readable, `budgets.stages` is read from the merge base, as the trigger's budget is, and a required check keeps the merge base's `stage`. The report gains `stages`, one entry per declared stage with its `status` (`pass`, `warn`, `fail`, `skipped` or `empty`), `skipped_by`, `duration_ms` and `checks`, and each check's entry gains `stage`. A configuration without `stages` runs and reports exactly as before.
+
+#### A change that weakens its tests escalates its risk class.
+
+The `risk` section gains `escalate`, a list of entries that each name a pure builtin in `rule` and a declared `class`. The one builtin that may escalate is `test-weakening`, alone or with one of its rule ids, such as `test-weakening/skip-added`. An entry carries its own settings: `tests` (required globs naming the test files read), `expected` (globs naming golden files, snapshots and contract examples), `skip_markers` and `assertions` (regular expressions added to the defaults for Rust, JavaScript and TypeScript, and Python), and `timeout` (30 seconds when omitted). A pattern that does not compile, an unknown or impure builtin, and an unknown rule id are configuration errors.
+
+While garita judges a change's class, it reads `escalate` from the merge base and runs each entry over the diff of HEAD against the merge base, or of the index at the commit trigger. Nothing in the head's configuration reaches the pass, so a change cannot drop, narrow or quiet it, and it runs on every run, named runs included, and under `garita risk`. Its findings are run findings at `info` with a file and line: `test-weakening/deleted-file`, `deleted-test`, `skip-added`, `assertion-removed`, `binary-changed`, and `unavailable` when the pass fails or runs past its timeout, at which point its git processes are killed. A submodule under `tests` or `expected` whose commit changed is `binary-changed` whatever the repository's or `.gitmodules`' submodule settings say, a path that is not UTF-8 is read by its bytes, and a matched path the pass's own diff does not list is `unavailable`. They do not change the run's status. The class becomes the higher of the class the paths match and the class of every entry a finding matched; a pass that could not run escalates every entry. `risk.source` is `escalated` when an escalation set the class above the paths' class, and each finding that set the class joins `risk.matched_by` with its `rule`, `path`, `line`, the entry's rule as `pattern`, and `class`.
+
+A `builtin: test-weakening` check in `checks` takes the same settings except `timeout`. Like every builtin check in this version it is not run, and it decides nothing about the class.
+
+### Fixes
+
+#### An observed class that misses a requirement reports a `risk` finding.
+
+While a class is observed (`enforce: false`) and `risk.met` is `false`, the run carries one run-level `risk` finding at `info` saying the class's required checks were not met, in the report and in the receipt. It names each required check that ran and did not pass, with its status: `fail` (a crashed or timed-out check counts as `fail`), `not-run`, or `skipped`, so a required check demoted at commit is named as `skipped`; a required check that the merge base's definition gave no file is met and is not named. The run's status and exit code do not change, and an enforced class, a `met` of `true` or `null`, and a repository without a `risk` policy emit no such finding.
+
+#### A required check that examined nothing fails its class.
+
+A check the class requires that exited zero but carries a `no-op` finding, because its tool reported examining none of its files, now counts as `fail` in `risk.required`, so `risk.met` is `false` instead of `true`. Under an enforced class its `no-op` finding is an `error`, as a crash is, and the run fails. While the class is observed (`enforce: false`) the finding keeps its `warning` severity, the run's status and exit code do not change, and the `risk` finding at `info` names the check as `fail`. A check that is not required keeps its `no-op` warning, and an empty `examined` from an adapter that reports no count, such as the exit-code adapter for a plain command, is not a no-op and stays met.
+
+The same holds for a `via: turbo` task with no execution record.
+
+#### A required check skipped for no input by the merge base's definition meets its class.
+
+When the merge base's policy is readable and its own definition of a required `{files}` check selects none of the paths the class was matched on, such as a docs-only change under a policy that requires a Rust check, the check's `no-input` skip now meets the class: `risk.met` is `true` and `risk.reached` counts it. Those paths are every one the change touches against the merge base, including deleted and typechanged paths and both sides of a rename, so a change that deletes or renames away a covered file, or turns it into a symlink, does not meet. Its entry in `risk.required` keeps the status `skipped` and gains `met_by: "no-input"`, so a consumer can tell it from a check that ran and passed. While the class is observed, the `risk` finding no longer names such a check as `skipped`. Any other skip, such as `demoted` or a stage skip, a check without `{files}` whose partition roots match no directory, a `no-input` skip while the merge base's policy is unreadable, and a skip under `--files`, still leaves the class unmet.
+
+#### One empty unit no longer fails a required check that examined something, and is reported as `empty-unit`.
+
+A check's `no-op` finding is the whole check's verdict. RFC-1 §5: "The counts are the whole check's, summed across its units, so one empty unit among others that examined something does not make a no-op", and "an empty `examined` from an adapter that reports no count is not one". So a check examined nothing when its summed `examined` reports a count and every count is zero, or when every partition, batch or turbo task was itself a no-op (it found no files, or has no turbo execution record). Only then are its units' findings `no-op`: an `error` on a required check under an enforced class or on a non-zero exit, a `warning` otherwise, and a `fail` in `risk.required` either way (decision 403). Otherwise each unit that examined nothing gets an `empty-unit` finding at the same severity, which on a zero exit never fails a class requirement, so `risk.required`, `met` and `reached` follow the check's own status. A run that is clean but reports no count, such as a silent oxlint run (RFC-2 §3) or a turbo task whose log the adapter cannot read (RFC-2 §5), raises neither finding and leaves the summed counts as they are.
+
 ## 0.2.2 (2026-11-29)
 
 ### Fixes
