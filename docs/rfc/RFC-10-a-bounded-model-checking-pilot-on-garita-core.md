@@ -8,8 +8,10 @@ Author: beauwilliams
 # 10 — A bounded model-checking pilot on garita-core
 
 > **Accepted, 2026-11-29.** The maintainer accepted this record, in answer to "Mark garita's
-> RFCs 6-10 Accepted?": "accept all five now" (decision 388). Amended 2026-12-01 (maintainer
-> decision 581): the evidence moves from symbolic Kani proofs to exhaustive tests; see Amends.
+> RFCs 6-10 Accepted?": "accept all five now" (decision 388). Amended 2026-12-01, in answer to
+> "garita's Kani rework test came back NO-GO. Which way next?": "a: exhaustive tests + small Kani"
+> (decision 581): the evidence moves from symbolic Kani proofs to exhaustive tests at smaller
+> bounds; see Decided so far.
 
 ## Summary
 
@@ -17,7 +19,7 @@ garita decides a change's risk class and reads the configuration that declares i
 code in `garita-core`, and both are tested by example. This RFC proposes a pilot: properties of that
 code checked over every input up to a stated size instead of the inputs a test author thought of.
 The evidence is exhaustive native tests, which enumerate every input up to the bound in
-`cargo test`, with a small set of Kani harnesses on concrete inputs (Amends).
+`cargo test`, with a small set of Kani harnesses on nearly concrete inputs (Decided so far).
 
 1. **Class matching agrees with a reference.** For any bounded policy and change, `match_change`
    and `report` give the class a short, obviously correct reference function gives, and never
@@ -33,38 +35,6 @@ Each harness has a broken twin that must fail on its own property, and covers th
 enumeration reaches real cases. CI gains a pinned `kani` job, running only the small harnesses, as a
 required System 0 CI job, in a separate, guarded change for the maintainer.
 
-## Amends
-
-This record, as accepted on 2026-11-29. Maintainer decision 581, 2026-12-01: "a: exhaustive tests +
-small Kani".
-
-- **Why.** Maintainer decision 446 ("refactor for the prover") came first: Kani 0.68's heap model
-  could not finish proofs over `Vec` and `String`. A fully concrete
-  `match_segment("*.tla", "b.tla")` took 42 s and 2.9M SAT variables, and larger cases were killed
-  after 10–15 minutes. A go/no-go spike on 2026-12-01 ported the glob matcher to bytes with no
-  allocation. It agreed with `glob::matches` on 2,000,000 random pairs and 21 fixed cases, with 0
-  mismatches, and concrete proofs fell to 1.2–2.6 s. With Kani 0.68.0, CBMC 6.11.0 and the
-  default solver:
-
-  | Symbolic bound | Unwind | Result |
-  |---|---|---|
-  | pattern ≤ 1 byte × path ≤ 1 byte | 3 | 33 s, passes, 1.05M variables |
-  | its broken twin, same bound | 3 | 38 s, fails as required |
-  | pattern ≤ 3 × path ≤ 3 | — | did not finish in 590 s |
-
-  The time went on CBMC's symbolic execution, which unrolls the nested loops to the full bound; the
-  SAT solve took about 0.05 s, so the heap was not the bottleneck. The spike was no-go, and the byte
-  matcher is not shipped.
-- **§2–§6.** Each property's evidence moves from a symbolic Kani proof to an exhaustive native test
-  at a stated bound (§2, §3). Every input up to the bound is enumerated in `cargo test`, which is a
-  proof for that bound. Broken twins stay, and covers become assertions on the enumeration (§4). The
-  YAML property test uses a seeded generator and adds no dependency (§5). Kani keeps a small set of
-  harnesses on concrete inputs (§7), and the `kani` CI job runs only those (§6).
-- **What does not change.** The three properties keep their meaning, and none is weakened. Only
-  each property's evidence and bound change.
-- **Phases and open questions.** Phases 1 and 2 are restated for the tests; Phase 3 is unchanged.
-  Open questions 1 and 2 are resolved with the measured result.
-
 ## Motivation
 
 **The class is the policy, and the policy is only as good as the matcher.** RFC-3 §3 makes the class
@@ -76,7 +46,8 @@ covers every case inside a bound, which is where matchers break: an empty segmen
 end, an escaped character, a rename whose old path is protected and whose new one is not.
 
 **The invariants are stated in comments, and nothing checks them.** `RiskPolicy` says "parsing
-guarantees every index names a class" and that `classes` is "never empty" (`risk.rs:28-31`).
+guarantees every index names a class" and that `classes` is "never empty" (`RiskPolicy` in
+`risk.rs`).
 `RiskPolicy::report` indexes `self.classes[matched.class]` on the strength of that promise. A pair of
 harnesses can check the promise from parsing through to the report.
 
@@ -109,12 +80,16 @@ nightly of 1.87 or later. Phase 1 starts by confirming that for the release it p
 
 ### 2. Inputs and bounds
 
+Amended 2026-12-01 (decision 581): every bound below is a set an exhaustive test enumerates, and
+each is smaller than the symbolic bound it replaces (Decided so far).
+
 A glob in garita supports `*`, `**`, `?`, `[a-z]`, `[!a]`, `{a,b}` and `\` escapes (`glob.rs`). Each
 suite enumerates every input in its bound; none samples.
 
-**The glob alphabet.** 15 characters, which reach every branch of the matcher: the letters `a` and
-`b`; the separator `/`; `.`, for the `./` prefix `segments` strips; `*` and `?`; `[`, `]`, `!`, `^`
-and `-`, for classes; `{`, `}` and `,`, for brace groups; and `\`, for escapes.
+**The glob alphabet.** 15 characters, which reach every branch of the matcher given long enough
+strings: the letters `a` and `b`; the separator `/`; `.`, for the `./` prefix `segments` strips;
+`*` and `?`; `[`, `]`, `!`, `^` and `-`, for classes; `{`, `}` and `,`, for brace groups; and `\`,
+for escapes.
 
 | Input | Bound | Count |
 |---|---|---|
@@ -122,27 +97,57 @@ and `-`, for classes; `{`, `}` and `,`, for brace groups; and `\`, for escapes.
 | A rule pattern | One of `src/**`, `docs/[a-c]*.md`, `*.{yml,yaml}`, `.github/**` (set P) | 4 |
 | A path | One of `src/a.rs`, `docs/b.md`, `ci.yml`, `.github/workflows/ci.yml`, `README` (set Q) | 5 |
 | A policy | 1 to 3 classes; 0 to 2 match rules in order, each one pattern from P and any declared class; no declared protected pattern or one from P; `default` absent or any declared class | 4,445 |
-| A change | No path, one path, two distinct paths, or one rename, all from Q | 36 |
+| A change | No path; one path; two distinct paths; one rename; or a rename and a path that is one of its sides or `README`; all from Q | 88 |
 
-Set P has a globstar, a class, a brace group and a pattern that overlaps a built-in one. Set Q has a
-path for each pattern in P, a path that only a built-in pattern matches, and a path nothing matches.
-A range, a negated class and a brace group with two non-empty options need four characters or more,
-beyond the glob bound; P, the tests in `glob.rs` and the small Kani harnesses (§7) reach them.
+Set P has a globstar, a range, a brace group with two options and a pattern that overlaps a
+built-in one. Set Q has a path for each pattern in P, a path that only a built-in pattern matches,
+and a path nothing matches. A rename with one of its own sides as a separate path runs the skip in
+`match_change` for a path already matched; a rename with `README` runs a path and a rename that
+share nothing.
+
+**What the glob bound does not reach.** Strings of at most 3 characters leave out these shapes, and
+each is covered elsewhere:
+
+| Shape | Length | Covered by |
+|---|---|---|
+| `**/a`: the split in `match_segments` where `**` has a non-empty rest, the shape of the built-in `**/*.[tT][lL][aA]` | 4 | (ii) over the real list, with `spec/a.tla`; the `glob.rs` tests of `**/*.ts` |
+| `**/**`: the loop in `skip_globstars` | 5 | The `glob.rs` test of `**/**/a` |
+| A range, `[a-b]` | 5 | P's `docs/[a-c]*.md` in (i) and (ii); the `glob.rs` tests |
+| A brace group with two options, `{a,b}` | 5 | P's `*.{yml,yaml}` in (i) and (ii); the `glob.rs` tests |
+| A negated class, `[!a]` | 4 | The `glob.rs` tests; the Kani harnesses of §7 |
+| `MAX_ALTERNATIVES`: 1,024 or more brace alternatives | ≥ 25 | Nothing today; Phase 1 adds a concrete test (§3) |
 
 **Runtime.** The whole exhaustive suite runs in CI's normal `cargo test`, in the test profile, in
-under 60 s on a CI runner. Measured on a development machine in the test profile while choosing these
-bounds: 1.3M glob pairs took 0.79 s, so the glob suite's two passes take about 16 s, and
-`match_change` and `report` took about 24 µs per policy and change, so harness (i) takes about 4 s.
-Phase 1 records the CI runner's figure for each suite. If the suite does not fit the budget, the
-bound shrinks and the record says so.
+under 60 s on a CI runner, counted as the sum of the suites' times run one after another, so the
+budget holds whatever number of threads `cargo test` uses; its parallel threads make the wall time
+shorter. Measured on a development machine in the test profile while choosing these bounds,
+1.3M glob pairs took 0.79 s, `match_change` and `report` took about 24 µs per policy and change,
+and `Config::parse` took about 27 µs per small document, YAML included. The estimates:
+
+| Suite | Cases | Estimate |
+|---|---|---|
+| Glob, two calls per pair | 13,075,456 | 16 s |
+| (i) | 391,160 | 9.5 s |
+| (ii), built-in list as an input | 80,100 | 2 s |
+| (ii), the real list | 64,525 | 1.5 s |
+| (iii), validation | 149,730 | about 4 s |
+| The YAML property test (§5) | 20,000 texts | under 1 s |
+| Total | | about 34 s |
+
+The reference in (i) reads a table of which pattern matches which path, computed once, so it adds
+little to (i). Two bounds were shrunk to leave room for a slower runner: the path and rename shape
+of a change takes the path from the rename's sides and `README` (52 changes, not all 100), and
+(iii)'s check entry takes three values, not six (below). Phase 1 records the CI runner's figure for
+each suite. If the suite does not fit the budget, the bound shrinks further and the record says so.
 
 **Covers.** Each suite counts the cases its enumeration reaches and asserts that it reached each
 stated case: a path that matches a protected pattern, one that matches only a rule, one that matches
-nothing, a rename whose two sides get different classes, two rules where the later one is higher,
-an unmatched path that gets `default`, and, in the glob suite, an escape, a closed class, an unclosed
-`[`, a brace group, an unbalanced `{`, a trailing `\`, a `**` and a `./` prefix. In the suite over
-the real list, there is one per built-in pattern, each reached by a path that pattern alone matches.
-A filter that quietly removes the interesting inputs fails the suite.
+nothing, a rename whose two sides get different classes, a path that is also a side of a rename in
+the same change, two rules where the later one is higher, an unmatched path that gets `default`,
+and, in the glob suite, an escape, a closed class, an unclosed `[`, a brace group, an unbalanced
+`{`, a trailing `\`, a `**` with nothing after it and a `./` prefix. In the suite over the real list,
+there is one per built-in pattern, each reached by a path that pattern alone matches. A filter that
+quietly removes the interesting inputs fails the suite.
 
 ### 3. The harnesses
 
@@ -181,19 +186,20 @@ parsing side, so the two cover the path from validated configuration to report.
   parameter (`match_path` calls an inner function with `BUILTIN_PROTECTED`, the test calls the
   inner one with no pattern or one pattern from P). For every touched path matching any built-in or
   declared protected pattern, the class is the highest and `matched_by` names a protected pattern.
-- *With the real list.* The same property over `BUILTIN_PROTECTED` itself, with Q widened by one
-  path per built-in pattern and near misses (`.garita/config.yaml`, `.garita.bak/x`,
-  `.github/workflow/x.yml`, `spec/a.tla`, `a/b.tla.bak`, `m.QNT`, `tla`), so the patterns that ship
-  are checked and not only patterns of P.
-- *The bound for (ii).* Both use the policies of §2 with 0 or 1 match rule, 445 of them: whether a
-  protected path wins does not depend on how two rules compare, which is (i)'s case. The first runs
-  over 5 built-in lists and the 36 changes of §2, about 80,000 cases; the second over the 211
-  changes of the widened path set, about 94,000.
+- *With the real list.* The same property over `BUILTIN_PROTECTED` itself, with Q widened by
+  paths the built-in patterns match (`.garita/config.yaml`, `spec/a.tla`, `m.QNT`, beside Q's
+  `.github/workflows/ci.yml`) and near misses (`.garita.bak/x`, `.github/workflow/x.yml`,
+  `a/b.tla.bak`, `tla`), so the patterns that ship are checked and not only patterns of P.
+- *The bound for (ii).* Both use the policies of §2 with 0 or 1 match rule, 445 of them: whether
+  a protected path wins does not depend on how two rules compare, which is (i)'s case. The first
+  runs over 5 built-in lists and the 36 changes of §2 that have no path beside a rename, 80,100
+  cases. The second runs over the 145 changes of no path, one path or one rename on the widened set
+  of 12 paths, 64,525 cases; how two paths combine is (i)'s case too.
 - *Concrete paths.* The reference reuses `glob::matches` and `BUILTIN_PROTECTED`, so a mistyped
   built-in pattern would satisfy both suites above. A third suite asserts, with no reference,
   that `.garita/x` and `.github/workflows/x.yml` get the highest class under any bounded policy,
   and that `a/b.tla` and `a/b.qnt` do too, since the maintainer answered yes to RFC-9's third
-  question on 2026-11-29 and `BUILTIN_PROTECTED` holds the spec patterns.
+  question on 2026-11-29 (decision 344) and `BUILTIN_PROTECTED` holds the spec patterns.
 
 **(iii) Config parsing never panics, in two parts.**
 
@@ -202,11 +208,26 @@ parsing side, so the two cover the path from validated configuration to report.
 | garita's validation | The `Walker` in `config/parse.rs` over every bounded `yaml_serde::Value` (below) | **Proved** within the bound by enumeration: no panic, and every `Ok` config satisfies the invariants harness (i) assumes |
 | The YAML layer | `yaml_serde::from_str` turning text into a `Value` | **Tested only**: a property test (§5) feeds generated text to `Config::parse` and asserts it returns `Ok` or `Err` and does not panic |
 
-The bound is one level deep per suite: the top level, `risk`, a class entry, a match rule,
-`triggers` and a single check entry, each a mapping of up to 3 distinct keys drawn from that level's
-known keys and one unknown key, each value one of null, `true`, `0`, `"a"`, an empty sequence and
-an empty mapping. The top level alone has 12 known keys, so 64,663 values. Nesting two deep is the
-next bound if it fits the budget of §2. The record of the result states which bound held.
+The bound is one level deep per suite. Each suite enumerates mappings of up to 3 distinct keys,
+drawn from that level's known keys and one unknown key, with each value one of null, `true`, `0`,
+`"a"`, an empty sequence and an empty mapping:
+
+| Suite | Keys | Values |
+|---|---|---|
+| The top level, and the whole document as each of the five values other than a mapping | 12 + 1 | 64,668 |
+| `risk` | 6 + 1 | 8,359 |
+| A class entry | 5 + 1 | 4,897 |
+| A match rule | 2 + 1 | 343 |
+| A trigger entry | 3 + 1 | 1,105 |
+| A check entry, values from null, `0` and `"a"` only | 23 + 1 | 57,205 |
+| An `escalate` entry | 7 + 1 | 13,153 |
+| Total | | 149,730 |
+
+The `escalate` suite is there because `Escalation.class` indexes `classes` too, and
+`RiskPolicy::escalate` reads `self.classes[top]`; its `Ok` configs must name a declared class, as
+the match rules' must. The check entry would have 447,265 values with all six, so it takes three.
+Nesting two deep, as the accepted record proposed, is the next bound if it fits the budget of §2.
+The record of the result states which bound held.
 
 The YAML parser is a dependency, too large to enumerate or model-check in a pilot, and its
 behaviour on text is not garita's code. "Parsing never panics" is proved for garita's validation
@@ -215,7 +236,9 @@ within the bound, and tested, not proved, for YAML text.
 **The glob matcher's own suite.** `glob::matches` never panics on any pattern and path in the bound
 of §2, including unbalanced `[`, `{` and a trailing `\`, and gives the same answer when called again
 on the same pair. The second call catches hidden state in one process; across runs, determinism holds
-by construction, since the code has no hashing or unordered iteration.
+by construction, since the code has no hashing or unordered iteration. A concrete test covers
+`MAX_ALTERNATIVES`, which the bound cannot reach: a pattern of 11 two-option brace groups, 2,048
+alternatives, returns without a panic and matches the path built from every group's first option.
 
 ### 4. Broken twins
 
@@ -259,25 +282,78 @@ own configuration and is the maintainer's.
 
 ### 7. Small Kani harnesses
 
-Kani keeps the harnesses that finish in seconds: concrete or nearly concrete inputs that reach what
-the exhaustive bound does not, such as `glob::matches` on patterns with a brace group, a range, a
-negated class and `**` against a handful of paths, and `match_change` on a concrete policy built
-from those patterns. Each has a twin (§4). Decision 446 measured 42 s for one concrete segment match
-on the shipped matcher, so Phase 1 records each harness's runtime and drops, and lists, any that
-does not finish in under a minute on a CI runner. Symbolic harnesses beyond a 1-byte pattern and a
-1-byte path are not pursued: at that bound the spike's byte matcher took 33 s, and at 3 × 3 bytes it
-did not finish in 590 s (Amends).
+Kani adds two things a unit test does not: inputs that are nearly concrete, a fixed pattern or path
+with one or two symbolic characters, so one harness covers every character in those places; and
+CBMC's checks for arithmetic overflow and undefined behaviour on every path through the code. The
+harnesses are of that kind, such as `glob::matches` on a fixed pattern with a brace group, a range,
+a negated class or `**` against a path with one symbolic character, and `match_change` on a
+concrete policy and change built from those patterns, each with a twin (§4).
+
+Each is meant to take seconds, and none, harness or twin, may take more than 60 s on a CI
+runner. That may leave few or none: decision 446 measured 42 s for one concrete `match_segment` on
+the shipped matcher, and a harness through `glob::matches` or `match_change` does more than that.
+Phase 1 records each one's runtime and drops, and lists, any over the limit. The `kani` job of
+Phase 3 has a total budget of 10 minutes for every harness and twin together, and harnesses are
+dropped until the rest fit. If none fits, Phase 3 is not pursued and the record says so; there is
+no required job that runs nothing.
+
+Symbolic harnesses beyond a 1-byte pattern and a 1-byte path are not pursued: at that bound the
+spike's allocation-free matcher took 33 s, and at 3 × 3 bytes it did not finish in 590 s (Decided
+so far).
 
 ## Phases
 
 - **Phase 1:** the exhaustive glob suite and harnesses (i) and (ii), with their twins and covers;
-  the toolchain check, the `unexpected_cfgs` entry and the small Kani harnesses with their twins;
-  and a record of each suite's and harness's runtime and bound on a CI runner. Done when
-  `cargo test -p garita-core` passes within the budget of §2 and `cargo kani -p garita-core`
-  passes locally, with every twin failing on its property and every cover reached.
+  the concrete test of `MAX_ALTERNATIVES`; the toolchain check, the `unexpected_cfgs` entry and the
+  small Kani harnesses with their twins; and a record of each suite's and harness's runtime and
+  bound on a CI runner. Done when `cargo test -p garita-core` passes within the budget of §2 and
+  `cargo kani -p garita-core` passes locally, with every twin failing on its property and every
+  cover reached.
 - **Phase 2:** harness (iii)'s validation part and its twin, and the property test for the YAML
   layer.
 - **Phase 3:** the pinned `kani` CI job as a required job, in a separate guarded pull request.
+
+## Decided so far
+
+Amended by the maintainer on 2026-12-01, in answer to "garita's Kani rework test came back NO-GO.
+Which way next?": "a: exhaustive tests + small Kani" (decision 581):
+
+- **Why.** Maintainer decision 446 ("refactor for the prover") came first: Kani 0.68 could not
+  finish proofs over the shipped matcher. A fully concrete `match_segment("*.tla", "b.tla")` took
+  42 s and 2.9M SAT variables, and larger cases were killed after 10–15 minutes. Decision 446
+  attributed the cost to the heap model; the allocation-free spike showed symbolic execution of the
+  loops dominates even without one. The go/no-go spike of 2026-12-01 ported the glob matcher to
+  bytes with no allocation. It agreed with `glob::matches` on 2,000,000 random pairs and 21 fixed
+  cases, with 0 mismatches, and concrete proofs fell to 1.2–2.6 s. With Kani 0.68.0, CBMC 6.11.0
+  and the default solver:
+
+  | Symbolic bound | Unwind | Result |
+  |---|---|---|
+  | pattern ≤ 1 byte × path ≤ 1 byte | 3 | 33 s, passes, 1.05M variables |
+  | its broken twin, same bound | 3 | 38 s, fails as required |
+  | pattern ≤ 3 × path ≤ 3 | — | did not finish in 590 s |
+
+  The time went on CBMC's symbolic execution, which unrolls the nested loops to the full bound; the
+  SAT solve took about 0.05 s. The spike was no-go, and the byte matcher is not shipped.
+- **The evidence.** Each property's evidence moves from a symbolic Kani proof to an exhaustive
+  native test at a stated bound (§2, §3). Every input up to the bound is enumerated in `cargo test`,
+  which is a proof for that bound. Broken twins stay, and covers become assertions on the
+  enumeration (§4). The YAML property test uses a seeded generator and adds no dependency (§5).
+  Kani keeps a few nearly concrete harnesses (§7), and the `kani` job runs only those (§6).
+- **The bounds shrank.** Each accepted bound beside the one that replaces it:
+
+  | Input | Accepted | Amended |
+  |---|---|---|
+  | Patterns and paths in (i) and (ii) | Symbolic patterns of up to 3 segments × 3 characters, plus the templates `{x,y}`, `[x-y]` and `[!x]`; symbolic structured paths of up to 4 segments | The fixed sets P (4 patterns) and Q (5 paths), and Q widened by 7 paths for the real list |
+  | A change | Up to 2 touched paths, each possibly a rename | No path, one path, two distinct paths, one rename, or a rename and a path that is one of its sides or `README` (88); for (ii), the 36 with no path beside a rename, and none, one path or one rename on the widened set |
+  | (ii)'s built-in list, as an input | Up to 2 symbolic patterns | No pattern or one from P |
+  | (iii)'s parsed values | Mappings nested two deep, scalars from a small set | One level deep per section, the accepted record's fallback; six values, three for a check entry |
+  | The glob matcher | Symbolic patterns and paths of up to 3 segments × 3 characters | Every string of 0–3 characters over the same 15-character alphabet |
+
+- **What does not change.** The three properties keep their meaning, and none is weakened. Only
+  each property's evidence and bound change.
+- **Phases and open questions.** Phases 1 and 2 are restated for the tests; Phase 3 is unchanged
+  but may not be pursued (§7). Open questions 1 and 2 are resolved with the measured result.
 
 ## Open questions
 
@@ -285,10 +361,8 @@ did not finish in 590 s (Amends).
    finish. The shipped matcher took 42 s for one concrete case (decision 446), and the spike's
    allocation-free matcher took 33 s at 1 × 1 bytes and did not finish at 3 × 3 in 590 s. The
    evidence moved to exhaustive tests under a 60 s budget (§2), with small Kani harnesses (§7).
-2. **The glob matcher's loops.** Resolved 2026-12-01: unrolling the nested loops to the full bound
-   is the cost, in CBMC's symbolic execution; the SAT solve took about 0.05 s. No unwind bound kept
-   3 × 3 bytes under 590 s, so neither an unwind bound nor a contract for `glob::matches` is
-   pursued. The risk suites call the real matcher.
+2. **The glob matcher's loops.** Resolved 2026-12-01: 3 × 3 bytes did not finish in 590 s; a
+   contract is moot because (i) and (ii) are exhaustive tests calling the real matcher.
 3. **Alignment with agent-cli-kit.** The broken-twin rule (§4) and the idea that a verification
    records the commit it last matched, so a stale proof is visible, are to align with agent-cli-kit's
    verification-records record, which is drafting. This record cites it by name until it is on main.
