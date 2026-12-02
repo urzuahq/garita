@@ -256,7 +256,12 @@ fn agreement_covers(
     }
     covers.hit(
         AGREEMENT_COVERS[6],
-        !touched.is_empty() && matched.source == RiskSource::Default && policy.default.is_some(),
+        matched.source == RiskSource::Default
+            && policy.default.is_some()
+            && sides(touched).any(|path| {
+                !table.protected(policy, builtin, path)
+                    && table.rule_classes(policy, path).next().is_none()
+            }),
     );
 }
 

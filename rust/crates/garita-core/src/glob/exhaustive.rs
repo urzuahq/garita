@@ -51,7 +51,7 @@ fn pattern_covers(pattern: &str) -> [bool; 8] {
         pattern.contains('[') && !pattern.contains(']') && !pattern.contains('\\'),
         first_group(pattern).is_some(),
         pattern.contains('{') && !pattern.contains('}'),
-        pattern.ends_with('\\'),
+        pattern.chars().rev().take_while(|c| *c == '\\').count() % 2 == 1,
         segments(pattern).last() == Some(&"**"),
         pattern.starts_with("./"),
     ]
