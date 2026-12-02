@@ -6,6 +6,10 @@ Author: beauwilliams
 ---
 # 11 — Approvals belong to the forge
 
+> **Amended 2026-12-02** by decision 784, which amends decision 643: garita is the one reader of
+> GitHub's computed approvals for content-based needs, and still counts none itself; see Decided so
+> far. This record stays a Draft.
+
 ## Summary
 
 garita never counts approvals. The forge's required reviews do, set by rulesets or branch
@@ -13,40 +17,54 @@ protection on the target branch. garita's part is to say which change needs a pe
 (`needs_person`), to refuse to merge such a change itself, and to have `garita doctor` check that
 the target branch really requires the reviews each class asks for.
 
+One kind of need has no forge rule to count it: a content-based need, such as "this ADR needs the
+deciders group". For it garita reads the approvals GitHub computes for the pull request and decides
+whether the group is met, without counting any itself (§1).
+
 Decided by the maintainer on 2026-12-01, in answer to "garita #83: who should count approvals,
-garita or GitHub?": "c: GitHub counts" (decision 643). This record replaces the closed pull
-request #83, a draft RFC-5 that was never merged, in which garita counted approvals from a file a
-workflow wrote.
+garita or GitHub?": "c: GitHub counts" (decision 643). Decision 784 amends it for content-based
+needs (Decided so far). This record replaces the closed pull request #83, a draft RFC-5 that was
+never merged, in which garita counted approvals from a file a workflow wrote.
 
 ## Amends
 
 - **RFC-3 §3, "The policy is read from the merge base".** From Phase 1, with #87's fix (PR #90),
   `needs_person` comes from the stricter of the merge base's and the target tip's policy (§2).
 - **RFC-3 §3, "A broken policy on the target branch has a way back".** "a person must approve it"
-  becomes: the `garita/needs-person` status fails, and only a ruleset bypass held by a team listed
-  in `risk.people` clears it (§6).
+  becomes: the `garita/needs-person` status fails, and only a ruleset bypass held by an actor
+  listed in `risk.people` clears it (§6).
 - **RFC-3 §3, "Observe before enforcing".** "its requirements decide nothing" holds for every
   requirement but one: `garita/needs-person` fails in a policy with `enforce: false` too (§6).
-- **RFC-3 §3, `author_counts`.** It is reported only. garita does not apply it; the forge's own
-  exclusions apply instead: GitHub never counts the opener's approval, and last-push approval
-  excludes the last pusher (§5).
-- **RFC-3 §3, "Who may merge".** "garita cannot see who approves on the forge" stays true, and is
-  now the design rather than a gap. In the table, `approvals: 1` is met by required code-owner
-  review on owned paths; `approvals` of 2 or more needs a review count the forge enforces for
-  those paths (§4).
+- **RFC-3 §3, `author_counts`.** It is reported only. garita does not apply it to a class's
+  `approvals`; the forge's own exclusions apply instead: GitHub never counts the opener's approval,
+  and last-push approval excludes the last pusher (§5). For a content-based need garita excludes
+  the author itself (§1).
+- **RFC-3 §3, "Who may merge".** Decision 784 changes "garita cannot see who approves on the
+  forge". For a class's `approvals` it stays true and is the design: garita does not look, and the
+  forge's required reviews decide. For a content-based need garita does read who approved, from
+  what GitHub computes (§1). It still cannot see who presses merge. In the table, `approvals: 1`
+  is met by required code-owner review on owned paths; `approvals` of 2 or more needs a review
+  count the forge enforces for those paths (§4). RFC-3's own text is amended separately (PR #92
+  amends §3); this record does not edit it.
 - **RFC-1 §7 and RFC-3 §3, "Who may merge".** `garita merge` refuses `merge.mode: auto` and
   `admin` for every change until #87's stricter-of-two rule is in (§7).
-- **RFC-3 §6, `approved`.** It stays `null` in every report and means "garita does not count
-  approvals". RFC-3's "RFC-5 is to make it the number of seats" points to the draft in #83, which
-  was never merged; no record makes it a number.
-- **RFC-3, Non-goals, "Verifying who approved a change on the forge".** It stays a non-goal for
-  good. RFC-3's "RFC-5 is to decide how garita reads approvals" points to the draft in #83, which
-  this record replaces.
+- **RFC-3 §6, `approved`.** It stays `null` in every report and now means "garita does not count a
+  class's approvals; the forge does". Decision 784 does not make it a number: whether a
+  content-based need is met is read, not counted, and is reported apart from `approved`. Its shape
+  aligns with agent-cli-kit's contracts RFC once that is merged. RFC-3's "RFC-5 is to make it the
+  number of seats" points to the draft in #83, which was never merged; no record makes it a number.
+  RFC-3's own text is amended separately.
+- **RFC-3, Non-goals, "Verifying who approved a change on the forge".** Decision 784 changes it
+  from a non-goal for good. It stays a non-goal for a class's `approvals`, where the forge's
+  required reviews are the check. For a content-based need, garita reads who approved from what
+  GitHub computes (§1). RFC-3's "RFC-5 is to decide how garita reads approvals" points to the draft
+  in #83, which this record replaces. RFC-3's own text is amended separately.
 - **RFC-7, "Its findings do not block".** While open question 1 is open, an escalation to a class
   that needs a person fails `garita/needs-person` whenever it exists (§6).
 - **RFC-9 §1 and References.** RFC-9's mentions of "RFC-5" point to the approvals record that was
   never merged (#83), which this record replaces. §1's note that under that draft a missing
-  approval would be information no longer applies: garita reports no missing approval. §1's
+  approval would be information no longer applies: garita reports no missing approval of a class,
+  and an unmet content-based need fails `garita/needs-person` (§6). §1's
   "Nothing blocks on the class" gains the same exception as RFC-3 §3: `garita/needs-person` fails
   under `enforce: false` (§6).
 
@@ -71,16 +89,39 @@ garita never counts approvals. The forge does, through settings on the target br
 required approving reviews, dismissal of stale reviews, and approval of the most recent push. The
 forge reads CODEOWNERS from the base branch, so a change cannot edit its own reviewers.
 
-`risk.approved` stays `null` and means "garita does not count approvals" (RFC-3 §6). No
+`risk.approved` stays `null` and means "garita does not count a class's approvals" (RFC-3 §6). No
 `--approvals` flag is built, and garita reads no approvals file.
+
+**Content-based needs (decision 784).** Some needs are not a path a CODEOWNERS line owns. urzua
+emits "needs group X" for them and no longer judges who approved. No forge rule counts such a need,
+so garita reads the approvals GitHub computes for the pull request and decides whether group X is
+met. It keeps no tally, file or seat rule of its own.
+
+The approvals it reads are the ones GitHub reports as current at the head commit, with stale ones
+dismissed, and with the last pusher excluded. A need "group X" is met only by approvals from
+members of X, as the forge reports them. How many members must approve is part of the need. The
+shape of a need, and of the report of whether it is met, aligns with agent-cli-kit's contracts RFC
+once that is merged; this record names no field.
+
+Each exclusion has one source:
+
+| Exclusion | From |
+|---|---|
+| a stale approval, from before a later push | GitHub's ruleset setting that dismisses stale reviews on push (`doctor/review-stale-kept`, §3) |
+| the last pusher's approval of the most recent push | GitHub's ruleset setting that requires approval of the most recent push (`doctor/review-last-push-not-required`, §3) |
+| the change's author | garita, from GitHub's latest review per user at the head |
+| an account that is not a member of X | garita, from GitHub's latest review per user at the head, and the forge's report of X's members |
+
+garita reads the latest review per user that GitHub reports at the head commit and keeps those that
+approve. It trusts the two settings above, which `doctor` checks, and does not re-derive them.
 
 ### 2. `needs_person`
 
 garita reports `needs_person` from the policy it judges. Today that is the merge base's (RFC-3
 §3), and a change with no merge base has no class and needs a person (#85, fixed by #86). In
 Phase 1, with #87's fix (PR #90), it is the stricter of the merge base's and the target tip's
-policy. That is garita's whole role in approvals: it says which change needs a person, never
-whether one approved.
+policy. That is garita's role in a class's approvals: it says which change needs a person, never
+whether one approved. For a content-based need it also reads whether the group is met (§1).
 
 ### 3. `garita doctor` checks the forge enforces it
 
@@ -183,7 +224,8 @@ account with write access fills those seats, Apps included.
 ### 5. What the forge's review proves, and what it does not
 
 A forge review proves that an account with the access the rules ask for approved the current head.
-It does not prove:
+The same holds for the approvals garita reads for a content-based need (§1): they prove an account
+in group X approved the head, and no more. They do not prove:
 
 - that the account is a person. A code owner, or a member of an owning team, that is the agents'
   App or a machine user fills a seat. Keeping those accounts out of CODEOWNERS and owning teams is
@@ -191,8 +233,8 @@ It does not prove:
   team count as code owners for its parent team, so a machine user in a child team fills the
   parent's seats.
 - that the approver is not the change's author in every sense. The forge excludes the opener and,
-  with last-push approval, the last pusher. An earlier pusher, the commit author and an author's
-  second account can still approve.
+  with last-push approval, the last pusher; garita excludes the author for a content-based need. An
+  earlier pusher, the commit author and an author's second account can still approve.
 
 garita does not try to close these.
 
@@ -203,10 +245,23 @@ tests (RFC-7), a class garita cannot read, a change with no merge base, a change
 person only through the old path of a file it renames or deletes, since whether the forge asks that
 path's owners is not settled, and a change whose class needs a person under the merge base's policy
 but not under the target tip's, since `doctor` checks coverage against the tip only. For these
-garita posts a required status, `garita/needs-person`. While open question 1 is open, it fails
-whenever such a need exists, whatever `enforce` says. Only a ruleset bypass held by a team listed in
-`risk.people` clears it. A bypass covers a whole ruleset, so the ruleset requiring the status holds
-no other rule, and the review rules in §3 have no bypass at all.
+garita posts a required status, `garita/needs-person`. It also covers the content-based needs of
+§1. The status is `success` only when every need it covers is met, whatever `enforce` says:
+
+- A content-based need is met when GitHub's approvals at the head meet group X (§1, decision 784).
+- While open question 1 is open, a need with no static path is never met by approvals: the status
+  fails whenever one exists. An RFC-7 escalation, a class garita cannot read, a change with no
+  merge base, and a rename or deletion whose old path needs a person all stay in this group.
+
+Only a ruleset bypass by an actor listed in `risk.people` clears a failing status, whatever needs
+it covers: a `Team`, or `OrganizationAdmin`, which names every organization admin and is matched by
+its type alone (§3). No other actor type is accepted. A bypass covers a whole ruleset, so the
+ruleset requiring the status holds no other rule, and the review rules in §3 have no bypass at all.
+
+**When it is judged.** The poster re-judges the status on `pull_request_review` as well as on push
+to the head and to the target branch. A review that is submitted, dismissed or edited changes what
+GitHub reports, so a status judged on push alone would go stale. Whether that event can reach a
+poster the environment admits is part of open question 5.
 
 **Who can post it.** A status is only as strong as the credentials that can post it:
 
@@ -226,7 +281,8 @@ no other rule, and the review rules in §3 have no bypass at all.
   target branch only. A commit proposed into two branches is judged for one.
 
 `doctor` cannot verify a key kept outside Actions, or that the job runs no head code (open
-question 5). Until that is answered, `doctor/status-unpinned` is an `error` whenever any of these
+question 5). A `pull_request_review` run takes its workflow file from the pull request's merge ref,
+not the target branch. Until that is answered, `doctor/status-unpinned` is an `error` whenever any of these
 cannot be verified, whatever `enforce` says. So until open question 5 is answered `doctor` is never
 clean on any repository, one in observe mode included, and Phase 1 is not done.
 
@@ -252,19 +308,42 @@ not fill a forge review seat either. On a code-owned path a forge review is stil
 ## Phases
 
 - **Phase 1:** #87's stricter-of-two rule (PR #90); §3's checks in `garita doctor`; §6's
-  `garita/needs-person` status in its fail-closed form. It is not done until open question 5 is
-  answered.
+  `garita/needs-person` status, passing a content-based need on GitHub's approvals and failing
+  closed for a need with no static path. It is not done until open question 5 is answered.
 - **Phase 2:** whatever open question 1 decides.
+
+## Decided so far
+
+Amended by the maintainer on 2026-12-02, in answer to a question on who reads GitHub's approvals
+for a need that no CODEOWNERS line expresses (decision 784, which amends decision 643, "c: GitHub
+counts"). The maintainer said on 2026-12-01 of the plan this follows: "in terms of the plan, I
+think everything looks good ... Yeah, I'm happy with the direction of everything.":
+
+- **The decision.** garita is the one reader of GitHub's computed approvals for content-based
+  needs: approvals current at the head commit, stale ones dismissed, excluding the change's author
+  and the last pusher. urzua emits "needs group X" and stops judging approvers. garita reads what
+  GitHub computed and decides whether group X is met. It counts nothing itself.
+- **Why.** A need such as "this ADR needs the deciders group" has no CODEOWNERS line, so no forge
+  rule counts it. The draft said garita reads no reviews, which left it no way to judge it.
+- **What changes.** The Summary, §1, §2, §5, §6 and Non-goals say garita reads GitHub's computed
+  approvals for content-based needs. `garita/needs-person` may pass when they meet group X and is
+  re-judged on `pull_request_review`. Open questions 1 and 5 are amended. The Amends entries on
+  `approved`, the RFC-3 non-goal, "Who may merge" and `author_counts` say what 784 changes in
+  RFC-3, and that RFC-3's text is amended separately.
+- **What does not change.** The forge counts a class's approvals through its own rules (§3, §4).
+  `approved` stays `null`. `doctor` checks the forge's settings as before.
 
 ## Open questions
 
-1. **Needs with no static path.** The options for §6:
+1. **Needs with no static path.** Decision 784 settles that a content-based need passes on GitHub's
+   approvals at the head (§6). What is open is the needs §6 lists with no static path, which have
+   no group X for approvals to meet. The options for them:
    - (a) the status fails only when such a need exists and none of the change's paths has a code
-     owner, cleared by a bypass a team in `risk.people` holds;
+     owner, cleared by a bypass an actor in `risk.people` holds;
    - (b) generated CODEOWNERS entries for paths that can escalate, such as test globs;
    - (c) accept the gap and report it.
 
-   Until it is answered, §6's fail-closed form holds.
+   Until it is answered, §6's fail-closed form holds for them.
 2. **Per-path required reviewers.** Whether the forge's per-path `required_reviewers` rules are
    available on the plans of all five of the organization's repositories, and how their
    `file_patterns` match paths. Until both are settled, any class with `approvals` of 2 or more is
@@ -279,12 +358,15 @@ not fill a forge review seat either. On a code-owned path a forge review is stil
 5. **Verifying who posts `garita/needs-person`.** How `doctor` learns which environment holds the
    posting App's key, and how it can verify a key kept outside Actions, a posting job that runs no
    head code and takes nothing from the triggering payload, and whether a `workflow_run` job passes
-   the environment's branch policy. One App and one poster per target branch is assumed. Until it is
-   answered, §6's default holds: `doctor/status-unpinned` at `error`, and Phase 1 is not done.
+   the environment's branch policy. Also whether the `pull_request_review` trigger (§6) can reach that
+   poster, since that event runs the workflow file from the pull request's merge ref. One App and
+   one poster per target branch is assumed. Until it is answered, §6's default holds: `doctor/status-unpinned` at `error`, and Phase 1 is not done.
 
 ## Non-goals
 
-- Counting approvals, reading reviews, or deciding who fills a seat.
+- Counting approvals itself, or keeping a rule of its own for who fills a seat beyond §1's two
+  exclusions. garita reads reviews only to judge a content-based need (§1), never to count a
+  class's approvals.
 - Deciding from an account's name or type that it is a person.
 - Replacing the forge's branch protection or rulesets.
 

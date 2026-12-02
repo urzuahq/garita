@@ -3,7 +3,6 @@ Stable-Id: 01M8STNXH1HCAA8YCNSP9XVKD2
 Status: Planned
 Phase: 0
 Track: rfc-11
-Blocked-on: maintainer merge of #89 (the Draft RFC-11)
 ---
 # 6 — RFC-11: amend for decision 784
 
@@ -34,3 +33,4 @@ Decision 784 amends decision 643 ("c: GitHub counts"). RFC-11 as drafted says ga
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
+> | 2026-12-02 | Blocked-on dropped, since #89 merged; RFC-11 amended in place | structural |
