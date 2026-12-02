@@ -4,10 +4,11 @@ use std::path::PathBuf;
 
 use garita_core::config::Config;
 use garita_core::describe::{CONTRACT_VERSION, describe};
+use garita_core::policy::{Facts, Judged, PathSource, PolicyAnswer, PolicyMatch, answer};
 use garita_core::receipt::{RECEIPT_VERSION, Receipt, ReceiptCheck, ResultWord, Tool};
 use garita_core::report::{
-    CheckEntry, CheckKind, CheckStatus, Finding, Report, RequiredCheck, Risk, RunContext, RunError,
-    Scope, ScopeKind, Severity, StageEntry, StageStatus, Trigger,
+    CheckEntry, CheckKind, CheckStatus, Finding, Report, RequiredCheck, Risk, RiskSource,
+    RunContext, RunError, Scope, ScopeKind, Severity, StageEntry, StageStatus, Trigger,
 };
 use garita_core::risk::{Escalated, Touched};
 use garita_core::weakening::{Change, examine, unavailable};
@@ -228,6 +229,54 @@ fn risk_read_report() -> Report {
         .collect();
     let risk = policy.report(policy.match_change(&[Touched::path("docs/a.md")]));
     report.risk = Some(Some(risk.with_required(required)));
+    report
+}
+
+/// What `garita policy` prints: one answer per path asked.
+fn policy_report() -> Report {
+    let policy = Config::parse(RISK_POLICY).unwrap().risk.unwrap();
+    let canonical = Facts {
+        canonical: true,
+        git_dir: false,
+    };
+    let judged = |path: &str| {
+        let risk = policy.report(policy.match_change(&[Touched::path(path)]));
+        Judged::Class {
+            class: risk.class.unwrap(),
+            source: match risk.source {
+                RiskSource::Default => PathSource::Default,
+                _ => PathSource::Matched,
+            },
+            needs_person: risk.needs_person,
+            matched_by: risk
+                .matched_by
+                .into_iter()
+                .map(|m| PolicyMatch {
+                    pattern: m.pattern,
+                    class: m.class,
+                    folded: false,
+                })
+                .collect(),
+        }
+    };
+    let paths = vec![
+        answer("src/app.ts", canonical, judged("src/app.ts")),
+        answer("docs/a.md", canonical, judged("docs/a.md")),
+        answer(
+            ".git/hooks/pre-commit",
+            Facts {
+                git_dir: true,
+                ..canonical
+            },
+            judged(".git/hooks/pre-commit"),
+        ),
+    ];
+    let mut report = Report::from_run(RunContext::default(), Vec::new(), Vec::new(), None);
+    report.policy = Some(PolicyAnswer {
+        tip: COMMIT.into(),
+        merge_base: Some(TREE.into()),
+        paths,
+    });
     report
 }
 
@@ -547,6 +596,7 @@ fn cases() -> Vec<(&'static str, serde_json::Value)> {
             json(risk_escalated_unavailable_report()),
         ),
         ("run-report.risk-none", json(risk_none_report())),
+        ("run-report.policy", json(policy_report())),
         ("run-report.risk-read", json(risk_read_report())),
         (
             "run-report.risk-base-unreadable",

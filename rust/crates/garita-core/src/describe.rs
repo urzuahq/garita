@@ -172,6 +172,43 @@ fn run_args() -> Vec<Arg> {
     vec![trigger, base(), files, checks, after]
 }
 
+fn policy_args() -> Vec<Arg> {
+    let required = |name, value_type, means| Arg {
+        required: true,
+        ..valued(ArgKind::Option, name, value_type, means)
+    };
+    vec![
+        required(
+            "--git-dir",
+            ArgType::Path,
+            "The repository's git dir, pinned at the session's first query in it.",
+        ),
+        required(
+            "--work-tree",
+            ArgType::Path,
+            "The work tree root, absolute, pinned with the git dir.",
+        ),
+        required(
+            "--root-id",
+            ArgType::String,
+            "The work tree root's `<st_dev>:<st_ino>`; every path is refused when the root's differs.",
+        ),
+        required(
+            "--base",
+            ArgType::String,
+            "The target branch's tip as a full commit id; a ref name is refused.",
+        ),
+        Arg {
+            repeatable: true,
+            ..required(
+                "--path",
+                ArgType::Path,
+                "A repository-relative path to judge; give it once per path.",
+            )
+        },
+    ]
+}
+
 fn base() -> Arg {
     valued(
         ArgKind::Option,
@@ -222,6 +259,7 @@ pub fn describe(version: &str) -> Describe {
         commands: vec![
             command("run", false, &["base-ref"], run_args()),
             command("risk", true, &["base-ref"], vec![base()]),
+            command("policy", true, &[], policy_args()),
             command("doctor", true, &[], Vec::new()),
             command("hooks install", false, &[], vec![replace]),
             command("hooks uninstall", false, &[], Vec::new()),

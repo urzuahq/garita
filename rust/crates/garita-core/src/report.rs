@@ -389,6 +389,9 @@ pub struct Report {
         deserialize_with = "present"
     )]
     pub risk: Option<Option<Risk>>,
+    /// `garita policy`'s answer per path (RFC-12 §1); absent on every other report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<crate::policy::PolicyAnswer>,
     /// Every declared stage, in order; absent when the config declares none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stages: Option<Vec<StageEntry>>,
@@ -590,6 +593,7 @@ impl Report {
             next_action_inputs: Vec::new(),
             receipt: context.receipt,
             risk: None,
+            policy: None,
             stages: None,
             error_kinds: error.as_ref().map(|e| e.kinds.clone()),
             error: error.map(|e| e.message),

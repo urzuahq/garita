@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use clap::error::ErrorKind;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use garita_core::report::{Report, RunContext, RunError, Trigger};
-use garita_io::engine::{self, Request, SystemClock};
+use garita_io::engine::{self, POLICY_TIMEOUT, PolicyRequest, Request, SystemClock};
 use garita_io::{doctor, hooks};
 
 #[derive(Parser)]
@@ -28,6 +28,8 @@ enum Command {
         #[arg(long)]
         base: Option<String>,
     },
+    /// Answer, per path, whether a write needs a person, from the target branch's policy
+    Policy(PolicyArgs),
     /// Check the local setup
     Doctor,
     /// Print the commands this tool offers, as JSON
@@ -55,6 +57,25 @@ struct RunArgs {
     /// More files, after `--`
     #[arg(last = true)]
     rest: Vec<String>,
+}
+
+#[derive(Args)]
+struct PolicyArgs {
+    /// The repository's git dir, as pinned at the session's first query
+    #[arg(long)]
+    git_dir: PathBuf,
+    /// The work tree root, as pinned
+    #[arg(long)]
+    work_tree: PathBuf,
+    /// The work tree root's `<st_dev>:<st_ino>`, as pinned
+    #[arg(long)]
+    root_id: String,
+    /// The target branch's tip, as a full commit id
+    #[arg(long)]
+    base: String,
+    /// A repository-relative path to judge; repeat it for several
+    #[arg(long = "path", required = true)]
+    paths: Vec<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -100,6 +121,16 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Run(args) => run(args),
         Command::Risk { base } => guarded(|| engine::risk(&dir, VERSION, base.as_deref())),
+        Command::Policy(args) => guarded(|| {
+            engine::policy(&PolicyRequest {
+                git_dir: args.git_dir,
+                work_tree: args.work_tree,
+                root_id: args.root_id,
+                base: args.base,
+                paths: args.paths,
+                timeout: POLICY_TIMEOUT,
+            })
+        }),
         Command::Describe => describe(),
         Command::Doctor => guarded(|| {
             doctor::doctor(&doctor::Request {

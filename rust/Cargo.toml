@@ -22,6 +22,8 @@ yaml_serde = "0.10"
 clap = { version = "4", features = ["derive"] }
 ulid = "3.0"
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl"] }
+sha1 = { version = "0.10", default-features = false }
+sha2 = { version = "0.10", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

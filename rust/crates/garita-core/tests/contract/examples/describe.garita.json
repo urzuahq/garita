@@ -84,6 +84,56 @@
       "stdin": null
     },
     {
+      "args": [
+        {
+          "kind": "option",
+          "means": "The repository's git dir, pinned at the session's first query in it.",
+          "name": "--git-dir",
+          "repeatable": false,
+          "required": true,
+          "type": "path"
+        },
+        {
+          "kind": "option",
+          "means": "The work tree root, absolute, pinned with the git dir.",
+          "name": "--work-tree",
+          "repeatable": false,
+          "required": true,
+          "type": "path"
+        },
+        {
+          "kind": "option",
+          "means": "The work tree root's `<st_dev>:<st_ino>`; every path is refused when the root's differs.",
+          "name": "--root-id",
+          "repeatable": false,
+          "required": true,
+          "type": "string"
+        },
+        {
+          "kind": "option",
+          "means": "The target branch's tip as a full commit id; a ref name is refused.",
+          "name": "--base",
+          "repeatable": false,
+          "required": true,
+          "type": "string"
+        },
+        {
+          "kind": "option",
+          "means": "A repository-relative path to judge; give it once per path.",
+          "name": "--path",
+          "repeatable": true,
+          "required": true,
+          "type": "path"
+        }
+      ],
+      "metrics": [],
+      "name": "policy",
+      "profile": "run",
+      "safe": true,
+      "scopes": [],
+      "stdin": null
+    },
+    {
       "args": [],
       "metrics": [],
       "name": "doctor",

@@ -34,6 +34,9 @@ Silicon.
   passed. The tip is the `--base` ref as given, or else the first base candidate found, so in CI
   pass the pull request's target branch as `--base`. `garita risk [--base <ref>]` prints the class
   alone: it runs no check and writes nothing.
+- `garita policy` answers, per path, whether an agent may write there in session (`allow`) or not
+  (`refuse`), from the policy on the target branch, pinned by full commit id; nothing in the
+  working tree or on HEAD changes its answer. `garita describe` lists its arguments.
 
 To install the latest release, with its build provenance checked by `gh`:
 

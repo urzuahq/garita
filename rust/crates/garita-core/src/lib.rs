@@ -9,6 +9,7 @@ pub mod glob;
 #[cfg(test)]
 mod mutation;
 pub mod object_id;
+pub mod policy;
 pub mod receipt;
 pub mod regenerate;
 pub mod report;

@@ -509,6 +509,75 @@ fn risk_takes_a_base() {
     );
 }
 
+fn policy_args(t: &Temp, paths: &[&str]) -> Vec<String> {
+    use std::os::unix::fs::MetadataExt;
+    let repo = t.repo();
+    let meta = fs::symlink_metadata(&repo).unwrap();
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["rev-parse", "main"])
+        .output()
+        .unwrap();
+    let base = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    let mut args = vec![
+        "policy".to_string(),
+        "--git-dir".into(),
+        repo.join(".git").to_string_lossy().into_owned(),
+        "--work-tree".into(),
+        repo.to_string_lossy().into_owned(),
+        "--root-id".into(),
+        format!("{}:{}", meta.dev(), meta.ino()),
+        "--base".into(),
+        base,
+    ];
+    for path in paths {
+        args.extend(["--path".to_string(), (*path).to_string()]);
+    }
+    args
+}
+
+#[test]
+fn policy_prints_one_answer_per_path_and_nothing_on_stderr() {
+    use garita_core::policy::Mode;
+    let t = Temp::new();
+    risk_repo(&t, RISK_POLICY);
+    let args = policy_args(&t, &["crates/core/a.rs", "a.txt", ".git/config"]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = garita(&t.0, &args);
+    let report = report_of(&out);
+    assert_eq!(report.status, RunStatus::Pass);
+    let modes: Vec<Mode> = report
+        .policy
+        .unwrap()
+        .paths
+        .iter()
+        .map(|p| p.mode)
+        .collect();
+    assert_eq!(modes, [Mode::Refuse, Mode::Allow, Mode::Refuse]);
+}
+
+#[test]
+fn policy_without_its_pins_or_a_path_is_not_run() {
+    let t = Temp::new();
+    risk_repo(&t, RISK_POLICY);
+    let pinned = policy_args(&t, &[]);
+    let pinned: Vec<&str> = pinned.iter().map(String::as_str).collect();
+    for args in [&["policy", "--path", "a.txt"][..], &pinned] {
+        let out = garita(&t.repo(), args);
+        let report = report_of(&out);
+        assert_eq!(report.status, RunStatus::NotRun, "{args:?}");
+        assert_eq!(report.error_kinds, Some(vec![ErrorKind::Usage]));
+        assert!(report.policy.is_none());
+    }
+}
+
+#[test]
+fn describe_declares_policy_safe() {
+    let described = garita_core::describe::describe("0.0.0");
+    assert!(described.command("policy").unwrap().safe);
+}
+
 #[test]
 fn risk_is_null_and_passes_without_a_policy() {
     let t = Temp::new();
