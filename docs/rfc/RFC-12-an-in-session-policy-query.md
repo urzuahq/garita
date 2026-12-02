@@ -46,8 +46,9 @@ A follow-up record, "Judging a proposed edit", extends this query to content and
   tools that runs `garita policy` (§1).
 
 The maintainer has not yet accepted the two guarded amendments, to RFC-3 §3 and RFC-10 §2 and §3.
-Phase 1's matcher work (§3), and so MILE-9, the `garita policy` milestone, waits on that
-acceptance. Until then the matcher stays exact, and nothing in §3 is built.
+Only the folding part of Phase 1 (§3), with its case and NFD fixtures, waits on that acceptance,
+and so does the folding bullet of MILE-9, the `garita policy` milestone. Until then the matcher
+stays exact; the rest of Phase 1 does not wait.
 
 ## Motivation
 
@@ -116,11 +117,11 @@ with the repository's object directory as its only alternate, so the repository'
 removed. A git older than 2.45, which ignores `GIT_NO_LAZY_FETCH`, makes every path `refuse`. A
 missing object is unreadable, never fetched.
 
-**Which policy.** The one RFC-3 §3 judges a change by, as amended in PR #92 (merged): the `risk` sections at
-the merge base of HEAD with `--base` and at `--base` itself, combined per field, with the same rules
-for a mismatch. The merge base is an ancestor of the pinned tip, so the session can choose an older
-policy but never one outside the target's history, and the tip's half of the combination covers
-that. The working tree, the index and HEAD's own configuration are never read, so editing or
+**Which policy.** The one RFC-3 §3 judges a change by, as amended in PR #92 (merged): the `risk`
+sections at the merge base of HEAD with `--base` and at `--base` itself, combined per field, with
+the same rules for a mismatch. The merge base is an ancestor of the pinned tip, so the session can
+choose an older policy but never one outside the target's history, and the tip's half of the
+combination covers that. The working tree, the index and HEAD's own configuration are never read, so editing or
 committing `.garita/config.yaml` changes nothing a query sees until the edit is on the target.
 
 - **Only the merge base declares `risk:`:** its policy applies (#92).
@@ -151,6 +152,8 @@ committing `.garita/config.yaml` changes nothing a query sees until the edit is 
   }
 }
 ```
+
+With no merge base, `merge_base` is `null` and every path is `refuse` (open question 5).
 
 - `class`, `source`, `needs_person` and `matched_by` mean what they mean in RFC-3 §6, for one
   path. `source` is `base-unreadable` when the class is unreadable, with `class` `null`. `folded`
@@ -206,7 +209,7 @@ up to 100 paths on a local repository, measured in a benchmark. garita stops at 
 answers the same question. Then it is proposed to agent-cli-kit as a profile: a per-path answer
 with `path`, `mode` (`allow`, `ask`, `refuse`), `needs_person` and an opaque `matched_by`, the
 pinned inputs, and the rule that anything unknown is `refuse`. The kit owns that profile; garita
-implements it. The output shape above aligns with agent-cli-kit's contracts RFC once that is merged.
+implements it. agent-cli-kit's contracts RFC, being drafted, is where that profile is proposed.
 
 ### 2. `ask` gates the session only
 
@@ -250,7 +253,7 @@ full-case-folded.
   case-folding filesystem writes both to one file. Folding only in session would let CI pass a path
   the session would refuse.
 - **The built-ins stay as written.** `**/*.[tT][lL][aA]` folds to the same matches as `**/*.tla`.
-- **Tests.** RFC-10's harnesses gain an upper-case letter in the alphabet and a property that the
+- **Tests.** RFC-10's exhaustive tests gain an upper-case letter in the alphabet and a property that the
   folded result never asks for less than the exact one. The unit tests in `glob.rs` gain a
   precomposed and decomposed pair (`é`, U+00E9, and `e` U+0301), U+212A KELVIN SIGN folding to `k`,
   and `ß` against `ss` and `SS`. The folding tables are tested, not proved.
@@ -311,7 +314,7 @@ already lists the gated paths has done it.
 ## Phases
 
 - **Phase 1:** `garita policy` with `refuse` and `allow` only; §3 in the matcher, with RFC-10's
-  harnesses and the `glob.rs` tests updated; migration steps 0 to 2.
+  exhaustive tests and the `glob.rs` tests updated; migration steps 0 to 2.
 - **Phase 2:** steps 3 and 4.
 - **Phase 3:** step 5, `session: ask`.
 
