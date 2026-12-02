@@ -6,6 +6,8 @@ pub mod clean_tree;
 pub mod config;
 pub mod describe;
 pub mod glob;
+#[cfg(test)]
+mod mutation;
 pub mod object_id;
 pub mod receipt;
 pub mod regenerate;

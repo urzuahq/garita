@@ -1,13 +1,30 @@
 //! Globs over repository-relative paths: `*`, `**`, `?`, `[a-z]`, `[!a]` and `{a,b}`.
 
+#[cfg(test)]
+use crate::mutation::Mutation;
+
 const MAX_ALTERNATIVES: usize = 1024;
 
 /// Whether `pattern` matches the whole of `path`; both use `/` separators.
 pub fn matches(pattern: &str, path: &str) -> bool {
+    matches_in(
+        pattern,
+        path,
+        #[cfg(test)]
+        Mutation::None,
+    )
+}
+
+fn matches_in(pattern: &str, path: &str, #[cfg(test)] mutation: Mutation) -> bool {
     let path: Vec<&str> = segments(path);
-    expand_braces(pattern)
-        .iter()
-        .any(|p| match_segments(&segments(p), &path))
+    expand_braces(pattern).iter().any(|p| {
+        match_segments(
+            &segments(p),
+            &path,
+            #[cfg(test)]
+            mutation,
+        )
+    })
 }
 
 /// Whether any of `patterns` matches `path`.
@@ -20,15 +37,34 @@ fn segments(text: &str) -> Vec<&str> {
     text.split('/').filter(|s| !s.is_empty()).collect()
 }
 
-fn match_segments(pattern: &[&str], path: &[&str]) -> bool {
+fn match_segments(pattern: &[&str], path: &[&str], #[cfg(test)] mutation: Mutation) -> bool {
     match pattern.split_first() {
         None => path.is_empty(),
         Some((&"**", rest)) => {
             let rest = skip_globstars(rest);
-            (0..=path.len()).any(|i| path.get(i..).is_some_and(|p| match_segments(rest, p)))
+            (0..=path.len()).any(|i| {
+                path.get(i..).is_some_and(|p| {
+                    match_segments(
+                        rest,
+                        p,
+                        #[cfg(test)]
+                        mutation,
+                    )
+                })
+            })
         }
         Some((segment, rest)) => path.split_first().is_some_and(|(first, tail)| {
-            match_segment(segment, first) && match_segments(rest, tail)
+            match_segment(
+                segment,
+                first,
+                #[cfg(test)]
+                mutation,
+            ) && match_segments(
+                rest,
+                tail,
+                #[cfg(test)]
+                mutation,
+            )
         }),
     }
 }
@@ -64,7 +100,7 @@ impl Token {
     }
 }
 
-fn tokens(segment: &str) -> Vec<Token> {
+fn tokens(segment: &str, #[cfg(test)] mutation: Mutation) -> Vec<Token> {
     let chars: Vec<char> = segment.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -81,7 +117,12 @@ fn tokens(segment: &str) -> Vec<Token> {
                     out.push(Token::Literal('\\'));
                 }
             }
-            '[' => match class(&chars, i) {
+            '[' => match class(
+                &chars,
+                i,
+                #[cfg(test)]
+                mutation,
+            ) {
                 Some((token, next)) => {
                     out.push(token);
                     i = next;
@@ -95,7 +136,7 @@ fn tokens(segment: &str) -> Vec<Token> {
 }
 
 /// A character class starting just after `[`; `None` when it is never closed.
-fn class(chars: &[char], start: usize) -> Option<(Token, usize)> {
+fn class(chars: &[char], start: usize, #[cfg(test)] mutation: Mutation) -> Option<(Token, usize)> {
     let mut i = start;
     let negated = matches!(chars.get(i), Some('!' | '^'));
     if negated {
@@ -104,6 +145,13 @@ fn class(chars: &[char], start: usize) -> Option<(Token, usize)> {
     let mut ranges = Vec::new();
     let mut first = true;
     loop {
+        #[cfg(test)]
+        let c = if mutation == Mutation::UnclosedClass {
+            chars[i]
+        } else {
+            *chars.get(i)?
+        };
+        #[cfg(not(test))]
         let c = *chars.get(i)?;
         if c == ']' && !first {
             return Some((Token::Class { negated, ranges }, i + 1));
@@ -122,8 +170,12 @@ fn class(chars: &[char], start: usize) -> Option<(Token, usize)> {
 }
 
 /// Matches one path segment; `*` never crosses a `/`, since segments hold none.
-fn match_segment(pattern: &str, text: &str) -> bool {
-    let pattern = tokens(pattern);
+fn match_segment(pattern: &str, text: &str, #[cfg(test)] mutation: Mutation) -> bool {
+    let pattern = tokens(
+        pattern,
+        #[cfg(test)]
+        mutation,
+    );
     let text: Vec<char> = text.chars().collect();
     let (mut p, mut t) = (0, 0);
     let mut star: Option<(usize, usize)> = None;
@@ -216,6 +268,9 @@ fn first_group(pattern: &str) -> Option<(usize, usize, Vec<&str>)> {
     }
     None
 }
+
+#[cfg(test)]
+mod exhaustive;
 
 #[cfg(test)]
 mod tests {
