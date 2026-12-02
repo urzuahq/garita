@@ -275,7 +275,39 @@ impl Objects {
         if super::trimmed(&out).is_empty() {
             return Ok(None);
         }
-        super::object_id("merge-base", &out).map(Some)
+        let found = super::object_id("merge-base", &out)?;
+        self.reachable(b, &found, deadline)?;
+        Ok(Some(found))
+    }
+
+    /// Errs unless `target` is `from` or an ancestor of it through hash-checked commits, since
+    /// `git merge-base` walks parents it never hashes.
+    fn reachable(
+        &self,
+        from: &ObjectId,
+        target: &ObjectId,
+        deadline: Instant,
+    ) -> Result<(), GitError> {
+        let mut queue = std::collections::VecDeque::from([from.as_str().to_string()]);
+        let mut seen = std::collections::HashSet::new();
+        while let Some(oid) = queue.pop_front() {
+            if oid == target.as_str() {
+                return Ok(());
+            }
+            if !seen.insert(oid.clone()) {
+                continue;
+            }
+            let body = self.object(&oid, "commit", deadline)?;
+            queue.extend(object::commit_parents(&oid, &body)?);
+        }
+        Err(unexpected(
+            "merge-base",
+            format!(
+                "{} is not reachable from {} through checked commits",
+                target.as_str(),
+                from.as_str()
+            ),
+        ))
     }
 
     /// The text of the file at `path` in `commit`; `None` when there is none. Any entry there

@@ -112,7 +112,9 @@ removed. A git older than 2.45, which ignores `GIT_NO_LAZY_FETCH`, makes every p
 missing object is unreadable, never fetched. The session can write to the object store, and git
 does not check a blob's or a subtree's hash on read, so garita reads the commit, each tree on the
 way to `.garita/config.yaml` and the blob itself one at a time, hashes each with the repository's
-object format, and treats any mismatch or unexpected type or mode as unreadable.
+object format, and treats any mismatch or unexpected type or mode as unreadable. `git merge-base`
+walks parents it does not hash either, so the merge base it returns counts only once garita reaches
+it from `--base` through commits whose hashes it checked; otherwise the policy is unreadable.
 
 **Which policy.** The one RFC-3 §3 judges a change by, as amended in PR #92: the `risk` sections at
 the merge base of HEAD with `--base` and at `--base` itself, combined per field, with the same rules

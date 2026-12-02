@@ -446,6 +446,30 @@ fn row_3_a_loose_subtree_whose_bytes_do_not_hash_to_its_id_is_unreadable() {
 }
 
 #[test]
+fn row_3_a_forged_ancestor_cannot_move_the_merge_base_past_the_policy() {
+    let f = Fixture::new(POLICY);
+    let strict = f.main();
+    f.git(&["switch", "-q", "main"]);
+    f.git(&["rm", "-q", "-r", ".garita"]);
+    f.commit("drop the policy");
+    f.git(&["switch", "-q", "feature"]);
+    assert_eq!(one(&f, "src/a.rs"), NEEDS_PERSON);
+    let empty = f.git(&["mktree"]);
+    let root = f.git(&["commit-tree", &empty, "-m", "root"]);
+    let tree = f.git(&["rev-parse", &format!("{strict}^{{tree}}")]);
+    let body = format!(
+        "tree {tree}\nparent {root}\nauthor t <t@example.com> 0 +0000\ncommitter t <t@example.com> 0 +0000\n\nbase\n"
+    );
+    f.write("forged", &body);
+    let forged = f.git(&["hash-object", "-t", "commit", "-w", "forged"]);
+    fs::remove_file(f.root().join("forged")).unwrap();
+    f.forge(&strict, &forged);
+    f.git(&["update-ref", "refs/heads/feature", &root]);
+    assert_eq!(f.git(&["merge-base", "feature", "main"]), root);
+    assert_eq!(one(&f, "src/a.rs"), UNREADABLE);
+}
+
+#[test]
 fn row_3_no_merge_base_refuses_every_path() {
     let f = Fixture::new(POLICY);
     f.git(&["switch", "-q", "--orphan", "lone"]);

@@ -77,6 +77,32 @@ pub fn commit_tree(oid: &str, body: &[u8]) -> Result<String, GitError> {
         .ok_or_else(|| unexpected("cat-file", format!("commit {oid} names no tree")))
 }
 
+/// The parents a commit's body names, read from its header.
+pub fn commit_parents(oid: &str, body: &[u8]) -> Result<Vec<String>, GitError> {
+    let header = body
+        .split(|b| *b == b'\n')
+        .take_while(|line| !line.is_empty());
+    let mut parents = Vec::new();
+    for line in header {
+        let Some(id) = line.strip_prefix(b"parent ") else {
+            continue;
+        };
+        let id = std::str::from_utf8(id)
+            .ok()
+            .filter(|id| {
+                id.len() == oid.len()
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            })
+            .ok_or_else(|| {
+                unexpected("cat-file", format!("commit {oid} names a malformed parent"))
+            })?;
+        parents.push(id.to_string());
+    }
+    Ok(parents)
+}
+
 /// What a tree holds under one name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
@@ -145,6 +171,17 @@ mod tests {
         assert!(parse_batch(oid, format!("{oid} missing\n").as_bytes()).is_err());
         let (kind, body) = parse_batch(oid, format!("{oid} blob 0\n\n").as_bytes()).unwrap();
         assert_eq!((kind.as_str(), body.len()), ("blob", 0));
+    }
+
+    #[test]
+    fn a_commit_names_its_parents_and_refuses_a_malformed_one() {
+        let oid = "a".repeat(40);
+        let p1 = "b".repeat(40);
+        let p2 = "c".repeat(40);
+        let body = format!("tree {oid}\nparent {p1}\nparent {p2}\nauthor x\n\nparent {oid}\n");
+        assert_eq!(commit_parents(&oid, body.as_bytes()).unwrap(), vec![p1, p2]);
+        let bad = format!("tree {oid}\nparent {}\n\n", "B".repeat(40));
+        assert!(commit_parents(&oid, bad.as_bytes()).is_err());
     }
 
     #[test]
