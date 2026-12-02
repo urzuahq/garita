@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use crate::config::EvidenceAccept;
 use crate::glob;
+#[cfg(test)]
+use crate::mutation::Mutation;
 use crate::report::{MatchedBy, Risk, RiskSource};
 use crate::weakening::{Rule, Settings, Weakening};
 
@@ -120,17 +122,28 @@ impl RiskPolicy {
     }
 
     /// The class `path` matches and the pattern that set it; `None` when nothing matches.
-    fn match_path(&self, path: &str) -> Option<(usize, String)> {
-        let protected = BUILTIN_PROTECTED
+    fn match_path(
+        &self,
+        builtin: &[&str],
+        path: &str,
+        #[cfg(test)] mutation: Mutation,
+    ) -> Option<(usize, String)> {
+        let protected = builtin
             .iter()
             .map(|p| (*p).to_string())
             .chain(self.protected.iter().cloned())
             .find(|p| glob::matches(p, path));
+        #[cfg(test)]
+        let protected = protected.filter(|_| mutation != Mutation::SkipProtected);
         if let Some(pattern) = protected {
             return Some((self.highest(), pattern));
         }
         let mut best: Option<(usize, String)> = None;
         for rule in &self.rules {
+            #[cfg(test)]
+            if mutation == Mutation::FirstRule && best.is_some() {
+                continue;
+            }
             if best.as_ref().is_some_and(|(class, _)| *class >= rule.class) {
                 continue;
             }
@@ -144,6 +157,20 @@ impl RiskPolicy {
     /// The change's class: the highest any touched path matches, a renamed path counting by
     /// its old name as well as its new one.
     pub fn match_change(&self, touched: &[Touched]) -> Matched {
+        self.match_change_in(
+            &BUILTIN_PROTECTED,
+            touched,
+            #[cfg(test)]
+            Mutation::None,
+        )
+    }
+
+    fn match_change_in(
+        &self,
+        builtin: &[&str],
+        touched: &[Touched],
+        #[cfg(test)] mutation: Mutation,
+    ) -> Matched {
         let default = self.default_class();
         let mut hits: Vec<(String, usize, String)> = Vec::new();
         let mut unmatched = false;
@@ -154,7 +181,12 @@ impl RiskPolicy {
             if hits.iter().any(|(p, _, _)| p == path) {
                 continue;
             }
-            match self.match_path(path) {
+            match self.match_path(
+                builtin,
+                path,
+                #[cfg(test)]
+                mutation,
+            ) {
                 Some((class, pattern)) => hits.push((path.clone(), class, pattern)),
                 None => unmatched = true,
             }
@@ -245,6 +277,9 @@ impl RiskPolicy {
         }
     }
 }
+
+#[cfg(test)]
+mod exhaustive;
 
 #[cfg(test)]
 mod tests {
