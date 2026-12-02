@@ -25,7 +25,8 @@ may make, is written in session and refused only in CI. This RFC proposes:
 The shape is the maintainer's of 2026-12-01: the agent talks to the agent harness (`agent-harness`),
 which keeps the session's state (hooks, guardrails, questions to the person, receipts); the harness
 talks only to garita; garita is stateless, holds the policy and the adapters, gives one verdict, and
-reaches urzua, tests and linters through its adapters.
+reaches urzua, tests and linters through its adapters. Until `garita judge` ships, the harness's
+seam sits inside urzua (decision 785 (a)).
 
 ## Amends
 
@@ -72,7 +73,7 @@ garita judge --git-dir <dir> --work-tree <dir> --root-id <dev>:<ino> --base <oid
   for stdin, which at most one path may use. It holds the full file the write would leave; for an
   edit, the harness applies the edit first. garita reads each `--content` once into memory, hashes
   those bytes, and hands the same bytes to every check (§2); it never passes the harness's path to
-  a tool. The request and the verdict align with agent-cli-kit's contracts RFC once it merges (§6). A MultiEdit is one call with a pair per file. A path
+  a tool. A MultiEdit is one call with a pair per file. A path
   given twice, a `--path` without its `--content`, or content over 1 MiB for a path or 10 MiB in
   all, is `refuse` for every path (`bad-input`).
 - **`--person`** is the forge login of the person attached to the session, from the harness's own
@@ -165,8 +166,9 @@ checks:
   on stdin: one run per path, in parallel. It prints its JSON report and writes nothing. urzua
   reports nothing for a path outside its record directories, so garita skips it for any path
   outside the check's `globs`, read at the merge base and the tip and matched folded (below), and
-  an edit to a non-record file does not pay urzua's cost. The
-  check's `globs` name those directories; with none, urzua runs on every path.
+  an edit to a non-record file does not pay urzua's cost. The check's `globs` name exactly those
+  directories; with none, urzua runs on every path, and its silence outside its record
+  directories is a pass, not a `no-op`.
 - **Fast linters are opt-in,** and only when their adapter takes content as input. Tests and builds
   never run in session: they need the whole tree, take longer than the budget, and run code the
   change wrote.
@@ -194,8 +196,8 @@ discovery off; an adapter that cannot pin it cannot be marked `session`.
 - **The tool's configuration** (urzua's record types, decider groups and their members) is read at
   the merge base and at the tip, never from the work tree, so the session cannot add itself to a
   group. The check runs under each, and the findings of both runs are kept.
-- **urzua, until it reads at a commit** (open question a, still open). `--stdin-path` discovers urzua's
-  configuration from the work tree, so urzua is marked `session` as the one exception to the rule
+- **urzua, until it reads at a commit** (open question a, still open). `--stdin-path` discovers
+  urzua's configuration from the work tree, so urzua is marked `session` as the one exception to the rule
   above, with two limits: every decider finding is `refuse`, since its logins come from a
   configuration the session can edit; and garita refuses the whole call unless RFC-12 gives
   `.urzua/**` the mode `refuse`, so the session cannot write the configuration urzua discovers
@@ -208,17 +210,17 @@ discovery off; an adapter that cannot pin it cannot be marked `session`.
   each commit's tree with the proposed paths in place, and once against the work tree with the
   proposed paths in place, under the tip's configuration. The findings of every run are kept, so
   the stricter result holds. A decider finding from the work-tree run can only add a group to
-  `whom`, never remove one (open question e).
+  `whom`, never remove one (Decided so far, e).
 
 ### 3. Latency
 
 - **Budget:** 2 s at p95 for up to 10 paths, on a local repository, measured in a benchmark beside
   RFC-12's 100 ms for the query, once urzua's corpus cache ships. Until then urzua's measured p95
   on one file is 1.93 s, the adapter budget for a call that runs urzua is 2.5 s at p95 (accepted by
-  urzua's maintainers' agent, 2026-12-02), and its 3 s timeout is the kill.
+  urzua's maintainers' agent, 2026-12-02), and the 3 s timeout is the kill.
 - **Each check** stops at its `session.timeout`, 1.5 s when omitted. A `native: urzua` check
-  defaults to 3 s until urzua's tree-keyed corpus cache ships, then to 1.5 s. urzua has filed a
-  cache milestone to reach 1.5 s.
+  defaults to 3 s until urzua's tree-keyed corpus cache ships, then to 1.5 s. urzua's cache
+  milestone targets 1.5 s.
 - **The whole call** stops at 10 s and answers `not-run`, which the harness treats as `refuse`, well
   inside the harness's 120 s hook ceiling.
 
@@ -286,9 +288,11 @@ contracts RFC once it merges. Until the kit accepts them, they are garita's exte
 
 - **Phase 1:** `garita judge` with RFC-12's query and urzua 0.4.17's `--stdin-path`, `allow` and
   `refuse` only: a decider finding is `refuse`, the finding shape is §4's, and urzua's timeout is
-  3 s. Needs RFC-12 Phase 1. Nothing in Phase 1 waits on an unanswered question.
+  3 s. Needs RFC-12 Phase 1. Until urzua emits `diff.decider-required`, a change to a field a
+  decider gate covers produces no finding, so every path inside the urzua check's `globs` is
+  `refuse` in session; that rule lifts when urzua ships the finding.
 - **Phase 2:** `--person` and `ask` for decider findings, after RFC-12 Phase 3 builds the session
-  answer, urzua builds `diff.decider-required`, and urzua reads at a commit (open question a).
+  answer, and urzua reads at a commit (open question a).
   urzua's timeout drops to 1.5 s when its corpus cache ships.
 - **Phase 3:** the `input` part for the built-in adapters whose tools take content without a file,
   each against a recorded run (RFC-2 §3), and opt-in `session` for them.
@@ -296,7 +300,7 @@ contracts RFC once it merges. Until the kit accepts them, they are garita's exte
 ## Decided so far
 
 Answers from urzua's maintainers' agent, 2026-12-02, to this record's open questions (b) to (d) and
-part of (a), and the default that settles (e). Each default an answer replaces is removed or
+part of (a); the default that settles (e); and the harness seam of decision 785 (a). Each default an answer replaces is removed or
 restated below.
 
 - **Entry point (a, part).** `urzua check --stdin-path <path>`, from 0.4.17, reads the proposed
@@ -305,7 +309,7 @@ restated below.
   group, logins}`: `group` is the "needs group X", `logins` its members (§4). Not yet built;
   proposed to agent-cli-kit (§6).
 - **Latency (c).** Measured p95 on one file is 1.93 s. The accepted adapter budget is 2.5 s at p95,
-  and the 3 s timeout stays as the kill. urzua has filed a cache milestone to reach 1.5 s (§3).
+  and the 3 s timeout stays as the kill. urzua's cache milestone targets 1.5 s (§3).
 - **Rules by path (d).** urzua is skipped for paths outside its record directories, so non-record
   edits do not pay its cost (§2).
 - **Context from the work tree (e).** Settled by its stated default, which needs no urzua answer:
