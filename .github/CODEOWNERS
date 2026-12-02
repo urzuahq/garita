@@ -2,6 +2,7 @@
 /.garita/                                                                    @beauwilliams
 /.orch/                                                                      @beauwilliams
 /.urzua/                                                                     @beauwilliams
+/rust/Cargo.toml                                                             @beauwilliams
 /knope.toml                                                                  @beauwilliams
 /CHANGELOG.md                                                                @beauwilliams
 /scripts/install.sh                                                          @beauwilliams

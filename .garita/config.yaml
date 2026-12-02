@@ -11,6 +11,7 @@ risk:
     - ".urzua/**"
     - ".orch/**"
     - "knope.toml"
+    - "rust/Cargo.toml"
     - "CHANGELOG.md"
     - "scripts/install.sh"
     - "docs/rfc/RFC-1-garita-a-machine-native-gate-for-agent-authored-change.md"

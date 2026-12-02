@@ -10,7 +10,7 @@ on:
     types: [submitted, dismissed]
 
 concurrency:
-  group: rerun-on-review-${{ github.event.pull_request.number }}
+  group: rerun-on-review-${{ github.event.pull_request.number }}-${{ github.event.review.state == 'commented' && github.run_id || 'review' }}
   cancel-in-progress: true
 
 permissions:
