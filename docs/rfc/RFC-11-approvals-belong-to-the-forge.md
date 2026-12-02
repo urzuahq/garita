@@ -123,7 +123,7 @@ Each exclusion has one source:
 | a stale approval, from before a later push | garita, by the `commit_id` filter above; also GitHub's ruleset setting that dismisses stale reviews on push (`doctor/review-stale-kept`, §3) |
 | the pusher of the head commit | garita, from GitHub's report of who pushed the head. GitHub's "approval of the most recent push" setting gates only the forge's required review and does not filter the reviews garita reads. `doctor` still checks that setting (`doctor/review-last-push-not-required`, §3) as a second layer |
 | the change's author | garita, from GitHub's latest review per user at the head |
-| a bot: a review whose user type is `Bot`, and the agents' App and machine users | garita, from the review's user type and the organization's list of the agents' accounts. Such an account never fills group X |
+| a bot: a review whose user type is `Bot` | garita, from the review's user type. Such an account never fills group X. GitHub reports a machine user as `User`, so keeping machine users out of group X is the group's own membership |
 | an account that is not a member of X | garita, from GitHub's latest review per user at the head, and GitHub's team membership of X |
 
 ### 2. `needs_person`
