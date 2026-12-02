@@ -11,7 +11,9 @@ Author: beauwilliams
 > RFCs 6-10 Accepted?": "accept all five now" (decision 388). Amended 2026-12-01, in answer to
 > "garita's Kani rework test came back NO-GO. Which way next?": "a: exhaustive tests + small Kani"
 > (decision 581): the evidence moves from symbolic Kani proofs to exhaustive tests at smaller
-> bounds; see Decided so far.
+> bounds; see Decided so far. Amended 2026-12-02, in answer to "Drop Kani from garita's RFC-10?":
+> "a: drop Kani" (decision 928): the small Kani harnesses and the `kani` CI job are dropped, and the
+> evidence is the exhaustive tests alone.
 
 ## Summary
 
@@ -19,7 +21,7 @@ garita decides a change's risk class and reads the configuration that declares i
 code in `garita-core`, and both are tested by example. This RFC proposes a pilot: properties of that
 code checked over every input up to a stated size instead of the inputs a test author thought of.
 The evidence is exhaustive native tests, which enumerate every input up to the bound in
-`cargo test`, with a small set of Kani harnesses on nearly concrete inputs (Decided so far).
+`cargo test` (Decided so far).
 
 1. **Class matching agrees with a reference.** For any bounded policy and change, `match_change`
    and `report` give the class a short, obviously correct reference function gives, and never
@@ -31,9 +33,8 @@ The evidence is exhaustive native tests, which enumerate every input up to the b
    validation over bounded parsed values, and a property test covers the YAML layer as test-level
    evidence. The record says which part is proved within its bound and which is only tested.
 
-Each harness has a broken twin that must fail on its own property, and covers that show its
-enumeration reaches real cases. CI gains a pinned `kani` job, running only the small harnesses, as a
-required System 0 CI job, in a separate, guarded change for the maintainer.
+Each suite has a broken twin that must fail on its own property, and covers that show its
+enumeration reaches real cases. The suites run in CI's existing `cargo test` job; CI gains no job.
 
 ## Motivation
 
@@ -52,7 +53,7 @@ guarantees every index names a class" and that `classes` is "never empty" (`Risk
 harnesses can check the promise from parsing through to the report.
 
 **It is System 0 evidence of a stronger kind.** A bounded proof is deterministic, needs no model and
-answers the same on every machine. It costs more than a unit test, so it runs in CI.
+answers the same on every machine. It runs in the ordinary `cargo test`.
 
 ## Proposal
 
@@ -60,23 +61,9 @@ answers the same on every machine. It costs more than a unit test, so it runs in
 
 The exhaustive tests go in `garita-core`, in `#[cfg(test)]` modules beside the code they check:
 `risk.rs` for properties 1 and 2, `glob.rs` for the matcher's own suite, `config/parse.rs` for
-property 3. The small Kani harnesses (§7) go in modules under `#[cfg(kani)]` in the same files,
-compiled only by `cargo kani -p garita-core`. Neither adds anything to the release build, and
-neither needs `unsafe`, so the workspace's `unsafe_code = "forbid"` stands.
-
-**`unexpected_cfgs`.** The workspace lints (`rust/Cargo.toml`, `[workspace.lints.rust]`) declare no
-`check-cfg` for `kani`, and `make lint` runs clippy with `-D warnings`, so the first `#[cfg(kani)]`
-would fail the lint. The pilot adds:
-
-```toml
-[workspace.lints.rust]
-unsafe_code = "forbid"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
-```
-
-**The toolchain.** Kani builds with its own pinned nightly, not the repository's toolchain. The
-workspace is `edition = "2024"` with `rust-version = "1.87"`, so the pinned Kani release must use a
-nightly of 1.87 or later. Phase 1 starts by confirming that for the release it pins.
+property 3. They add nothing to the release build and need no `unsafe`, so the workspace's
+`unsafe_code = "forbid"` stands. They build with the repository's own toolchain and add no
+`cfg`, so the workspace lints are unchanged.
 
 ### 2. Inputs and bounds
 
@@ -116,7 +103,7 @@ each is covered elsewhere:
 | A brace group with non-empty options, `{a,b}`; `{,}` is reached | 5 | P's `*.{yml,yaml}` in (i) and (ii); the `glob.rs` tests |
 | Two brace groups in one pattern, `{,}{,}`: `expand_into` recursing | 6 | The `glob.rs` test of `{src,lib/{a,b}}/x` |
 | A nested group, `{a,{b,c}}` | 9 | The `glob.rs` test of `{src,lib/{a,b}}/x` |
-| A negated class, `[!a]` | 4 | The `glob.rs` tests; the Kani harnesses of §7 |
+| A negated class, `[!a]` | 4 | The `glob.rs` tests; Phase 1 adds a concrete test of `[^a]`, which `glob.rs` accepts as `[!a]` |
 | `MAX_ALTERNATIVES`: more than 1,024 brace alternatives | ≥ 26 | Nothing today; Phase 1 adds a concrete test (§3) |
 
 **Runtime.** The whole exhaustive suite runs in CI's normal `cargo test`, in the test profile, in
@@ -258,7 +245,7 @@ alternatives, returns without a panic and matches the path built from every grou
 
 ### 4. Broken twins
 
-Each exhaustive suite and each small Kani harness has a twin that runs the same property against a
+Each exhaustive suite has a twin that runs the same property against a
 deliberately broken form of the real function, and must fail on that property:
 
 | Harness | Broken form | Must fail on |
@@ -268,12 +255,11 @@ deliberately broken form of the real function, and must fail on that property:
 | (iii) | The walker accepts a rule whose class names no declared class | The invariant assertion on the `Ok` config |
 | Glob | A class left unclosed at the end of the pattern indexes past it instead of returning `None` | The no-panic assertion |
 
-The broken form is a `cfg(any(test, kani))` parameter on the real function, a `Mutation` value that
-only test and Kani builds have, so a twin exercises the code that ships with one change in it and
+The broken form is a `cfg(test)` parameter on the real function, a `Mutation` value that
+only test builds have, so a twin exercises the code that ships with one change in it and
 no copy can drift from it. Each call in the glob suite runs under `catch_unwind`, so a panic
-becomes the suite's own assertion. A test twin is `#[should_panic(expected = ...)]` on the
-property's assertion message, and a Kani twin is `#[kani::should_panic]`, whose failure the CI job
-checks is that assertion; either way a twin that fails for an unrelated reason does not count. A
+becomes the suite's own assertion. A twin is `#[should_panic(expected = ...)]` on the property's
+assertion message, so a twin that fails for an unrelated reason does not count. A
 suite whose twin passes proves nothing, because its property or its bound cannot see the bug it was
 written for.
 
@@ -288,46 +274,29 @@ later.
 
 ### 6. In CI
 
-The exhaustive suites run in the existing `cargo test` job and need no CI change. A `kani` job runs
-`cargo kani -p garita-core` with a pinned Kani release over the small harnesses of §7 only,
-checks each twin's failure, and is a required System 0 CI job. It is a CI job and not a garita
-check: garita's own `.garita/config.yaml` declares no checks today. It is added in its own pull
-request, separate from the harnesses, because it changes `.github/workflows/**`, a protected path
-(RFC-3 §3), and changes what every pull request must pass. That change is `guarded` under garita's
-own configuration and is the maintainer's.
+The exhaustive suites run in the existing `cargo test` job and need no CI change. No other job is
+added (§7).
 
-### 7. Small Kani harnesses
+### 7. No Kani
 
-Kani adds two things a unit test does not: inputs that are nearly concrete, a fixed pattern or path
-with one or two symbolic characters, so one harness covers every character in those places; and
-CBMC's checks for arithmetic overflow and undefined behaviour on every path through the code. The
-harnesses are of that kind, such as `glob::matches` on a fixed pattern with a brace group, a range,
-a negated class or `**` against a path with one symbolic character, and `match_change` on a
-concrete policy and change built from those patterns, each with a twin (§4).
-
-Each is meant to take seconds, and none, harness or twin, may take more than 60 s on a CI
-runner. That may leave few or none: decision 446 measured 42 s for one concrete `match_segment` on
-the shipped matcher, and a harness through `glob::matches` or `match_change` does more than that.
-Phase 1 records each one's runtime and drops, and lists, any over the limit. The `kani` job of
-Phase 3 has a total budget of 10 minutes for every harness and twin together, and harnesses are
-dropped until the rest fit. If none fits, Phase 3 is not pursued and the record says so; there is
-no required job that runs nothing.
-
-Symbolic harnesses beyond a 1-byte pattern and a 1-byte path are not pursued: at that bound the
-spike's allocation-free matcher took 33 s, and at 3 × 3 bytes it did not finish in 590 s (Decided
-so far).
+Amended 2026-12-02 (decision 928): the small Kani harnesses this section proposed, and the `kani`
+CI job of §6, are dropped. Kani reported no defect in `garita-core`: the spike's harnesses that
+finished passed, and the pilot's did not finish under Kani 0.68. The harnesses it could finish ran
+on nearly concrete inputs that the exhaustive suites of §3 already enumerate, so they added no case
+the tests miss, at 33 s for a 1-byte pattern and path and 42 s for one concrete case on the shipped
+matcher; on 2026-12-02 a Kani run stalled the development machine it ran on. Undefined behaviour is
+ruled out by `unsafe_code = "forbid"`, and arithmetic overflow is checked in test builds on every
+enumerated input. Model checking of garita's own design, if it is pursued, is a separate record.
 
 ## Phases
 
 - **Phase 1:** the exhaustive glob suite and harnesses (i) and (ii), with their twins and covers;
-  the concrete test of `MAX_ALTERNATIVES`; the toolchain check, the `unexpected_cfgs` entry and the
-  small Kani harnesses with their twins; and a record of each suite's and harness's runtime and
-  bound on a CI runner. Done when `cargo test -p garita-core` passes within the budget of §2 and
-  `cargo kani -p garita-core` passes locally, or §7 recorded that none fits, with every twin
-  failing on its property and every cover reached.
+  the concrete tests of `MAX_ALTERNATIVES` and of a negated class; and a record of each suite's
+  runtime and bound on a CI runner. Done when `cargo test -p garita-core` passes within the budget
+  of §2, with every twin failing on its property and every cover reached.
 - **Phase 2:** harness (iii)'s validation part and its twin, and the property test for the YAML
   layer.
-- **Phase 3:** the pinned `kani` CI job as a required job, in a separate guarded pull request.
+- **Phase 3:** dropped 2026-12-02 (decision 928); there is no `kani` job (§7).
 
 ## Decided so far
 
@@ -355,7 +324,7 @@ Which way next?": "a: exhaustive tests + small Kani" (decision 581):
   native test at a stated bound (§2, §3). Every input up to the bound is enumerated in `cargo test`,
   which is a proof for that bound. Broken twins stay, and covers become assertions on the
   enumeration (§4). The YAML property test uses a seeded generator and adds no dependency (§5).
-  Kani keeps a few nearly concrete harnesses (§7), and the `kani` job runs only those (§6).
+  Kani kept a few nearly concrete harnesses (§7); the amendment of 2026-12-02 below drops them.
 - **The bounds shrank.** Each accepted bound beside the one that replaces it:
 
   | Input | Accepted | Amended |
@@ -369,14 +338,26 @@ Which way next?": "a: exhaustive tests + small Kani" (decision 581):
 - **What does not change.** The three properties keep their meaning, and none is weakened. Only
   each property's evidence and bound change.
 - **Phases and open questions.** Phases 1 and 2 are restated for the tests; Phase 3 is unchanged
-  but may not be pursued (§7). Open questions 1 and 2 are resolved with the measured result.
+  but may not be pursued (§7); it was dropped on 2026-12-02. Open questions 1 and 2 are resolved with the measured result.
+
+Amended by the maintainer on 2026-12-02, in answer to "Drop Kani from garita's RFC-10?": "a: drop
+Kani; RFC-10 Phase 1 ships the exhaustive tests and their twins only, with no kani CI job"
+(decision 928):
+
+- **Why.** Kani reported no defect in `garita-core`. What it could finish duplicated inputs the
+  exhaustive suites enumerate, and a Kani run stalled the development machine it ran on.
+- **What changes.** §7 drops the small Kani harnesses, §6 the `kani` job, and Phase 3 is dropped.
+  §1 loses the `cfg(kani)` lint entry and the toolchain check. §4's twins are `cfg(test)` only.
+  The negated class, which §2 left partly to the Kani harnesses, gets a concrete test of its `[^a]`
+  form in Phase 1, since `glob.rs` already tests `[!a]`.
+- **What does not change.** The three properties, their bounds, the twins and the covers.
 
 ## Open questions
 
 1. **Harness runtime.** Resolved 2026-12-01: symbolic harnesses at the accepted bounds do not
    finish. The shipped matcher took 42 s for one concrete case (decision 446), and the spike's
    allocation-free matcher took 33 s at 1 × 1 bytes and did not finish at 3 × 3 in 590 s. The
-   evidence moved to exhaustive tests under a 60 s budget (§2), with small Kani harnesses (§7).
+   evidence moved to exhaustive tests under a 60 s budget (§2); Kani is dropped (§7).
 2. **The glob matcher's loops.** Resolved 2026-12-01: 3 × 3 bytes did not finish in 590 s; a
    contract is moot because (i) and (ii) are exhaustive tests calling the real matcher.
 3. **Alignment with agent-cli-kit.** The broken-twin rule (§4) and the idea that a verification
@@ -388,7 +369,7 @@ Which way next?": "a: exhaustive tests + small Kani" (decision 581):
 - Proving garita correct. The pilot checks stated properties within stated bounds.
 - Proving the glob matcher matches what a glob means. Its suite proves only that it does not
   panic and answers the same twice; its meaning stays under the tests in `glob.rs`.
-- Symbolic Kani harnesses beyond a 1-byte pattern and a 1-byte path (§7).
+- Kani or any other model checker over `garita-core` (§7).
 - Model-checking `garita-io`: processes, git and the filesystem stay under ordinary tests.
 - Proving the YAML parser.
 
