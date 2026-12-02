@@ -45,7 +45,7 @@ never merged, in which garita counted approvals from a file a workflow wrote.
   what GitHub computes (§1). It still cannot see who presses merge. In the table, `approvals: 1`
   is met by required code-owner review on owned paths; `approvals` of 2 or more needs a review
   count the forge enforces for those paths (§4). RFC-3's own text is amended separately (PR #92
-  amends §3); this record does not edit it.
+  amended §3); this record does not edit it.
 - **RFC-1 §7 and RFC-3 §3, "Who may merge".** `garita merge` refuses `merge.mode: auto` and
   `admin` for every change until #87's stricter-of-two rule is in (§7).
 - **RFC-3 §6, `approved`.** It stays `null` in every report and now means "garita does not count a
@@ -101,17 +101,19 @@ garita reads the reviews GitHub reports for the pull request and applies these r
 
 - Only reviews whose `commit_id` equals the head SHA count. This is garita's own filter. GitHub's
   dismissal of stale reviews stays on, as decision 784 says, but garita does not rely on it alone.
-- A user's latest review at the head decides for that user. If it is `APPROVED`, the user may fill
-  group X. A later `CHANGES_REQUESTED` or `DISMISSED` review at the head means that user's approval
-  does not count.
+- A user's latest review at the head decides for that user, ignoring `COMMENTED` and `PENDING`
+  reviews, as GitHub does. If it is `APPROVED`, the user may fill group X. A later
+  `CHANGES_REQUESTED` review, or an approval whose state GitHub reports as `DISMISSED`, means that
+  user's approval does not count.
 - A need "group X" is met only by approvals from members of X, from GitHub's team membership.
   One approval from a member of X meets the need unless urzua's finding states a count. Settling
   counts is an open point (open question 1).
 - Every unreadable state fails closed. A failed, partial or forbidden read leaves the need unmet,
   so `garita/needs-person` fails. That covers the reviews API failing or paging out, the
-  membership lookup failing or being forbidden, and group X being empty, unresolvable or secret.
-  The poster's token needs the membership read (`members` on the organization, for team
-  membership). `doctor` reports a token that lacks it as `doctor/membership-unreadable`.
+  membership lookup failing or being forbidden, group X being empty, unresolvable or secret, and
+  any input to an exclusion (the author, the pusher of the head, a reviewer's user type) that
+  cannot be read. The poster's token needs read-only `members` on the organization. A token that
+  lacks it is a `doctor/rulesets-unreadable` finding at `error`, naming the membership read (§3).
 
 The shape of a need, and of the report of whether it is met, aligns with agent-cli-kit's contracts
 RFC once that is merged; this record names no field.
@@ -121,8 +123,8 @@ Each exclusion has one source:
 | Exclusion | From |
 |---|---|
 | a stale approval, from before a later push | garita, by the `commit_id` filter above; also GitHub's ruleset setting that dismisses stale reviews on push (`doctor/review-stale-kept`, §3) |
-| the pusher of the head commit | garita, from GitHub's report of who pushed the head. GitHub's "approval of the most recent push" setting gates only the forge's required review and does not filter the reviews garita reads. `doctor` still checks that setting (`doctor/review-last-push-not-required`, §3) as a second layer |
-| the change's author | garita, from GitHub's latest review per user at the head |
+| the pusher of the head commit | garita, from the sender of the pull request's `opened` or `synchronize` event that set the head SHA. When that cannot be read, the pusher is unknown and the need is unmet. GitHub's "approval of the most recent push" setting gates only the forge's required review and does not filter the reviews garita reads. `doctor` still checks that setting (`doctor/review-last-push-not-required`, §3) as a second layer |
+| the change's author | garita, from the pull request's author as GitHub reports it |
 | a bot: a review whose user type is `Bot` | garita, from the review's user type. Such an account never fills group X. GitHub reports a machine user as `User`, so keeping machine users out of group X is the group's own membership |
 | an account that is not a member of X | garita, from GitHub's latest review per user at the head, and GitHub's team membership of X |
 
@@ -278,7 +280,8 @@ reports. The status may pass only from a poster that meets the no-head-code rule
 `pull_request_review` run takes its workflow file from the pull request's merge ref, so it cannot
 be that poster. A review event must reach a target-branch poster, for example through
 `workflow_run` or an equivalent. Until open question 5 settles how, a review event cannot turn the
-status to passing on its own. It only re-judges toward failure.
+status to passing on its own. It only re-judges toward failure, so after an approval the status
+passes on the next run of a target-branch poster, such as the next push.
 
 **Who can post it.** A status is only as strong as the credentials that can post it:
 
@@ -333,7 +336,7 @@ not fill a forge review seat either. On a code-owned path a forge review is stil
 
 Decision 784 amends decision 643 ("c: GitHub counts"). The maintainer was asked: "Amend decision
 643: garita may read GitHub's approvals for content-based needs". They answered on 2026-12-01, in
-central's thread: "amend 643 as described". The described text:
+chat: "amend 643 as described". The described text:
 
 > 643 said garita never counts approvals. Under your option (b), garita becomes the one reader of
 > what GitHub has already worked out: an APPROVED review on the current commit from a member of the
@@ -374,6 +377,7 @@ of everything.":
    - (c) accept the gap and report it.
 
    Until it is answered, §6's fail-closed form holds for them.
+   Also open:
    - How many members of group X must approve a content-based need. Until settled, one approval from
      a member of X meets it unless urzua's finding states a count.
 2. **Per-path required reviewers.** Whether the forge's per-path `required_reviewers` rules are
