@@ -117,6 +117,33 @@ expect false "a Rust path whose name holds a newline and a docs path" "$r"
 fresh; commit "$r"
 expect false "an empty change" "$r"
 
+fresh; printf 'read("docs/rfc/RFC-9-x.md")\n' >"$r/rust/src/t.rs"; printf 'x\n' >"$r/docs/rfc/RFC-9-x.md"
+commit "$r"; (cd "$r" && g checkout -q main && g merge -q --ff-only pr && g checkout -q pr)
+printf 'more\n' >>"$r/docs/rfc/RFC-9-x.md"; commit "$r"
+expect false "an RFC a Rust test reads" "$r"
+
+fresh; printf 'read("docs/rfc/RFC-9-x.md")\n' >"$r/rust/src/t.rs"; printf 'x\n' >"$r/docs/rfc/RFC-9-x.md"
+commit "$r"; (cd "$r" && g checkout -q main && g merge -q --ff-only pr && g checkout -q pr)
+printf 'more\n' >>"$r/docs/rfc/a.md"; commit "$r"
+expect true "an RFC nothing reads, beside one a Rust test reads" "$r"
+
+fresh; printf 'x\n' >"$r/docs/rfc/b.md"; commit "$r"
+(cd "$r" && g checkout -q main && g merge -q --ff-only pr && g checkout -q -B pr main && g checkout -q main && printf 'read("docs/rfc/b.md")\n' >rust/src/t.rs \
+  && g add -A && g commit -qm reader && g checkout -q pr)
+printf 'more\n' >>"$r/docs/rfc/b.md"; commit "$r"
+expect false "a reference on the target's tip that the head and merge base lack" "$r"
+
+fresh; printf 'more\n' >>"$r/docs/rfc/a.md"; commit "$r"
+mkdir -p "$tmp/shim"
+printf '#!/usr/bin/env bash\n[ "$1" = grep ] && exit 128\nexec %q "$@"\n' "$(command -v git)" >"$tmp/shim/git"
+chmod +x "$tmp/shim/git"
+got=$(cd "$r" && PATH="$tmp/shim:$PATH" "$classify" main pr 2>/dev/null); code=$?
+if [ "$code" -ne 0 ] || [ "$got" != false ]; then
+  echo "  FAIL  a failing grep (want false, got ${got:-exit $code})"; fail=1
+else
+  echo "  ok    a failing grep"
+fi
+
 fresh; (cd "$r" && g checkout -q --orphan lone && printf 'x\n' >docs/rfc/a.md && g add -A && g commit -qm lone)
 expect "exit 2" "no merge base" "$r" main lone
 

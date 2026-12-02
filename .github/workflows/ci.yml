@@ -21,7 +21,8 @@ jobs:
   # Whether a pull request changes documentation alone. Only pull requests are
   # classified; every other event gets `false`, and so does anything the
   # classifier cannot decide. It runs the target branch's copy of the script,
-  # so a pull request cannot rewrite the rule that judges it.
+  # so a pull request cannot loosen the rule without editing `ci.yml`, which is
+  # never docs-only.
   classify:
     name: classify (docs only)
     runs-on: ubuntu-latest
