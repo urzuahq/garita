@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "garita-cli"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "clap",
  "garita-core",
@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "garita-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "regex",
  "serde",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "garita-io"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "garita-core",
  "serde_json",
