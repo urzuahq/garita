@@ -12,6 +12,7 @@ risk:
     - "rust/crates/garita-core/tests/contract/SHA256SUMS"
     - "rust/crates/garita-core/tests/contract/*.schema.json"
     - ".urzua/**"
+    - ".orch/**"
   match:
     - { paths: ["docs/**", "**/*.md", ".changeset/**", "scripts/*-test.sh"], class: routine }
     - { paths: ["rust/**", "scripts/**", "Makefile"], class: standard }

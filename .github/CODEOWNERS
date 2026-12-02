@@ -1,5 +1,6 @@
 /.github/                                              @beauwilliams
 /.garita/                                              @beauwilliams
+/.orch/                                                @beauwilliams
 /knope.toml                                            @beauwilliams
 /scripts/install.sh                                    @beauwilliams
 /rust/crates/garita-io/src/hooks.rs                    @beauwilliams
