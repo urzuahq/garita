@@ -109,7 +109,10 @@ with the repository's object directory as its only alternate, so the repository'
 `info/grafts` and `shallow` are never read. It runs git with `GIT_NO_REPLACE_OBJECTS=1`,
 `GIT_NO_LAZY_FETCH=1` and `-c core.commitGraph=false`, and with the variables `isolated.rs` clears
 removed. A git older than 2.45, which ignores `GIT_NO_LAZY_FETCH`, makes every path `refuse`. A
-missing object is unreadable, never fetched.
+missing object is unreadable, never fetched. The session can write to the object store, and git
+does not check a blob's or a subtree's hash on read, so garita reads the commit, each tree on the
+way to `.garita/config.yaml` and the blob itself one at a time, hashes each with the repository's
+object format, and treats any mismatch or unexpected type or mode as unreadable.
 
 **Which policy.** The one RFC-3 §3 judges a change by, as amended in PR #92: the `risk` sections at
 the merge base of HEAD with `--base` and at `--base` itself, combined per field, with the same rules
@@ -263,7 +266,8 @@ full-case-folded.
 - **Hard links.** For a file with `st_nlink` above 1, the harness asks with every repo-relative
   path it finds for it. When it cannot list them all within the latency budget, the write is
   `refuse`. garita groups the paths asked by device and inode, and refuses a file whose group is
-  smaller than its `st_nlink` (row 1).
+  smaller than its `st_nlink` (row 1). Every path in a group takes the strictest answer among
+  them, since a write through one lands in all.
 - **The write.** The host, not the harness, performs the write, so the harness checks on both
   sides of it:
   - *before:* it canonicalises the path and asks (`PreToolUse`);

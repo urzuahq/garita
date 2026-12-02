@@ -14,6 +14,7 @@ use garita_core::risk::Touched;
 use thiserror::Error;
 
 mod isolated;
+mod object;
 mod pinned;
 mod tree;
 

@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use garita_core::ObjectId;
 
+use super::object::{self, Entry, unexpected};
 use super::tree::{TreeEntry, entries};
 use super::{GitError, NULL_DEVICE, absolute, command, path_line, run, run_until, run_until_fed};
 
@@ -234,12 +235,14 @@ fn write_git_dir(dir: &Path, objects: &Path, format: &str) -> std::io::Result<()
 /// config, ref, replace ref, graft, shallow file or commit graph, and no object is fetched.
 pub struct Objects {
     dir: PathBuf,
+    format: String,
 }
 
 impl Objects {
     pub fn new(objects: &Path, format: &str) -> Result<Self, GitError> {
         let made = Self {
             dir: temp_git_dir(),
+            format: format.to_string(),
         };
         create(&made.dir, objects, format)?;
         Ok(made)
@@ -255,7 +258,6 @@ impl Objects {
             .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
             .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("GIT_NO_LAZY_FETCH", "1")
-            .env("GIT_LITERAL_PATHSPECS", "1")
             .args(["-c", "core.commitGraph=false"]);
         cmd
     }
@@ -277,31 +279,21 @@ impl Objects {
     }
 
     /// The text of the file at `path` in `commit`; `None` when there is none. Any entry there
-    /// but a file, or a missing object, is an error.
+    /// but a file, a missing object, or one whose hash is not its id, is an error.
     pub fn file(
         &self,
         commit: &ObjectId,
         path: &str,
         deadline: Instant,
     ) -> Result<Option<String>, GitError> {
-        let found = self
-            .ls_tree(commit, path, deadline)?
-            .into_iter()
-            .find(|(_, at)| at.as_slice() == path.as_bytes());
-        let Some((meta, _)) = found else {
-            return Ok(None);
-        };
-        let oid = meta
-            .strip_prefix("100644 blob ")
-            .or_else(|| meta.strip_prefix("100755 blob "))
-            .ok_or_else(|| GitError::Unexpected {
-                args: "ls-tree".to_string(),
-                output: format!("{path} is `{meta}`, not a file"),
-            })?;
-        let mut cmd = self.command();
-        cmd.args(["cat-file", "blob", oid]);
-        let bytes = run_until(cmd, deadline)?;
-        Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+        match self.walk(commit, path, deadline)? {
+            None => Ok(None),
+            Some(Entry::File(oid)) => {
+                let bytes = self.object(&oid, "blob", deadline)?;
+                Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+            }
+            Some(_) => Err(unexpected("cat-file", format!("{path} is not a file"))),
+        }
     }
 
     /// Whether `commit` records a submodule at `path`.
@@ -311,41 +303,56 @@ impl Objects {
         path: &str,
         deadline: Instant,
     ) -> Result<bool, GitError> {
-        Ok(self
-            .ls_tree(commit, path, deadline)?
-            .iter()
-            .any(|(meta, at)| {
-                meta.starts_with("160000 commit ") && at.as_slice() == path.as_bytes()
-            }))
+        Ok(self.walk(commit, path, deadline)? == Some(Entry::Gitlink))
     }
 
-    /// `ls-tree`'s entries for `path`, as each line's mode, type and id, and its path.
-    fn ls_tree(
+    /// The entry at `path` in `commit`, following each tree by its id and checking every
+    /// object's hash; `None` when a segment is missing, an error when one is not a tree.
+    fn walk(
         &self,
         commit: &ObjectId,
         path: &str,
         deadline: Instant,
-    ) -> Result<Vec<(String, Vec<u8>)>, GitError> {
+    ) -> Result<Option<Entry>, GitError> {
+        let body = self.object(commit.as_str(), "commit", deadline)?;
+        let mut tree = object::commit_tree(commit.as_str(), &body)?;
+        let segments: Vec<&str> = path.split('/').collect();
+        for (i, segment) in segments.iter().enumerate() {
+            let body = self.object(&tree, "tree", deadline)?;
+            let entry = object::tree_entry(&tree, &body, segment)?;
+            match entry {
+                Some(Entry::Tree(next)) if i + 1 < segments.len() => tree = next,
+                None => return Ok(None),
+                Some(found) if i + 1 == segments.len() => return Ok(Some(found)),
+                Some(_) => {
+                    let at = segments[..=i].join("/");
+                    return Err(unexpected("cat-file", format!("{at} is not a tree")));
+                }
+            }
+        }
+        Err(unexpected("cat-file", "an empty path".to_string()))
+    }
+
+    /// The body of the object `oid`, which must be of `kind` and hash to `oid`.
+    fn object(&self, oid: &str, kind: &str, deadline: Instant) -> Result<Vec<u8>, GitError> {
         let mut cmd = self.command();
-        cmd.args([
-            "ls-tree",
-            "-z",
-            "--full-tree",
-            "--end-of-options",
-            commit.as_str(),
-            "--",
-            path,
-        ]);
-        let out = run_until(cmd, deadline)?;
-        Ok(out
-            .split(|b| *b == 0)
-            .filter(|line| !line.is_empty())
-            .filter_map(|line| {
-                let tab = line.iter().position(|b| *b == b'\t')?;
-                let (meta, at) = line.split_at(tab);
-                Some((String::from_utf8_lossy(meta).into_owned(), at[1..].to_vec()))
-            })
-            .collect())
+        cmd.args(["cat-file", "--batch"]);
+        let out = run_until_fed(cmd, deadline, &[0], format!("{oid}\n").into_bytes())?;
+        let (found, body) = object::parse_batch(oid, &out)?;
+        if found != kind {
+            return Err(unexpected(
+                "cat-file",
+                format!("{oid} is a {found}, not a {kind}"),
+            ));
+        }
+        let hashed = object::hash(&self.format, &found, &body)?;
+        if hashed != oid {
+            return Err(unexpected(
+                "cat-file",
+                format!("{oid} holds an object whose hash is {hashed}"),
+            ));
+        }
+        Ok(body)
     }
 }
 

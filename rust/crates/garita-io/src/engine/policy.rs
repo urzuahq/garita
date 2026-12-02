@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use garita_core::ObjectId;
 use garita_core::config::Config;
 use garita_core::policy::{
-    self, Facts, Judged, PathSource, PolicyAnswer, PolicyMatch, lexically_canonical, names_git_dir,
+    self, Facts, Judged, Mode, PathAnswer, PathSource, PolicyAnswer, PolicyMatch,
+    lexically_canonical, names_git_dir,
 };
 use garita_core::report::{Report, RiskSource, RunContext, RunError, Severity};
 use garita_core::risk::Touched;
@@ -99,12 +100,13 @@ fn answer(
         )?);
     }
     refuse_unasked_links(&request.paths, &mut found);
-    let paths = request
+    let mut paths: Vec<PathAnswer> = request
         .paths
         .iter()
         .zip(&found)
         .map(|(path, found)| policy::answer(path, found.facts, read.judge(path)))
         .collect();
+    strictest_per_link_group(&found, &mut paths);
     let answer = PolicyAnswer {
         tip: base.as_str().to_string(),
         merge_base: read.merge_base.as_ref().map(|m| m.as_str().to_string()),
@@ -392,6 +394,35 @@ fn refuse_unasked_links(paths: &[String], found: &mut [Found]) {
             let named = asked.get(&(dev, ino)).map_or(0, Vec::len) as u64;
             if links > named {
                 found.facts.canonical = false;
+            }
+        }
+    }
+}
+
+/// Gives every path naming one file the strictest answer among them, since a write through any
+/// of them lands in all.
+fn strictest_per_link_group(found: &[Found], paths: &mut [PathAnswer]) {
+    let rank = |mode: Mode| match mode {
+        Mode::Allow => 0,
+        Mode::Ask => 1,
+        Mode::Refuse => 2,
+    };
+    let mut strictest: BTreeMap<(u64, u64), usize> = BTreeMap::new();
+    for (i, found) in found.iter().enumerate() {
+        if let Some((dev, ino, _)) = found.file {
+            let held = strictest.entry((dev, ino)).or_insert(i);
+            if rank(paths[i].mode) > rank(paths[*held].mode) {
+                *held = i;
+            }
+        }
+    }
+    for (i, found) in found.iter().enumerate() {
+        if let Some((dev, ino, _)) = found.file {
+            let held = strictest[&(dev, ino)];
+            if held != i {
+                paths[i].mode = paths[held].mode;
+                paths[i].reason = paths[held].reason;
+                paths[i].needs_person |= paths[held].needs_person;
             }
         }
     }

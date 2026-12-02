@@ -19,6 +19,14 @@ risk:
     - { paths: [\"src/**\"], class: guarded }
 ";
 
+const LENIENT: &str = "schema_version: 1
+risk:
+  classes:
+    - { name: routine, approvals: 0 }
+    - { name: guarded }
+  default: routine
+";
+
 /// A repository at `<tmp>/repo` whose `main` holds a policy, with `feature` checked out.
 struct Fixture {
     base: PathBuf,
@@ -94,6 +102,28 @@ impl Fixture {
             paths: paths.iter().map(|p| (*p).to_string()).collect(),
             timeout: POLICY_TIMEOUT,
         }
+    }
+
+    fn loose(&self, oid: &str) -> PathBuf {
+        self.root()
+            .join(".git/objects")
+            .join(&oid[..2])
+            .join(&oid[2..])
+    }
+
+    /// Puts the loose object stored as `from` in the file git reads for `oid`.
+    fn forge(&self, oid: &str, from: &str) {
+        let at = self.loose(oid);
+        fs::remove_file(&at).unwrap();
+        fs::copy(self.loose(from), at).unwrap();
+    }
+
+    fn lenient_blob(&self) -> String {
+        let lenient = self.root().join("lenient.yaml");
+        fs::write(&lenient, LENIENT).unwrap();
+        let oid = self.git(&["hash-object", "-w", "lenient.yaml"]);
+        fs::remove_file(lenient).unwrap();
+        oid
     }
 
     fn ask(&self, paths: &[&str]) -> Vec<PathAnswer> {
@@ -264,14 +294,6 @@ fn row_1_a_file_with_more_links_than_paths_asked_is_refused() {
     let f = Fixture::new(POLICY);
     fs::hard_link(f.root().join("src/a.rs"), f.root().join("docs/b.md")).unwrap();
     assert_eq!(one(&f, "docs/b.md"), NOT_CANONICAL);
-    let a = f.ask(&["docs/b.md", "src/a.rs"]);
-    assert_eq!(
-        decided(&a),
-        [
-            ("docs/b.md", ALLOW.0, ALLOW.1),
-            ("src/a.rs", NEEDS_PERSON.0, NEEDS_PERSON.1),
-        ]
-    );
     let a = f.ask(&["docs/b.md", "docs/b.md"]);
     assert!(
         a.iter().all(|a| (a.mode, a.reason) == NOT_CANONICAL),
@@ -320,6 +342,22 @@ fn row_1_a_root_reached_through_a_symbolic_link_refuses_every_path() {
 }
 
 #[test]
+fn row_1_every_path_of_a_hard_linked_file_takes_the_strictest_answer_among_them() {
+    let f = Fixture::new(POLICY);
+    fs::hard_link(f.root().join("src/a.rs"), f.root().join("docs/b.md")).unwrap();
+    let a = f.ask(&["docs/b.md", "src/a.rs", "docs/a.md"]);
+    assert_eq!(
+        decided(&a),
+        [
+            ("docs/b.md", NEEDS_PERSON.0, NEEDS_PERSON.1),
+            ("src/a.rs", NEEDS_PERSON.0, NEEDS_PERSON.1),
+            ("docs/a.md", ALLOW.0, ALLOW.1),
+        ]
+    );
+    assert!(a[0].needs_person);
+}
+
+#[test]
 fn row_2_a_segment_naming_the_git_dir_is_refused_in_every_spelling() {
     let f = Fixture::new(POLICY);
     let paths = [
@@ -365,6 +403,46 @@ fn row_3_an_unknown_key_in_a_class_makes_the_policy_unreadable() {
     assert_eq!(a[0].class, None);
     assert_eq!(a[0].source, PathSource::BaseUnreadable);
     assert!(a[0].needs_person);
+}
+
+#[test]
+fn row_3_a_loose_blob_whose_bytes_do_not_hash_to_its_id_is_unreadable() {
+    let f = Fixture::new(POLICY);
+    assert_eq!(one(&f, "src/a.rs"), NEEDS_PERSON);
+    let config = f.git(&["rev-parse", "main:.garita/config.yaml"]);
+    let lenient = f.lenient_blob();
+    f.forge(&config, &lenient);
+    assert_eq!(f.git(&["cat-file", "blob", &config]), LENIENT.trim_end());
+    assert_eq!(one(&f, "src/a.rs"), UNREADABLE);
+    assert_eq!(one(&f, "docs/a.md"), UNREADABLE);
+}
+
+#[test]
+fn row_3_a_loose_subtree_whose_bytes_do_not_hash_to_its_id_is_unreadable() {
+    let f = Fixture::new(POLICY);
+    let subtree = f.git(&["rev-parse", "main:.garita"]);
+    let lenient = f.lenient_blob();
+    let forged = Command::new("git")
+        .arg("-C")
+        .arg(f.root())
+        .arg("mktree")
+        .env("GIT_CEILING_DIRECTORIES", &f.base)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            use std::io::Write;
+            let line = format!("100644 blob {lenient}\tconfig.yaml\n");
+            child.stdin.take().unwrap().write_all(line.as_bytes())?;
+            child.wait_with_output()
+        })
+        .unwrap();
+    assert!(forged.status.success());
+    let forged = String::from_utf8(forged.stdout).unwrap().trim().to_string();
+    f.forge(&subtree, &forged);
+    let read = f.git(&["show", "main:.garita/config.yaml"]);
+    assert_eq!(read, LENIENT.trim_end());
+    assert_eq!(one(&f, "src/a.rs"), UNREADABLE);
 }
 
 #[test]
