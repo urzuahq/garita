@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2 (2026-12-02)
+
+### Features
+
+- `garita policy --git-dir <dir> --work-tree <dir> --root-id <dev>:<ino> --base <commit> --path <p>...` answers, for each path, what an agent harness does before a write lands there: `allow` or `refuse` (RFC-12 Phase 1). It reads the policy at the merge base of HEAD with `--base` and at `--base` itself, combined as `garita risk` combines them, through a private git dir that reads the repository's objects and nothing else: never its config, replace refs, grafts or commit graph, and never the work tree's or HEAD's `.garita/config.yaml`. `--base` must be a full commit id. Each path's answer gives its `class`, `source`, `needs_person`, `matched_by`, `mode` and the `reason` naming the row that decided it. A path is refused when it is not canonical, holds a symbolic link in any existing component, names a file with more hard links than the paths asked for it, or the root's `<dev>:<ino>` differs from `--root-id` (`not-canonical`); when a segment spells `.git` for HFS+, NTFS or an 8.3 short name, or it sits under a `.git` that the tip records as no submodule (`git-dir`); when the policy is unreadable, an unknown key or no merge base among the causes (`unreadable`); when it matches a built-in protected pattern (`built-in-protected`); and when it needs a person (`needs-person`). Otherwise it is `allow`. A class may set `session: refuse | ask`, `refuse` when omitted; `ask` is not honoured yet, so it answers `refuse`. A query needs git 2.45 or later and stops at 10 seconds with `not-run`; any `not-run` answer refuses every path. Matching stays exact: case folding and NFC wait on the RFC-3 and RFC-10 amendment. `garita describe` declares the command safe.
+
 ## 0.3.1 (2026-12-02)
 
 ### Features
