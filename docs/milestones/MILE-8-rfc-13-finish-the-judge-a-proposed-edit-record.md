@@ -3,7 +3,7 @@ Stable-Id: 01M8STNYTSBBZSGJXG69WBFEN3
 Status: Planned
 Phase: 0
 Track: rfc-13
-Blocked-on: urzua's answers to RFC-13 open questions (a) to (d), and the maintainer merge of #95 (the Draft RFC-13)
+Blocked-on: urzua's answer to the part of RFC-13 open question (a) on reading its configuration at a given commit
 ---
 # 8 — RFC-13: finish the judge-a-proposed-edit record
 
@@ -29,3 +29,4 @@ Open questions (a) to (d) depend on urzua. urzua has answered (b) to (d) and par
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
+> | 2026-12-02 | urzua's answers to (b) to (d) and the entry point of (a) folded into RFC-13; (e) settled by its default; configuration at a commit stays open with its fail-closed default | structural |

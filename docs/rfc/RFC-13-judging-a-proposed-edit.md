@@ -19,7 +19,7 @@ may make, is written in session and refused only in CI. This RFC proposes:
    linters when a repository opts in, never tests or builds. They read the proposed content from
    the adapter's input, never from disk.
 3. **urzua's "needs decider group X" becomes `ask` only for a person in X.** Otherwise it is
-   `refuse`, and CI requires X through the forge's approvals (RFC-11 draft).
+   `refuse`, and CI requires X through the forge's approvals (RFC-11).
 4. **Anything that fails is `refuse`.**
 
 The shape is the maintainer's of 2026-12-01: the agent talks to the agent harness (`agent-harness`),
@@ -40,8 +40,8 @@ reaches urzua, tests and linters through its adapters.
 - **RFC-1 §7, "Agent hook".** As RFC-12 amends it, with `garita judge` in place of `garita policy`
   for write tools that give the bytes before the write (§1).
 
-This record builds on two drafts: RFC-12 (PR #93) for the pins, the mode table, binding and the
-session answer, and RFC-11 (PR #89) for approvals on the forge. It changes neither.
+This record builds on two merged drafts: RFC-12 for the pins, the mode table, binding and the
+session answer, and RFC-11 for approvals on the forge. It changes neither.
 
 ## Motivation
 
@@ -72,7 +72,7 @@ garita judge --git-dir <dir> --work-tree <dir> --root-id <dev>:<ino> --base <oid
   for stdin, which at most one path may use. It holds the full file the write would leave; for an
   edit, the harness applies the edit first. garita reads each `--content` once into memory, hashes
   those bytes, and hands the same bytes to every check (§2); it never passes the harness's path to
-  a tool. A MultiEdit is one call with a pair per file. A path
+  a tool. The request and the verdict align with agent-cli-kit's contracts RFC once it merges (§6). A MultiEdit is one call with a pair per file. A path
   given twice, a `--path` without its `--content`, or content over 1 MiB for a path or 10 MiB in
   all, is `refuse` for every path (`bad-input`).
 - **`--person`** is the forge login of the person attached to the session, from the harness's own
@@ -164,7 +164,8 @@ checks:
 - **How urzua runs.** `urzua check --stdin-path <path>`, from urzua 0.4.17, with the proposed bytes
   on stdin: one run per path, in parallel. It prints its JSON report and writes nothing. urzua
   reports nothing for a path outside its record directories, so garita skips it for any path
-  outside the check's `globs`, read at the merge base and the tip and matched folded (below). The
+  outside the check's `globs`, read at the merge base and the tip and matched folded (below), and
+  an edit to a non-record file does not pay urzua's cost. The
   check's `globs` name those directories; with none, urzua runs on every path.
 - **Fast linters are opt-in,** and only when their adapter takes content as input. Tests and builds
   never run in session: they need the whole tree, take longer than the budget, and run code the
@@ -193,7 +194,7 @@ discovery off; an adapter that cannot pin it cannot be marked `session`.
 - **The tool's configuration** (urzua's record types, decider groups and their members) is read at
   the merge base and at the tip, never from the work tree, so the session cannot add itself to a
   group. The check runs under each, and the findings of both runs are kept.
-- **urzua, until it reads at a commit** (open question a). `--stdin-path` discovers urzua's
+- **urzua, until it reads at a commit** (open question a, still open). `--stdin-path` discovers urzua's
   configuration from the work tree, so urzua is marked `session` as the one exception to the rule
   above, with two limits: every decider finding is `refuse`, since its logins come from a
   configuration the session can edit; and garita refuses the whole call unless RFC-12 gives
@@ -212,10 +213,12 @@ discovery off; an adapter that cannot pin it cannot be marked `session`.
 ### 3. Latency
 
 - **Budget:** 2 s at p95 for up to 10 paths, on a local repository, measured in a benchmark beside
-  RFC-12's 100 ms for the query, once urzua's corpus cache ships. Until then urzua's p95 on one
-  file is 1.93 s, and a call that runs urzua is bounded by its 3 s timeout.
+  RFC-12's 100 ms for the query, once urzua's corpus cache ships. Until then urzua's measured p95
+  on one file is 1.93 s, the adapter budget for a call that runs urzua is 2.5 s at p95 (accepted by
+  urzua's maintainers' agent, 2026-12-02), and its 3 s timeout is the kill.
 - **Each check** stops at its `session.timeout`, 1.5 s when omitted. A `native: urzua` check
-  defaults to 3 s until urzua's tree-keyed corpus cache ships, then to 1.5 s.
+  defaults to 3 s until urzua's tree-keyed corpus cache ships, then to 1.5 s. urzua has filed a
+  cache milestone to reach 1.5 s.
 - **The whole call** stops at 10 s and answers `not-run`, which the harness treats as `refuse`, well
   inside the harness's 120 s hook ceiling.
 
@@ -225,22 +228,24 @@ not apply in session: a session check is never demoted, and its own timeout is i
 
 ### 4. urzua's "needs decider group X"
 
-urzua reports that a change needs a decider group X with this finding, proposed by urzua and not
-yet built:
+urzua reports that a change needs a decider group X with this finding, in the shape urzua's
+maintainers' agent gave on 2026-12-02 (not yet built):
 
 ```json
 { "rule": "diff.decider-required", "record": "ADR-4", "field": "Status",
   "from": "Draft", "to": "Accepted", "gate": "…", "group": "deciders", "logins": ["…"] }
 ```
 
-`logins` are the group's members in urzua's authority table at the commit urzua ran at.
+`group` is the "needs group X". `logins` are the group's members in urzua's authority table at the
+commit urzua ran at. urzua emits this and stops judging approvers (decision 784); the approvals
+themselves are read by garita from GitHub.
 
 - **When `--person` is a member of X,** it becomes `ask{whom: X}`. The harness puts the question to
   that person through the host's prompt or question tool, and binds the answer to the path and the
   sha256, as RFC-12 §2 says.
 - **Otherwise it is `refuse`,** with the reason `needs X`. The agent stops. In CI, X is required
   through the forge's approvals: GitHub is the approvals ledger, and garita is the one reader of
-  what GitHub computes (RFC-11 draft, option b).
+  what GitHub computes (RFC-11, option b).
 - **Membership** is the finding's `logins` from the run at the merge base and the run at the tip
   (§2), checked against `--person`. The person counts as a member of X only when X lists them at
   both commits. A finding with no `logins`, or one from a run that read the work tree's
@@ -273,12 +278,15 @@ failure refuses the call; the call's `status` stays `pass` (§1).
 The adapter input (a path, its proposed bytes and a commit), the verdict (`allow`, `ask`, `refuse`,
 `whom`, `why`, `reasons`, `bound`) and the decider finding (§4) are proposed to agent-cli-kit, so a
 native tool can take proposed content and a harness can read any judge's answer. The kit owns them; garita
-implements them. Until the kit accepts them, they are garita's extended contract (RFC-1 §5).
+implements them. The request and verdict shapes of `garita judge` (§1) align with agent-cli-kit's
+contracts RFC once it merges. Until the kit accepts them, they are garita's extended contract
+(RFC-1 §5).
 
 ## Phases
 
 - **Phase 1:** `garita judge` with RFC-12's query and urzua 0.4.17's `--stdin-path`, `allow` and
-  `refuse` only: a decider finding is `refuse`. urzua's timeout is 3 s. Needs RFC-12 Phase 1.
+  `refuse` only: a decider finding is `refuse`, the finding shape is §4's, and urzua's timeout is
+  3 s. Needs RFC-12 Phase 1. Nothing in Phase 1 waits on an unanswered question.
 - **Phase 2:** `--person` and `ask` for decider findings, after RFC-12 Phase 3 builds the session
   answer, urzua builds `diff.decider-required`, and urzua reads at a commit (open question a).
   urzua's timeout drops to 1.5 s when its corpus cache ships.
@@ -287,46 +295,50 @@ implements them. Until the kit accepts them, they are garita's extended contract
 
 ## Decided so far
 
-urzua's answers of 2026-12-01 to this record's open questions (b) to (d), and part of (a):
+Answers from urzua's maintainers' agent, 2026-12-02, to this record's open questions (b) to (d) and
+part of (a), and the default that settles (e). Each default an answer replaces is removed or
+restated below.
 
-- **Entry point.** `urzua check --stdin-path <path>`, from 0.4.17, judges content on stdin, prints
-  JSON and writes nothing (§2).
-- **The decider finding.** `diff.decider-required`, with `logins` from the authority table at the
-  commit urzua runs at (§4). Not yet built; proposed to agent-cli-kit (§6).
-- **Latency.** urzua's p95 on one file is 1.93 s. Its timeout is 3 s until its corpus cache ships,
-  with 1.5 s the target (§3).
-- **Rules by path.** urzua reports nothing outside its record directories, so garita skips it for
-  paths outside the check's `globs` (§2).
+- **Entry point (a, part).** `urzua check --stdin-path <path>`, from 0.4.17, reads the proposed
+  content on stdin and judges it as that path, prints JSON and writes nothing (§2).
+- **The decider finding (b).** `{rule: "diff.decider-required", record, field, from, to, gate,
+  group, logins}`: `group` is the "needs group X", `logins` its members (§4). Not yet built;
+  proposed to agent-cli-kit (§6).
+- **Latency (c).** Measured p95 on one file is 1.93 s. The accepted adapter budget is 2.5 s at p95,
+  and the 3 s timeout stays as the kill. urzua has filed a cache milestone to reach 1.5 s (§3).
+- **Rules by path (d).** urzua is skipped for paths outside its record directories, so non-record
+  edits do not pay its cost (§2).
+- **Context from the work tree (e).** Settled by its stated default, which needs no urzua answer:
+  a check runs against each commit's tree and against the work tree, each with the proposed paths
+  in place, and the stricter result holds (§2).
+- **The harness seam.** It goes inside urzua now and moves to its own component after `garita
+  judge` (decision 785 (a)).
 
 ## Open questions
 
-Each has a default that fails closed, which holds until it is answered. (b) to (d) are answered
-(Decided so far).
+Each has a default that fails closed, which holds until it is answered. (b), (c), (d) and (e) are
+settled (Decided so far). Only (a) is open.
 
-- **(a) urzua at a commit.** How `urzua check --stdin-path` reads its configuration, authority, the
-  previous version and linked records at a given commit, with no discovery from the work tree, so
-  garita can run it at the merge base and at the tip. Default: it reads the work tree, and every
-  decider finding is `refuse` (§2).
-- **(e) Context from the work tree.** Whether a check also runs against the work tree, which catches
-  problems with the session's own other edits at the cost of a third run. Default: it runs against
-  each commit's tree plus the proposed paths and against the work tree plus the proposed paths, and
-  the stricter result holds (§2).
+- **(a) urzua at a commit.** The entry point is answered (`--stdin-path`, Decided so far). Still
+  open: how `urzua check --stdin-path` reads its configuration, authority, the previous version and
+  linked records at a given commit, with no discovery from the work tree, so garita can run it at
+  the merge base and at the tip. Default: it reads the work tree, and every decider finding is
+  `refuse` (§2).
 
 ## Non-goals
 
 - Running tests, builds or any check that executes the change's code in session.
 - Keeping session state: answers, receipts and retries are the harness's.
 - Judging Bash writes before they land (RFC-12).
-- Counting approvals, or reading a chat answer in CI (RFC-11 draft).
+- Counting approvals, or reading a chat answer in CI (RFC-11).
 
 ## References
 
 - RFC-1 §2 (scopes), §3 (checks), §5 (output, extended contract) and §7 (surfaces).
 - RFC-2 §1 (the adapter interface), §3 (parse and crashes) and §6 (native tools).
 - RFC-3 §3 (policy) and §6 (`risk`).
-- The draft RFC-12 in PR #93 (https://github.com/urzuahq/garita/pull/93): the pins, the mode table,
-  binding and the session answer.
-- The draft RFC-11 in PR #89 (https://github.com/urzuahq/garita/pull/89): approvals belong to the
-  forge.
+- RFC-12, merged as a Draft in #93 (MILE-7 finishes it): the pins, the mode table, binding and the
+  session answer.
+- RFC-11, merged as a Draft in #89 (MILE-6 amends it): approvals belong to the forge.
 - `rust/crates/garita-core/src/adapter/invoke.rs`: the invoke half, which gains the input.
 - agent-cli-kit RFC-1 and RFC-3: the contract a native tool meets.
