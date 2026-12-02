@@ -18,7 +18,44 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
 
 jobs:
+  # Whether a pull request changes documentation alone. Only pull requests are
+  # classified; every other event gets `false`, and so does anything the
+  # classifier cannot decide. It runs the target branch's copy of the script,
+  # so a pull request cannot loosen the rule without editing `ci.yml`, which is
+  # never docs-only.
+  classify:
+    name: classify (docs only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          verdict=false
+          if [ "$EVENT" = pull_request ] \
+            && git show "origin/$BASE_REF:.github/scripts/docs-only.sh" >"$RUNNER_TEMP/docs-only.sh" \
+            && got="$(bash "$RUNNER_TEMP/docs-only.sh" "origin/$BASE_REF" "$HEAD_SHA")" \
+            && [ "$got" = true ]; then
+            verdict=true
+          fi
+          echo "docs_only=$verdict"
+          echo "docs_only=$verdict" >>"$GITHUB_OUTPUT"
+
   checks:
+    needs: classify
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.outputs.docs_only != 'true') }}
     uses: ./.github/workflows/checks.yml
     permissions:
       contents: read
@@ -71,13 +108,9 @@ jobs:
             .changeset rust/Cargo.toml "$(git tag --sort=-v:refname | head -1)"
 
   install-script:
-    name: install script tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: install script tests (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
     permissions:
       contents: read
     steps:
@@ -86,11 +119,27 @@ jobs:
           persist-credentials: false
       - run: make install-script-test
 
-  # The one required check. A failure, a cancellation and a skip all fail it;
-  # `changeset` exists on pull requests alone, so it is the only job that may skip.
+  install-script-macos:
+    name: install script tests (macos-latest)
+    needs: classify
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.outputs.docs_only != 'true') }}
+    runs-on: macos-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make install-script-test
+
+  # The one required check. A failure, a cancellation and a skip all fail it,
+  # with two exceptions: `changeset` exists on pull requests alone, and on a pull
+  # request `classify` called docs-only, `checks` and `install-script-macos`
+  # may skip.
   ci:
     name: ci
-    needs: [checks, records, changeset, release-invariants, install-script]
+    needs: [classify, checks, records, changeset, release-invariants, install-script, install-script-macos]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -102,5 +151,8 @@ jobs:
       - name: fail unless every required job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
-          ALLOW_SKIPPED: ${{ github.event_name != 'pull_request' && 'changeset' || '' }}
+          ALLOW_SKIPPED: >-
+            ${{ github.event_name != 'pull_request' && 'changeset'
+            || (needs.classify.result == 'success' && needs.classify.outputs.docs_only == 'true') && 'checks,install-script-macos'
+            || '' }}
         run: .github/scripts/ci-gate.sh --allow-skipped "$ALLOW_SKIPPED"

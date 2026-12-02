@@ -63,6 +63,9 @@ jobs:
       - name: the leak guard fails closed (planted-violation cases)
         working-directory: .
         run: .github/scripts/test-no-leak.test.sh
+      - name: the docs-only classifier counts every path (planted cases)
+        working-directory: .
+        run: .github/scripts/docs-only.test.sh
 
   build:
     name: build
