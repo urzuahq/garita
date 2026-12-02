@@ -3,20 +3,29 @@ risk:
   classes:
     - { name: routine, approvals: 0 }
     - { name: standard, approvals: 0 }
-    - { name: guarded, approvals: 1 }
+    - { name: guarded, approvals: 0 }
+    - { name: protected, approvals: 1 }
   default: standard
   protected:
-    - "docs/rfc/**"
-    - "CHANGELOG.md"
-    - "rust/crates/garita-core/tests/contract/VERSION"
-    - "rust/crates/garita-core/tests/contract/SHA256SUMS"
-    - "rust/crates/garita-core/tests/contract/*.schema.json"
+    - ".github/**"
     - ".urzua/**"
     - ".orch/**"
+    - "knope.toml"
+    - "CHANGELOG.md"
+    - "scripts/install.sh"
+    - "docs/rfc/RFC-1-garita-a-machine-native-gate-for-agent-authored-change.md"
+    - "docs/rfc/RFC-2-adapters-and-native-tools.md"
+    - "docs/rfc/RFC-3-systems-and-risk-classes.md"
+    - "docs/rfc/RFC-4-ci-and-releases.md"
+    - "docs/rfc/RFC-6-stages.md"
+    - "docs/rfc/RFC-7-a-check-that-refuses-weakened-tests.md"
+    - "docs/rfc/RFC-8-a-regenerate-and-diff-check.md"
+    - "docs/rfc/RFC-9-protected-by-default-specs-locks-and-test-infrastructure.md"
+    - "docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md"
   match:
     - { paths: ["docs/**", "**/*.md", ".changeset/**", "scripts/*-test.sh"], class: routine }
     - { paths: ["rust/**", "scripts/**", "Makefile"], class: standard }
-    - { paths: [".github/**", "knope.toml", "rust/crates/garita-io/src/hooks.rs", "scripts/install.sh"], class: guarded }
+    - { paths: ["docs/rfc/**", "rust/crates/garita-io/src/hooks.rs", "rust/crates/garita-core/tests/contract/VERSION", "rust/crates/garita-core/tests/contract/SHA256SUMS", "rust/crates/garita-core/tests/contract/*.schema.json"], class: guarded }
 checks:
   contract-sums:
     builtin: regenerated

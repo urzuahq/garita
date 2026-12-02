@@ -132,6 +132,7 @@ record_types:
     pointer_fields: [Implements]
     narrative_fields: [Blocked-on]
 rules:
+  diff.decider-required: error
   header.required-fields: error
   status.undeclared-value: error
   status.transition-allowed: error
@@ -152,7 +153,25 @@ rules:
   filename.identity-pattern: warn
   config.scope-matches-nothing: warn
 authority:
+  deciders:
+    maintainers: {logins: [beauwilliams]}
+  evidence: [pr-author, pr-approver]
   decider_table: base
   waivable: never
+  gates:
+    - {type: rfc, to: [Discussion, Accepted, Rejected, Superseded], by: maintainers}
+    - {type: milestone, to: [InProgress, Done, WontDo], by: maintainers}
+    - {type: bug, to: [Fixed, WontFix], by: maintainers}
+    - paths: [".github", ".garita", ".orch", ".urzua/config.yaml", "knope.toml", "CHANGELOG.md", "scripts/install.sh",
+        "docs/rfc/RFC-1-garita-a-machine-native-gate-for-agent-authored-change.md",
+        "docs/rfc/RFC-2-adapters-and-native-tools.md",
+        "docs/rfc/RFC-3-systems-and-risk-classes.md",
+        "docs/rfc/RFC-4-ci-and-releases.md",
+        "docs/rfc/RFC-6-stages.md",
+        "docs/rfc/RFC-7-a-check-that-refuses-weakened-tests.md",
+        "docs/rfc/RFC-8-a-regenerate-and-diff-check.md",
+        "docs/rfc/RFC-9-protected-by-default-specs-locks-and-test-infrastructure.md",
+        "docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md"]
+      by: maintainers
 harness:
   outside_writes: shared
