@@ -3,7 +3,6 @@ Stable-Id: 01M8STNYC6CWEC4XE67KM7THAV
 Status: Planned
 Phase: 0
 Track: rfc-12
-Blocked-on: maintainer merge of #93 (the Draft RFC-12)
 ---
 # 7 — RFC-12: finish the in-session policy query record
 
@@ -29,3 +28,4 @@ RFC-12 has nine open questions, each with a fail-closed default. Several are the
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
+> | 2026-12-02 | Dropped Blocked-on: #93 merged; RFC-12 carries all nine open questions forward | structural |
