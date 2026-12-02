@@ -103,7 +103,7 @@ each is covered elsewhere:
 | A brace group with non-empty options, `{a,b}`; `{,}` is reached | 5 | P's `*.{yml,yaml}` in (i) and (ii); the `glob.rs` tests |
 | Two brace groups in one pattern, `{,}{,}`: `expand_into` recursing | 6 | The `glob.rs` test of `{src,lib/{a,b}}/x` |
 | A nested group, `{a,{b,c}}` | 9 | The `glob.rs` test of `{src,lib/{a,b}}/x` |
-| A negated class, `[!a]` | 4 | The `glob.rs` tests; Phase 1 adds a concrete test of `[!a]` and `[^a]` |
+| A negated class, `[!a]` | 4 | The `glob.rs` tests; Phase 1 adds a concrete test of `[^a]`, which `glob.rs` accepts as `[!a]` |
 | `MAX_ALTERNATIVES`: more than 1,024 brace alternatives | ≥ 26 | Nothing today; Phase 1 adds a concrete test (§3) |
 
 **Runtime.** The whole exhaustive suite runs in CI's normal `cargo test`, in the test profile, in
@@ -280,12 +280,13 @@ added (§7).
 ### 7. No Kani
 
 Amended 2026-12-02 (decision 928): the small Kani harnesses this section proposed, and the `kani`
-CI job of §6, are dropped. Kani found no defect in `garita-core` in the spike or the pilot. The
-harnesses it could finish ran on nearly concrete inputs that the exhaustive suites of §3 already
-enumerate, so they added no case the tests miss, at a cost of tens of seconds each and enough memory
-to stall a development machine. Overflow and undefined behaviour, the other thing CBMC checks, are
-covered by `unsafe_code = "forbid"` and by the test profile's overflow checks on every enumerated
-input. Model checking of garita's own design, if it is pursued, is a separate record.
+CI job of §6, are dropped. Kani reported no defect in `garita-core`: the spike's harnesses that
+finished passed, and the pilot's did not finish under Kani 0.68. The harnesses it could finish ran
+on nearly concrete inputs that the exhaustive suites of §3 already enumerate, so they added no case
+the tests miss, at 33 s for a 1-byte pattern and path and 42 s for one concrete case on the shipped
+matcher; on 2026-12-02 a Kani run stalled the development machine it ran on. Undefined behaviour is
+ruled out by `unsafe_code = "forbid"`, and arithmetic overflow is checked in test builds on every
+enumerated input. Model checking of garita's own design, if it is pursued, is a separate record.
 
 ## Phases
 
@@ -337,17 +338,18 @@ Which way next?": "a: exhaustive tests + small Kani" (decision 581):
 - **What does not change.** The three properties keep their meaning, and none is weakened. Only
   each property's evidence and bound change.
 - **Phases and open questions.** Phases 1 and 2 are restated for the tests; Phase 3 is unchanged
-  but may not be pursued (§7). Open questions 1 and 2 are resolved with the measured result.
+  but may not be pursued (§7); it was dropped on 2026-12-02. Open questions 1 and 2 are resolved with the measured result.
 
 Amended by the maintainer on 2026-12-02, in answer to "Drop Kani from garita's RFC-10?": "a: drop
 Kani; RFC-10 Phase 1 ships the exhaustive tests and their twins only, with no kani CI job"
 (decision 928):
 
-- **Why.** Kani found no defect in `garita-core`. What it could finish duplicated inputs the
-  exhaustive suites enumerate, and running it on a development machine exhausted its memory.
+- **Why.** Kani reported no defect in `garita-core`. What it could finish duplicated inputs the
+  exhaustive suites enumerate, and a Kani run stalled the development machine it ran on.
 - **What changes.** §7 drops the small Kani harnesses, §6 the `kani` job, and Phase 3 is dropped.
-  §1 loses the `cfg(kani)` lint entry and the toolchain check, §4 the Kani twins. The negated
-  class, which §2 left to the Kani harnesses, gets a concrete test in Phase 1.
+  §1 loses the `cfg(kani)` lint entry and the toolchain check. §4's twins are `cfg(test)` only.
+  The negated class, which §2 left partly to the Kani harnesses, gets a concrete test of its `[^a]`
+  form in Phase 1, since `glob.rs` already tests `[!a]`.
 - **What does not change.** The three properties, their bounds, the twins and the covers.
 
 ## Open questions
