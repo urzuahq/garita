@@ -6,6 +6,7 @@ mod exec;
 pub(crate) mod finding;
 mod judge;
 mod plan;
+mod policy;
 mod record;
 mod regenerate;
 mod risk;
@@ -94,6 +95,14 @@ pub fn run(request: &Request, clock: &dyn Clock) -> Outcome {
 /// `garita risk`: the change's risk class against `base`, with no check run and nothing written.
 pub fn risk(dir: &std::path::Path, version: &str, base: Option<&str>) -> Report {
     risk::read(dir, version, base)
+}
+
+pub use policy::{POLICY_TIMEOUT, PolicyRequest};
+
+/// `garita policy`: per path, what a write needs before it lands (RFC-12 §1), read from the
+/// policies at the merge base and the pinned tip; nothing in the work tree's config is read.
+pub fn policy(request: &PolicyRequest) -> Report {
+    policy::query(request)
 }
 
 /// The report as one line of compact JSON.

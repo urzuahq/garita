@@ -12,7 +12,7 @@ use super::{
 use crate::argv::{Arg, Command, Placeholder};
 use crate::regenerate::{self, Spec};
 use crate::report::{CheckKind, ScopeKind, Severity, Trigger};
-use crate::risk::{Escalation, MatchRule, RiskClass, RiskPolicy};
+use crate::risk::{Escalation, MatchRule, RiskClass, RiskPolicy, Session};
 use crate::weakening::{self, Pattern, Rule, Settings};
 
 const TOP_KEYS: &[&str] = &[
@@ -48,7 +48,14 @@ const ESCALATE_KEYS: &[&str] = &[
     "timeout",
 ];
 const ESCALATE_TIMEOUT: Duration = Duration::from_secs(30);
-const CLASS_KEYS: &[&str] = &["name", "requires", "approvals", "author_counts", "evidence"];
+const CLASS_KEYS: &[&str] = &[
+    "name",
+    "requires",
+    "approvals",
+    "author_counts",
+    "evidence",
+    "session",
+];
 const HIGHEST_SYSTEM: u64 = 2;
 const CHECK_KEYS: &[&str] = &[
     "run",
@@ -573,6 +580,13 @@ impl Walker {
             Some(v) => self.boolean(v, &join(path, "author_counts")),
             None => Some(false),
         };
+        let session = match f.get("session") {
+            Some(v) => {
+                let options = [("refuse", Session::Refuse), ("ask", Session::Ask)];
+                self.choice(v, &join(path, "session"), &options)
+            }
+            None => Some(Session::Refuse),
+        };
         let mut evidence = None;
         if let Some(v) = f.get("evidence") {
             let mut accept = EvidenceAccept::Ci;
@@ -588,6 +602,7 @@ impl Walker {
             approvals: approvals?,
             author_counts: author_counts?,
             evidence,
+            session: session?,
         })
     }
 

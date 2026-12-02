@@ -1,4 +1,5 @@
 use super::*;
+use crate::risk::Session;
 
 const RFC1_EXAMPLE: &str = r#"
 schema_version: 1
@@ -842,6 +843,24 @@ fn class_fields_are_type_checked_and_unknown_keys_rejected() {
         paths(&with_risk("  classes: [{ name: a }]\n  levels: 3\n")),
         ["risk.levels"]
     );
+}
+
+#[test]
+fn a_class_session_is_refuse_or_ask_and_refuse_when_omitted() {
+    let risk = ok(&with_risk(
+        "  classes: [{ name: a }, { name: b, session: ask }, { name: c, session: refuse }]\n",
+    ))
+    .risk
+    .unwrap();
+    let sessions: Vec<Session> = risk.classes.iter().map(|c| c.session).collect();
+    assert_eq!(sessions, [Session::Refuse, Session::Ask, Session::Refuse]);
+    for bad in ["allow", "1", "{ mode: ask }"] {
+        let e = errs(&with_risk(&format!(
+            "  classes: [{{ name: a, session: {bad} }}]\n"
+        )));
+        assert_eq!(e.len(), 1, "{bad}: {e:?}");
+        assert_eq!(e[0].path(), "risk.classes[0].session");
+    }
 }
 
 #[test]

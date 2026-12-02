@@ -5,6 +5,7 @@ mod doctor;
 mod hooks;
 mod observed;
 mod outcomes;
+mod policy;
 mod receipts;
 mod regenerated;
 mod required_no_input;

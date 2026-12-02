@@ -26,6 +26,14 @@ pub struct RiskClass {
     pub approvals: u64,
     pub author_counts: bool,
     pub evidence: Option<EvidenceAccept>,
+    /// What a write in session needs when the class needs a person (RFC-12 §1).
+    pub session: Session,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Session {
+    Refuse,
+    Ask,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -296,6 +304,7 @@ mod tests {
             approvals: 1,
             author_counts: false,
             evidence: None,
+            session: Session::Refuse,
         }
     }
 

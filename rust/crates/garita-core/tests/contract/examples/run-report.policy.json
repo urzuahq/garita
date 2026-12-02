@@ -1,0 +1,62 @@
+{
+  "blocking": false,
+  "checks": [],
+  "commit": null,
+  "examined": {},
+  "findings": [],
+  "next_action": null,
+  "next_action_argv": null,
+  "next_action_inputs": [],
+  "next_action_reason": null,
+  "policy": {
+    "merge_base": "9c1e4f2ab07d5e3c8f1a6b4d2e0c9f7a5b3d1e80",
+    "paths": [
+      {
+        "class": "guarded",
+        "matched_by": [
+          {
+            "class": "guarded",
+            "folded": false,
+            "pattern": "src/**"
+          }
+        ],
+        "mode": "refuse",
+        "needs_person": true,
+        "path": "src/app.ts",
+        "reason": "needs-person",
+        "source": "matched"
+      },
+      {
+        "class": "routine",
+        "matched_by": [
+          {
+            "class": "routine",
+            "folded": false,
+            "pattern": "docs/**"
+          }
+        ],
+        "mode": "allow",
+        "needs_person": false,
+        "path": "docs/a.md",
+        "reason": "no-person-needed",
+        "source": "matched"
+      },
+      {
+        "class": "core",
+        "matched_by": [],
+        "mode": "refuse",
+        "needs_person": true,
+        "path": ".git/hooks/pre-commit",
+        "reason": "git-dir",
+        "source": "default"
+      }
+    ],
+    "tip": "1b29de5ea3f04c7d9a6b2e8f5c1d0a7b3e9f4c62"
+  },
+  "receipt": null,
+  "schema_version": 1,
+  "scope": null,
+  "status": "pass",
+  "tree": null,
+  "trigger": null
+}

@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+use garita_core::ObjectId;
+
 use super::tree::{TreeEntry, entries};
 use super::{GitError, NULL_DEVICE, absolute, command, path_line, run, run_until, run_until_fed};
 
@@ -96,46 +98,14 @@ impl Isolated {
         tree: &str,
         autocrlf: &str,
     ) -> Result<Self, GitError> {
-        let dir = std::env::temp_dir().join(format!("garita-git-{}", ulid::Ulid::generate()));
         let made = Self {
-            dir,
+            dir: temp_git_dir(),
             worktree: worktree.to_path_buf(),
             tree: tree.to_string(),
             autocrlf: autocrlf.to_string(),
         };
-        made.create(objects, format)
-            .map_err(|source| GitError::TempDir {
-                path: made.dir.display().to_string(),
-                source,
-            })?;
+        create(&made.dir, objects, format)?;
         Ok(made)
-    }
-
-    fn create(&self, objects: &Path, format: &str) -> std::io::Result<()> {
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&self.dir)?;
-        for sub in ["objects/info", "refs/heads", "refs/tags"] {
-            fs::create_dir_all(self.dir.join(sub))?;
-        }
-        let path = objects.as_os_str().as_encoded_bytes();
-        if path.contains(&b'\n') {
-            return Err(std::io::Error::other(
-                "the object directory's path holds a newline",
-            ));
-        }
-        let mut alternates = path.to_vec();
-        alternates.push(b'\n');
-        fs::write(self.dir.join("objects/info/alternates"), alternates)?;
-        fs::write(self.dir.join("HEAD"), "ref: refs/heads/garita\n")?;
-        let config = match format {
-            "sha1" => "[core]\n\trepositoryformatversion = 0\n\tbare = false\n".to_string(),
-            other => format!(
-                "[core]\n\trepositoryformatversion = 1\n\tbare = false\n[extensions]\n\tobjectformat = {other}\n"
-            ),
-        };
-        fs::write(self.dir.join("config"), config)
     }
 
     fn command(&self) -> Command {
@@ -216,6 +186,170 @@ impl Isolated {
 }
 
 impl Drop for Isolated {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn temp_git_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("garita-git-{}", ulid::Ulid::generate()))
+}
+
+/// Makes `dir` a git directory whose only objects are `objects`, through an alternate.
+fn create(dir: &Path, objects: &Path, format: &str) -> Result<(), GitError> {
+    write_git_dir(dir, objects, format).map_err(|source| GitError::TempDir {
+        path: dir.display().to_string(),
+        source,
+    })
+}
+
+fn write_git_dir(dir: &Path, objects: &Path, format: &str) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)?;
+    for sub in ["objects/info", "refs/heads", "refs/tags"] {
+        fs::create_dir_all(dir.join(sub))?;
+    }
+    let path = objects.as_os_str().as_encoded_bytes();
+    if path.contains(&b'\n') {
+        return Err(std::io::Error::other(
+            "the object directory's path holds a newline",
+        ));
+    }
+    let mut alternates = path.to_vec();
+    alternates.push(b'\n');
+    fs::write(dir.join("objects/info/alternates"), alternates)?;
+    fs::write(dir.join("HEAD"), "ref: refs/heads/garita\n")?;
+    let config = match format {
+        "sha1" => "[core]\n\trepositoryformatversion = 0\n\tbare = false\n".to_string(),
+        other => format!(
+            "[core]\n\trepositoryformatversion = 1\n\tbare = false\n[extensions]\n\tobjectformat = {other}\n"
+        ),
+    };
+    fs::write(dir.join("config"), config)
+}
+
+/// A temporary git directory that reads a repository's objects and nothing else of it: no
+/// config, ref, replace ref, graft, shallow file or commit graph, and no object is fetched.
+pub struct Objects {
+    dir: PathBuf,
+}
+
+impl Objects {
+    pub fn new(objects: &Path, format: &str) -> Result<Self, GitError> {
+        let made = Self {
+            dir: temp_git_dir(),
+        };
+        create(&made.dir, objects, format)?;
+        Ok(made)
+    }
+
+    fn command(&self) -> Command {
+        let mut cmd = command(&self.dir);
+        for name in CLEARED.iter().chain(&["GIT_WORK_TREE", "GIT_INDEX_FILE"]) {
+            cmd.env_remove(name);
+        }
+        cmd.env("GIT_DIR", &self.dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .args(["-c", "core.commitGraph=false"]);
+        cmd
+    }
+
+    /// The merge base of two commits; `None` when they share no history.
+    pub fn merge_base(
+        &self,
+        a: &ObjectId,
+        b: &ObjectId,
+        deadline: Instant,
+    ) -> Result<Option<ObjectId>, GitError> {
+        let mut cmd = self.command();
+        cmd.args(["merge-base", "--end-of-options", a.as_str(), b.as_str()]);
+        let out = super::run_until_codes(cmd, deadline, &[0, 1])?;
+        if super::trimmed(&out).is_empty() {
+            return Ok(None);
+        }
+        super::object_id("merge-base", &out).map(Some)
+    }
+
+    /// The text of the file at `path` in `commit`; `None` when there is none. Any entry there
+    /// but a file, or a missing object, is an error.
+    pub fn file(
+        &self,
+        commit: &ObjectId,
+        path: &str,
+        deadline: Instant,
+    ) -> Result<Option<String>, GitError> {
+        let found = self
+            .ls_tree(commit, path, deadline)?
+            .into_iter()
+            .find(|(_, at)| at.as_slice() == path.as_bytes());
+        let Some((meta, _)) = found else {
+            return Ok(None);
+        };
+        let oid = meta
+            .strip_prefix("100644 blob ")
+            .or_else(|| meta.strip_prefix("100755 blob "))
+            .ok_or_else(|| GitError::Unexpected {
+                args: "ls-tree".to_string(),
+                output: format!("{path} is `{meta}`, not a file"),
+            })?;
+        let mut cmd = self.command();
+        cmd.args(["cat-file", "blob", oid]);
+        let bytes = run_until(cmd, deadline)?;
+        Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+    }
+
+    /// Whether `commit` records a submodule at `path`.
+    pub fn gitlink(
+        &self,
+        commit: &ObjectId,
+        path: &str,
+        deadline: Instant,
+    ) -> Result<bool, GitError> {
+        Ok(self
+            .ls_tree(commit, path, deadline)?
+            .iter()
+            .any(|(meta, at)| {
+                meta.starts_with("160000 commit ") && at.as_slice() == path.as_bytes()
+            }))
+    }
+
+    /// `ls-tree`'s entries for `path`, as each line's mode, type and id, and its path.
+    fn ls_tree(
+        &self,
+        commit: &ObjectId,
+        path: &str,
+        deadline: Instant,
+    ) -> Result<Vec<(String, Vec<u8>)>, GitError> {
+        let mut cmd = self.command();
+        cmd.args([
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            "--end-of-options",
+            commit.as_str(),
+            "--",
+            path,
+        ]);
+        let out = run_until(cmd, deadline)?;
+        Ok(out
+            .split(|b| *b == 0)
+            .filter(|line| !line.is_empty())
+            .filter_map(|line| {
+                let tab = line.iter().position(|b| *b == b'\t')?;
+                let (meta, at) = line.split_at(tab);
+                Some((String::from_utf8_lossy(meta).into_owned(), at[1..].to_vec()))
+            })
+            .collect())
+    }
+}
+
+impl Drop for Objects {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }

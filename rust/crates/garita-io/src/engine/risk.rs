@@ -160,7 +160,10 @@ pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool) -> Judged {
             };
         }
     };
-    let judged = policies(root, &at).and_then(|found| {
+    let read = |commit: &ObjectId| {
+        git::show_file(root, commit.as_str(), config_file::PATH).map_err(|e| e.to_string())
+    };
+    let judged = policies(&read, &at).and_then(|found| {
         found
             .map(|(base, tip)| judged_by(root, &at, staged, base, tip))
             .transpose()
@@ -218,12 +221,18 @@ pub(crate) fn change_base(
     }
 }
 
+/// Reads the config's text at a commit; `None` when the commit has no config.
+pub(crate) type ReadConfig<'a> = dyn Fn(&ObjectId) -> Result<Option<String>, String> + 'a;
+
 /// The merge base's config and the tip's, each only when it declares a policy, the tip's only
 /// when it differs from the merge base's; `None` when neither declares one.
-fn policies(root: &Path, at: &ChangeBase) -> Result<Option<(Config, Option<Config>)>, String> {
-    let base = policy_at(root, &at.merge_base, "the merge base")?;
+pub(crate) fn policies(
+    read: &ReadConfig,
+    at: &ChangeBase,
+) -> Result<Option<(Config, Option<Config>)>, String> {
+    let base = policy_at(read, &at.merge_base, "the merge base")?;
     let tip = match &at.tip {
-        Some(tip) if *tip != at.merge_base => policy_at(root, tip, "the target branch's tip")?,
+        Some(tip) if *tip != at.merge_base => policy_at(read, tip, "the target branch's tip")?,
         _ => None,
     };
     match (base, tip) {
@@ -241,10 +250,9 @@ fn policies(root: &Path, at: &ChangeBase) -> Result<Option<(Config, Option<Confi
 }
 
 /// The config at `commit` when it declares a policy.
-fn policy_at(root: &Path, commit: &ObjectId, label: &str) -> Result<Option<Config>, String> {
-    let path = config_file::PATH;
-    let at = format!("{path} at {label} {}", short(commit));
-    let text = match git::show_file(root, commit.as_str(), path) {
+fn policy_at(read: &ReadConfig, commit: &ObjectId, label: &str) -> Result<Option<Config>, String> {
+    let at = format!("{} at {label} {}", config_file::PATH, short(commit));
+    let text = match read(commit) {
         Ok(Some(text)) => text,
         Ok(None) => return Ok(None),
         Err(e) => return Err(format!("could not read {at}: {e}")),
@@ -302,7 +310,7 @@ fn judged_by(
 
 /// The stricter of the class at the tip and at the merge base: the class `order` ranks higher,
 /// the merge base's on a tie, with each property at its stricter value.
-fn stricter(order: &RiskPolicy, tip: Risk, base: Risk) -> Result<Risk, String> {
+pub(crate) fn stricter(order: &RiskPolicy, tip: Risk, base: Risk) -> Result<Risk, String> {
     let rank = |risk: &Risk| {
         let name = risk.class.as_deref()?;
         order.classes.iter().position(|c| c.name == name)

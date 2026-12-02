@@ -1,6 +1,6 @@
 //! RFC-10 §3 harnesses (i) and (ii), as exhaustive tests over the bounds of §2.
 
-use super::{BUILTIN_PROTECTED, MatchRule, Matched, RiskClass, RiskPolicy, Touched};
+use super::{BUILTIN_PROTECTED, MatchRule, Matched, RiskClass, RiskPolicy, Session, Touched};
 use crate::glob;
 use crate::mutation::Mutation;
 use crate::report::RiskSource;
@@ -149,6 +149,7 @@ fn policies(max_rules: usize) -> Vec<RiskPolicy> {
                                 approvals: 0,
                                 author_counts: false,
                                 evidence: None,
+                                session: Session::Refuse,
                             })
                             .collect(),
                         default,
