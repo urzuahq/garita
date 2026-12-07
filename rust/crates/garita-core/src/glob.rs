@@ -66,11 +66,7 @@ fn compile(arm: Arm, pattern: &str, #[cfg(test)] mutation: Mutation) -> Compiled
     let alternatives = expand_braces(pattern)
         .iter()
         .map(|alternative| {
-            let alternative = match arm {
-                Arm::Folded if !alternative.is_ascii() => Cow::Owned(alternative.nfc().collect()),
-                _ => Cow::Borrowed(alternative.as_str()),
-            };
-            segments(&alternative)
+            segments(alternative)
                 .into_iter()
                 .map(|segment| {
                     if segment == "**" {
@@ -109,6 +105,8 @@ impl Compiled {
 enum Text {
     Chars(Vec<char>),
     Spellings(Lattice),
+    /// Too many marks to spell out; the folded arm fails closed and takes it as matched.
+    Unbounded,
 }
 
 /// Spellings as a graph whose edges each carry one character, from node 0 to `end`.
@@ -117,38 +115,108 @@ struct Lattice {
     end: usize,
 }
 
+/// The stream-safe limit on non-starters in a row (UAX #15).
+const MAX_NON_STARTERS: usize = 30;
+const MAX_CLUSTER_NODES: usize = 4096;
+
+/// One way to start a cluster: its first character, possibly with marks composed in, and the
+/// marks left over, grouped so only marks of different classes trade places.
+struct Variant {
+    head: Option<char>,
+    groups: Vec<Vec<char>>,
+}
+
+impl Variant {
+    fn nodes(&self) -> usize {
+        self.groups
+            .iter()
+            .fold(1usize, |n, g| n.saturating_mul(g.len() + 1))
+    }
+}
+
 fn text(arm: Arm, segment: &str) -> Text {
     if arm == Arm::Exact || segment.is_ascii() {
         return Text::Chars(segment.chars().collect());
     }
-    let clusters: Vec<Vec<Vec<char>>> = clusters(segment).iter().map(|c| spellings(c)).collect();
-    if clusters.iter().all(|c| c.len() == 1) {
-        return Text::Chars(clusters.into_iter().flatten().flatten().collect());
+    let mut clusters = Vec::new();
+    for cluster in clusters_of(segment) {
+        match variants(&cluster) {
+            Some(v) if v.iter().map(Variant::nodes).sum::<usize>() <= MAX_CLUSTER_NODES => {
+                clusters.push(v);
+            }
+            _ => return Text::Unbounded,
+        }
+    }
+    let single = |v: &[Variant]| v.len() == 1 && v.iter().all(|v| v.groups.len() <= 1);
+    if clusters.iter().all(|v| single(v)) {
+        return Text::Chars(
+            clusters
+                .iter()
+                .flatten()
+                .flat_map(|v| v.head.into_iter().chain(v.groups.iter().flatten().copied()))
+                .collect(),
+        );
     }
     let end = clusters.len();
     let mut edges: Vec<Vec<(char, usize)>> = vec![Vec::new(); end + 1];
-    for (i, spellings) in clusters.iter().enumerate() {
-        for spelling in spellings {
-            let mut from = i;
-            for (k, &c) in spelling.iter().enumerate() {
-                let to = if k + 1 == spelling.len() {
-                    i + 1
-                } else {
-                    edges.push(Vec::new());
-                    edges.len() - 1
-                };
-                if let Some(out) = edges.get_mut(from) {
-                    out.push((c, to));
-                }
-                from = to;
-            }
+    for (i, variants) in clusters.iter().enumerate() {
+        for variant in variants {
+            spell(&mut edges, i, variant);
         }
     }
     Text::Spellings(Lattice { edges, end })
 }
 
+/// Adds `variant`'s spellings from node `i` to node `i + 1`: its head, then its marks in every
+/// order that keeps each group's own order.
+fn spell(edges: &mut Vec<Vec<(char, usize)>>, i: usize, variant: &Variant) {
+    let done: Vec<usize> = variant.groups.iter().map(Vec::len).collect();
+    let mut nodes: HashMap<Vec<usize>, usize> = HashMap::new();
+    let mut node = |edges: &mut Vec<Vec<(char, usize)>>, counts: &Vec<usize>| {
+        if *counts == done {
+            return i + 1;
+        }
+        *nodes.entry(counts.clone()).or_insert_with(|| {
+            edges.push(Vec::new());
+            edges.len() - 1
+        })
+    };
+    let start = vec![0; done.len()];
+    let first = match variant.head {
+        Some(head) => {
+            let to = node(edges, &start);
+            if let Some(out) = edges.get_mut(i) {
+                out.push((head, to));
+            }
+            to
+        }
+        None => i,
+    };
+    let mut queue = vec![(start, first)];
+    let mut seen = std::collections::HashSet::new();
+    while let Some((counts, from)) = queue.pop() {
+        if !seen.insert(counts.clone()) {
+            continue;
+        }
+        for (g, group) in variant.groups.iter().enumerate() {
+            let Some(&mark) = counts.get(g).and_then(|&n| group.get(n)) else {
+                continue;
+            };
+            let mut next = counts.clone();
+            if let Some(n) = next.get_mut(g) {
+                *n += 1;
+            }
+            let to = node(edges, &next);
+            if let Some(out) = edges.get_mut(from) {
+                out.push((mark, to));
+            }
+            queue.push((next, to));
+        }
+    }
+}
+
 /// Each character with the non-starters after it.
-fn clusters(segment: &str) -> Vec<Vec<char>> {
+fn clusters_of(segment: &str) -> Vec<Vec<char>> {
     let mut out: Vec<Vec<char>> = Vec::new();
     for c in segment.chars() {
         match out.last_mut() {
@@ -159,27 +227,26 @@ fn clusters(segment: &str) -> Vec<Vec<char>> {
     out
 }
 
-/// The canonically equivalent spellings of a cluster: its decomposition with any marks that
-/// compose with the first character composed into it, the rest left in order.
-fn spellings(cluster: &[char]) -> Vec<Vec<char>> {
+/// A cluster's variants: its decomposition, with any marks that compose with the first
+/// character composed into it; `None` past the stream-safe limit.
+fn variants(cluster: &[char]) -> Option<Vec<Variant>> {
     let decomposed: Vec<char> = cluster.iter().copied().nfd().collect();
-    let Some((&first, marks)) = decomposed.split_first() else {
-        return Vec::new();
-    };
     let ccc = canonical_combining_class;
-    let mut out: Vec<Vec<char>> = Vec::new();
-    let mut heads = vec![(first, vec![false; marks.len()])];
+    if decomposed.iter().filter(|c| ccc(**c) != 0).count() > MAX_NON_STARTERS {
+        return None;
+    }
+    let (head, marks) = match decomposed.split_first() {
+        Some((&first, marks)) if ccc(first) == 0 => (Some(first), marks),
+        _ => (None, decomposed.as_slice()),
+    };
+    let mut out: Vec<(Option<char>, Vec<bool>)> = Vec::new();
+    let mut heads = vec![(head, vec![false; marks.len()])];
     while let Some((head, used)) = heads.pop() {
-        let rest = marks
-            .iter()
-            .zip(&used)
-            .filter(|(_, u)| !**u)
-            .map(|(m, _)| *m);
-        let spelling: Vec<char> = std::iter::once(head).chain(rest).collect();
-        if out.contains(&spelling) {
+        if out.iter().any(|(h, u)| *h == head && *u == used) {
             continue;
         }
-        out.push(spelling);
+        out.push((head, used.clone()));
+        let Some(head) = head else { continue };
         for (j, &mark) in marks.iter().enumerate() {
             // A mark moves past an earlier one only when both are non-starters of different classes.
             let blocked = marks
@@ -193,12 +260,36 @@ fn spellings(cluster: &[char]) -> Vec<Vec<char>> {
                     if let Some(u) = used.get_mut(j) {
                         *u = true;
                     }
-                    heads.push((composed, used));
+                    heads.push((Some(composed), used));
                 }
             }
         }
     }
-    out
+    let variants = out.into_iter().map(|(head, used)| {
+        let rest: Vec<char> = marks
+            .iter()
+            .zip(&used)
+            .filter(|(_, u)| !**u)
+            .map(|(m, _)| *m)
+            .collect();
+        let mut groups: Vec<Vec<char>> = Vec::new();
+        if rest.iter().any(|m| ccc(*m) == 0) {
+            groups.push(rest);
+        } else {
+            for m in rest {
+                match groups
+                    .iter_mut()
+                    .find(|g| g.first().is_some_and(|f| ccc(*f) == ccc(m)))
+                {
+                    Some(group) => group.push(m),
+                    None => groups.push(vec![m]),
+                }
+            }
+        }
+        groups.retain(|g| !g.is_empty());
+        Variant { head, groups }
+    });
+    Some(variants.collect())
 }
 
 /// `text` in its canonical caseless form (Unicode D145), composed so `?` takes a whole letter.
@@ -276,20 +367,64 @@ fn segments(text: &str) -> Vec<&str> {
     text.split('/').filter(|s| !s.is_empty()).collect()
 }
 
+/// Whether `pattern` matches all of `path`. With one globstar the recursion compares each pair
+/// of segments at most once; with more, a table over the pairs keeps that bound.
 fn match_segments(arm: Arm, pattern: &[Segment], path: &[Text]) -> bool {
+    if pattern
+        .iter()
+        .filter(|s| matches!(s, Segment::Globstar))
+        .count()
+        <= 1
+    {
+        return match_recursive(arm, pattern, path);
+    }
+    let n = path.len();
+    let mut next: Vec<bool> = (0..=n).map(|j| j == n).collect();
+    for segment in pattern.iter().rev() {
+        next = match segment {
+            Segment::Globstar => {
+                let mut any = false;
+                let mut here: Vec<bool> = next
+                    .iter()
+                    .rev()
+                    .map(|&m| {
+                        any |= m;
+                        any
+                    })
+                    .collect();
+                here.reverse();
+                here
+            }
+            Segment::Tokens(tokens) => (0..=n)
+                .map(|j| {
+                    next.get(j + 1) == Some(&true)
+                        && path
+                            .get(j)
+                            .is_some_and(|text| match_text(arm, tokens, text))
+                })
+                .collect(),
+        };
+    }
+    next.first() == Some(&true)
+}
+
+fn match_recursive(arm: Arm, pattern: &[Segment], path: &[Text]) -> bool {
     match pattern.split_first() {
         None => path.is_empty(),
         Some((Segment::Globstar, rest)) => {
-            let rest = skip_globstars(rest);
-            (0..=path.len()).any(|i| path.get(i..).is_some_and(|p| match_segments(arm, rest, p)))
+            (0..=path.len()).any(|i| path.get(i..).is_some_and(|p| match_recursive(arm, rest, p)))
         }
         Some((Segment::Tokens(tokens), rest)) => path.split_first().is_some_and(|(first, tail)| {
-            let here = match first {
-                Text::Chars(chars) => match_segment(arm, tokens, chars),
-                Text::Spellings(lattice) => match_lattice(arm, tokens, lattice),
-            };
-            here && match_segments(arm, rest, tail)
+            match_text(arm, tokens, first) && match_recursive(arm, rest, tail)
         }),
+    }
+}
+
+fn match_text(arm: Arm, tokens: &[Token], text: &Text) -> bool {
+    match text {
+        Text::Chars(chars) => match_segment(arm, tokens, chars),
+        Text::Spellings(lattice) => match_lattice(arm, tokens, lattice),
+        Text::Unbounded => true,
     }
 }
 
@@ -316,13 +451,6 @@ fn match_lattice(arm: Arm, pattern: &[Token], lattice: &Lattice) -> bool {
         }
     }
     seen.get(lattice.end * width + pattern.len()) == Some(&true)
-}
-
-fn skip_globstars(mut pattern: &[Segment]) -> &[Segment] {
-    while let Some((Segment::Globstar, rest)) = pattern.split_first() {
-        pattern = rest;
-    }
-    pattern
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -707,6 +835,46 @@ mod tests {
         assert!(folded("??/**", "\u{ac01}/y"));
         assert!(folded("\u{1100}*/**", "\u{ac01}/y"));
         assert!(!folded("????/**", "\u{ac01}/y"));
+    }
+
+    #[test]
+    fn marks_after_a_wildcard_match_in_any_equivalent_order() {
+        assert!(folded("x\u{301}*/**", "x\u{323}\u{301}/y"));
+        assert!(folded("\u{301}?\u{e9}/**", "\u{323}\u{301}\u{c9}/y"));
+        assert!(folded("a\u{301}\u{301}?/**", "a\u{301}\u{323}\u{301}/y"));
+        assert!(folded("a\u{301}?\u{301}/**", "a\u{301}\u{301}\u{323}/y"));
+        assert!(!folded("a\u{301}*/**", "a\u{300}\u{301}/y"));
+    }
+
+    #[test]
+    fn class_members_keep_their_spelling() {
+        assert!(matches("[e\u{301}]x/**", "ex/y"));
+        assert!(folded("[e\u{301}]x/**", "Ex/y"));
+        assert!(folded("[e\u{301}]x/**", "ex/y"));
+    }
+
+    #[test]
+    fn a_segment_past_the_stream_safe_limit_fails_closed() {
+        let path = format!("a{}/y", "\u{301}\u{323}".repeat(16));
+        assert!(folded("zzz/**", &path));
+        assert!(!folded("zzz/**", "a\u{301}\u{323}/y"));
+    }
+
+    #[test]
+    fn globstars_over_many_segments_stay_fast() {
+        for (pattern, segment) in [
+            ("**/*/**/*/**/x", "\u{e9}"),
+            ("**/?\u{323}/**/?\u{323}/**/?\u{323}/z", "\u{1eb9}\u{301}"),
+        ] {
+            let path = vec![segment; 1000].join("/");
+            let start = std::time::Instant::now();
+            assert!(!folded(pattern, &path));
+            assert!(!matches(pattern, &path));
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(1),
+                "{pattern}"
+            );
+        }
     }
 
     #[test]
