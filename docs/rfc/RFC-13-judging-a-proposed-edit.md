@@ -80,7 +80,7 @@ garita judge --git-dir <dir> --work-tree <dir> --root-id <dev>:<ino> --base <oid
 - **The query document.** The same request may come as agent-cli-kit RFC-7 §3's `judge` query
   document on stdin. Each pin comes once, as a document key or as a flag; given both ways, the
   call is `not-run`.
-- **`--person`** is the forge login of the person attached to the session, from the harness's own
+- **`--person`** (Phase 2; Phase 1 takes no person) is the forge login of the person attached to the session, from the harness's own
   configuration, read at session start and never from the repository. Without it, `ask` is
   `refuse` (RFC-12 open question 9). garita does not authenticate it: the harness's configuration
   lives outside the repository and is read-only to the session, and a login set there wrongly is
@@ -96,7 +96,7 @@ garita judge --git-dir <dir> --work-tree <dir> --root-id <dev>:<ino> --base <oid
   and decide nothing.
 
 `ask.whom` is the union of the groups every `ask` needs, and `ask.why` lists each source. A
-`refuse` lists every reason, not the first. Checks still run when a path's mode is `refuse`, so the
+`refuse` lists every reason, not the first. Checks still run when a path's `kind` is `refuse`, so the
 agent sees every problem at once; a path refused by RFC-12 rows 1 to 3 is passed to no check.
 
 **The top-level `verdict` governs every path in the call.** A harness acts on it alone, not on a
@@ -130,11 +130,12 @@ a file outside the call, counts against every path.
 - `status` is `pass` with exit 0 when the call ran to `allow`, `fail` with exit 1 when it ran to
   `ask` or `refuse` (as `garita policy` does; agent-cli-kit RFC-7 §5 leaves the word to the tool),
   and `not-run` with exit 2 when it could not: bad pins, no repository, or the 10 s ceiling (§3).
-  The example shows garita's `judge` key; RFC-7's top-level `verdict` sits beside it (§6).
+  The example is a sketch of garita's `judge` key; RFC-7's top-level `verdict`, with its `base`
+  and `person` echo and each cause's `<source>/` rule and `message`, sits beside it (§6).
 - The call's word is `allow`, `ask` or `refuse`. `whom` and `why` are empty unless it is `ask`;
   `reasons` is empty unless it is `refuse`. A path's own `kind` and `reason` are RFC-12's; its
   `verdict` is the strictest of its `kind` and its findings.
-- A path-mode `ask` (RFC-12 row 6) adds `{ "group": null, "source": "policy" }`: any person attached
+- A path whose `kind` is `ask` (RFC-12 row 6) adds `{ "group": null, "source": "policy" }`: any person attached
   to the session.
 - **`bound`** is what an answer covers. The harness binds an `allow` or a person's answer to each
   path and its sha256, and checks the bytes written after the write, as RFC-12 §4 says. Different
@@ -144,8 +145,8 @@ a file outside the call, counts against every path.
   the session. The harness copies the file from disk to a file outside the work tree, after RFC-12
   §4's link and hard-link checks on the path, and passes the copy as `--content`.
 - **Anything else is `refuse`**, for every path: a `not-run`, a word the client does not know, a
-  path missing from `paths`, or no answer within its ceiling. A harness acts on the call's word,
-  not on `status`.
+  path missing from `paths`, or no answer within its ceiling. A harness acts on the call's word, and
+  reads `not-run` as `refuse`.
 
 ### 2. Which checks run in session
 
@@ -290,7 +291,7 @@ native tool can take proposed content and a harness can read any judge's answer.
 implements them. agent-cli-kit RFC-7 fixes the request and verdict shapes, and where §1's example
 differs, RFC-7 wins: the verdict sits under a top-level `verdict` key, and the call's word is
 `verdict.kind`; in garita's `judge.paths`, a path's RFC-12 answer is its `kind` in place of
-`mode`, and its strictest word is its `verdict`, never stricter than the call's; and each reason carries
+`mode`, and its strictest word is garita's own `verdict`; and each reason carries a `<source>/`
 `rule`, `path` and `message`. garita's own keys beside them are its extended
 contract (RFC-1 §5).
 
