@@ -369,6 +369,16 @@ fn a_native_tool_that_describes_a_gate_on_this_contract_is_healthy() {
 }
 
 #[test]
+fn doctor_reads_a_native_tools_describe_once() {
+    let repo = healthy();
+    fake(&repo, "urzua", "1.0", 0, &native_report(false, "", 1));
+    repo.config("schema_version: 1\nchecks:\n  lint:\n    run: lint {files}\n    on: [commit, push]\n  a:\n    native: urzua\n  b:\n    native: urzua\n");
+    let report = doctor(&repo);
+    assert_eq!(report.status, RunStatus::Pass, "{report:#?}");
+    assert_eq!(repo.log("urzua").len(), 1, "{:?}", repo.log("urzua"));
+}
+
+#[test]
 fn a_missing_native_tool_is_tool_missing() {
     let repo = healthy();
     with_native(&repo, "commit");

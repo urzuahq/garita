@@ -215,6 +215,15 @@ pub fn head_commit(root: &Path) -> Result<Option<ObjectId>, GitError> {
 
 /// Files added, copied, modified or renamed in the index, by their new path.
 pub fn staged_files(root: &Path) -> Result<Vec<PathBuf>, GitError> {
+    staged(root, "--diff-filter=ACMR")
+}
+
+/// The paths the index deletes against HEAD.
+pub fn staged_deletions(root: &Path) -> Result<Vec<PathBuf>, GitError> {
+    staged(root, "--diff-filter=D")
+}
+
+fn staged(root: &Path, filter: &str) -> Result<Vec<PathBuf>, GitError> {
     run(
         root,
         [
@@ -225,7 +234,7 @@ pub fn staged_files(root: &Path) -> Result<Vec<PathBuf>, GitError> {
             "--no-renames",
             "--no-ext-diff",
             "--ignore-submodules=none",
-            "--diff-filter=ACMR",
+            filter,
         ],
     )
     .map(|b| paths(&b))

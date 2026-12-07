@@ -26,6 +26,8 @@ pub struct Resolved {
     pub base: Option<String>,
     /// The files came from `--files`, not from git.
     pub explicit: bool,
+    /// Files in the change that no longer exist in the working tree.
+    pub removed: Vec<String>,
     pub findings: Vec<Finding>,
 }
 
@@ -56,6 +58,7 @@ pub fn resolve(root: &Path, config: &Config, request: &Request) -> Result<Resolv
             files: explicit_files(files).map_err(scope_error(RunError::usage))?,
             base: None,
             explicit: true,
+            removed: Vec::new(),
             findings: Vec::new(),
         },
         None => from_git(root, kind, request.base.as_deref())
@@ -92,15 +95,28 @@ fn explicit_files(files: &[String]) -> Result<Vec<String>, String> {
 }
 
 fn from_git(root: &Path, kind: ScopeKind, base: Option<&str>) -> Result<Resolved, GitError> {
-    let resolved = |kind, files: Vec<PathBuf>, base| Resolved {
-        kind,
-        files: existing(root, files),
-        base,
-        explicit: false,
-        findings: Vec::new(),
+    let resolved = |kind, files: Vec<PathBuf>, base| {
+        let (present, removed) = existing(root, files);
+        Resolved {
+            kind,
+            files: present,
+            base,
+            explicit: false,
+            removed,
+            findings: Vec::new(),
+        }
     };
     match kind {
-        ScopeKind::Staged => Ok(resolved(kind, git::staged_files(root)?, None)),
+        ScopeKind::Staged => {
+            let mut r = resolved(kind, git::staged_files(root)?, None);
+            let deleted = git::staged_deletions(root)?;
+            r.removed.extend(
+                deleted
+                    .iter()
+                    .map(|f| f.to_string_lossy().replace('\\', "/")),
+            );
+            Ok(r)
+        }
         ScopeKind::All => Ok(resolved(kind, git::all_files(root)?, None)),
         ScopeKind::Changed | ScopeKind::Affected => match changed(root, base)? {
             Ok((files, base, note)) => {
@@ -218,13 +234,16 @@ fn equals_head(root: &Path, rev: &str) -> Result<bool, GitError> {
     Ok(head.is_some() && git::resolve_commit(root, rev)? == head)
 }
 
-/// Files present in the working tree; a staged or committed file deleted since is not checked.
-fn existing(root: &Path, files: Vec<PathBuf>) -> Vec<String> {
-    files
-        .into_iter()
-        .filter(|f| root.join(f).is_file())
-        .map(|f| f.to_string_lossy().replace('\\', "/"))
-        .collect()
+/// Files present in the working tree, and those deleted since they were staged or committed,
+/// which are not checked.
+fn existing(root: &Path, files: Vec<PathBuf>) -> (Vec<String>, Vec<String>) {
+    let (present, removed): (Vec<PathBuf>, Vec<PathBuf>) =
+        files.into_iter().partition(|f| root.join(f).is_file());
+    let text = |f: PathBuf| f.to_string_lossy().replace('\\', "/");
+    (
+        present.into_iter().map(text).collect(),
+        removed.into_iter().map(text).collect(),
+    )
 }
 
 fn partly_staged(path: &Path) -> Finding {

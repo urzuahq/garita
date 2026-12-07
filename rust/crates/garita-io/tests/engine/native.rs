@@ -368,3 +368,86 @@ fn a_real_urzua_runs_as_a_native_check() {
     );
     assert!(out.report.error.is_none(), "{:#?}", out.report);
 }
+
+#[test]
+fn a_report_that_blocks_at_exit_zero_fails_the_check() {
+    let repo = Repo::new();
+    let tool = fake(&repo, "urzua", "1.0", 0, &report(true, "", 1));
+    repo.config(&native_config(&tool, ""));
+    repo.commit_all("base");
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(out.exit_code(), 1, "{:#?}", out.report);
+    assert_eq!(check(&out.report, "records").status, CheckStatus::Fail);
+    assert_eq!(rules(&out.report, "records"), ["urzua/exit-mismatch"]);
+}
+
+#[test]
+fn a_not_run_report_at_exit_zero_is_not_run() {
+    let repo = Repo::new();
+    let not_run = r#"{"status":"not-run","error":"no config","error_kinds":["config"],
+        "next_action":null,"next_action_reason":null,"next_action_inputs":[]}"#;
+    let tool = fake(&repo, "urzua", "1.0", 0, not_run);
+    repo.config(&native_config(&tool, ""));
+    repo.commit_all("base");
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(out.exit_code(), 2);
+    assert_eq!(check(&out.report, "records").status, CheckStatus::NotRun);
+}
+
+#[test]
+fn a_report_naming_another_tool_is_unrecognized_output() {
+    let repo = Repo::new();
+    let other = report(false, "", 1).replacen('{', r#"{"tool":{"name":"other","version":"1"},"#, 1);
+    let tool = fake(&repo, "urzua", "1.0", 0, &other);
+    repo.config(&native_config(&tool, ""));
+    repo.commit_all("base");
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(out.exit_code(), 1);
+    assert_eq!(rules(&out.report, "records"), ["urzua/unrecognized-output"]);
+}
+
+#[test]
+fn paths_are_passed_relative_to_the_checks_cwd() {
+    let repo = Repo::new();
+    let tool = fake(&repo, "urzua", "1.0", 0, &report(false, "", 1));
+    repo.config(&native_config(
+        &tool,
+        "    cwd: docs\n    globs: [\"docs/**\", \"src/**\"]\n",
+    ));
+    repo.write("docs/keep", "k\n");
+    repo.commit_all("base");
+    repo.write("docs/adr/a.md", "a\n");
+    repo.write("src/b.md", "b\n");
+    repo.stage(&["docs/adr/a.md", "src/b.md"]);
+    let out = repo.run();
+    assert_eq!(out.exit_code(), 0, "{:#?}", out.report);
+    assert_eq!(calls(&repo, "urzua"), ["describe", "check adr/a.md"]);
+    assert_eq!(rules(&out.report, "records"), ["outside-root"]);
+}
+
+#[test]
+fn a_dash_led_path_reaches_the_tool_as_a_path() {
+    let repo = Repo::new();
+    let tool = fake(&repo, "urzua", "1.0", 0, &report(false, "", 1));
+    repo.config(&native_config(&tool, "    globs: [\"*.md\"]\n"));
+    repo.commit_all("base");
+    repo.write("-a.md", "a\n");
+    repo.stage(&["-a.md"]);
+    let out = repo.run();
+    assert_eq!(out.exit_code(), 0, "{:#?}", out.report);
+    assert_eq!(calls(&repo, "urzua"), ["describe", "check ./-a.md"]);
+}
+
+#[test]
+fn a_staged_deletion_its_globs_select_runs_the_tool_on_its_default() {
+    let repo = Repo::new();
+    let tool = fake(&repo, "urzua", "1.0", 0, &report(false, "", 1));
+    repo.config(&native_config(&tool, "    globs: [\"docs/**\"]\n"));
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("base");
+    repo.git(&["rm", "-q", "docs/a.md"]);
+    let out = repo.run();
+    assert_eq!(out.exit_code(), 0, "{:#?}", out.report);
+    assert_eq!(check(&out.report, "records").status, CheckStatus::Pass);
+    assert_eq!(calls(&repo, "urzua"), ["describe", "check"]);
+}

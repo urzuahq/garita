@@ -61,8 +61,9 @@ pub fn doctor(request: &Request) -> Verdict {
             message,
         ));
     }
+    let describes = native::Describes::default();
     for check in &config.checks {
-        findings.extend(check_findings(&root, check, path));
+        findings.extend(check_findings(&root, check, path, &describes));
     }
     match repository_findings(&root, config) {
         Ok(more) => findings.extend(more),
@@ -175,7 +176,12 @@ fn blocking_severity(check: &Check) -> Severity {
     }
 }
 
-fn check_findings(root: &Path, check: &Check, path: Option<&OsStr>) -> Vec<Finding> {
+fn check_findings(
+    root: &Path,
+    check: &Check,
+    path: Option<&OsStr>,
+    describes: &native::Describes,
+) -> Vec<Finding> {
     let name = &check.name;
     let severity = blocking_severity(check);
     let mut findings = Vec::new();
@@ -226,7 +232,7 @@ fn check_findings(root: &Path, check: &Check, path: Option<&OsStr>) -> Vec<Findi
         }
         CheckForm::Builtin { .. } => {}
         CheckForm::Native { tool } => {
-            if let Some((rule, message)) = native_finding(root, tool, &base, path) {
+            if let Some((rule, message)) = native_finding(root, tool, &base, path, describes) {
                 push(rule, message);
             }
         }
@@ -241,6 +247,7 @@ fn native_finding(
     tool: &str,
     base: &Path,
     path: Option<&OsStr>,
+    describes: &native::Describes,
 ) -> Option<(&'static str, String)> {
     let program = match lookup(tool, base, path) {
         Lookup::Found(at) => at,
@@ -256,7 +263,9 @@ fn native_finding(
             return Some(("doctor/tool-missing", message));
         }
     };
-    let refusal = native::describe(&program.to_string_lossy(), root, DESCRIBE_TIMEOUT).err()?;
+    let refusal = describes
+        .get(&program.to_string_lossy(), root, DESCRIBE_TIMEOUT)
+        .err()?;
     let rule = if refusal.incompatible {
         "doctor/contract-version"
     } else {

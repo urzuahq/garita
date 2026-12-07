@@ -9,9 +9,10 @@ use std::time::Duration;
 use garita_core::adapter::{Outcome as Parsed, ParseContext, Parser, ToolOutput};
 use garita_core::config::{Check, Config};
 use garita_core::native::{self, Description, Input, Reader, SCOPE_BASE_REF, SCOPE_PATHS};
-use garita_core::report::{RunError, ScopeKind, Trigger};
+use garita_core::report::{RunError, ScopeKind, Severity, Trigger};
 
 use super::exec::NULL_DEVICE;
+use super::finding::{finding, plural};
 use super::plan::{self, ARG_LIMIT, Plan, Planned, Unit};
 use super::scope::Resolved;
 use crate::process::{self, Invocation, Outcome};
@@ -153,17 +154,35 @@ pub fn plan<'a>(
         Ok(command) => command,
         Err(e) => return not_run(RunError::environment(e)),
     };
+    let mut findings = Vec::new();
     let whole = scope.kind == ScopeKind::All && !scope.explicit;
     let files = plan::inputs(check, &scope.files);
     let input = match (&scope.base, scope.explicit) {
         _ if whole => Input::Default,
         (Some(base), false) if command.accepts(SCOPE_BASE_REF) => Input::Base(base.clone()),
+        // A deleted record leaves no path to pass, and its referrers still need checking.
+        _ if !plan::inputs(check, &scope.removed).is_empty() => Input::Default,
         _ if !check.globs.is_empty() && command.accepts(SCOPE_PATHS) => {
-            if files.is_empty() {
-                let message = "no file in scope matches this check, so it did not run";
-                return plan::no_input(check, files, Vec::new(), message);
+            let (inside, dropped) = within(&cwd, &files);
+            if dropped > 0 {
+                let message = format!(
+                    "{} in scope {} outside `{cwd}`, where this check runs, so it does not see {}",
+                    plural(dropped, "file"),
+                    if dropped == 1 { "lies" } else { "lie" },
+                    if dropped == 1 { "it" } else { "them" },
+                );
+                findings.push(finding(
+                    &check.name,
+                    Severity::Info,
+                    "outside-root",
+                    message,
+                ));
             }
-            Input::Paths(files.clone())
+            if inside.is_empty() {
+                let message = "no file in scope matches this check, so it did not run";
+                return plan::no_input(check, files, findings, message);
+            }
+            Input::Paths(inside)
         }
         _ => Input::Default,
     };
@@ -188,8 +207,10 @@ pub fn plan<'a>(
             files: 0,
         }],
     };
-    let given =
-        matches!(input, Input::Paths(_)).then(|| u64::try_from(files.len()).unwrap_or(u64::MAX));
+    let given = match &input {
+        Input::Paths(paths) => Some(u64::try_from(paths.len()).unwrap_or(u64::MAX)),
+        _ => None,
+    };
     Planned::Run(Plan {
         check,
         config,
@@ -200,13 +221,28 @@ pub fn plan<'a>(
         units,
         files,
         given,
-        findings: Vec::new(),
+        findings,
         timeout: config.timeout(check, trigger),
         trigger,
         required,
         turbo: false,
         env: Vec::new(),
     })
+}
+
+/// The files under `cwd`, relative to it, since a tool resolves a path from where it runs;
+/// and how many lie elsewhere.
+fn within(cwd: &str, files: &[String]) -> (Vec<String>, usize) {
+    if cwd.is_empty() {
+        return (files.to_vec(), 0);
+    }
+    let prefix = format!("{cwd}/");
+    let inside: Vec<String> = files
+        .iter()
+        .filter_map(|f| f.strip_prefix(&prefix).map(str::to_string))
+        .collect();
+    let dropped = files.len() - inside.len();
+    (inside, dropped)
 }
 
 /// The directory a check runs in.

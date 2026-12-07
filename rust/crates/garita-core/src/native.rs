@@ -188,9 +188,10 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// Reads the gate report: exit 2 is not-run, 0 and 1 must agree with `blocking`, and
-    /// anything else, or a report that cannot be read, is treated as RFC-2 §3 treats output an
-    /// adapter cannot read.
+    /// Reads the gate report: exit 2 or a `not-run` status is not-run, a report that blocks
+    /// blocks whatever the exit code, a report naming another tool is unrecognized, and
+    /// anything else that cannot be read is treated as RFC-2 §3 treats output an adapter cannot
+    /// read.
     pub fn parse(&self, output: &ToolOutput<'_>, _context: &ParseContext<'_>) -> Parsed {
         let tool = self.tool.as_str();
         let Some(exit) = output.exit_code else {
@@ -198,8 +199,16 @@ impl Reader {
         };
         let report = serde_json::from_str::<Value>(output.stdout.trim()).ok();
         let report = report.as_ref().and_then(Value::as_object);
-        if exit == 2 {
+        let status = report.and_then(|r| r.get("status")).and_then(Value::as_str);
+        if exit == 2 || (matches!(exit, 0 | 1) && status == Some("not-run")) {
             return not_run(tool, report);
+        }
+        let named = report
+            .and_then(|r| r.get("tool"))
+            .and_then(|t| t.get("name"))
+            .and_then(Value::as_str);
+        if named.is_some_and(|name| name != tool) {
+            return Parsed::unrecognized(tool, exit, output);
         }
         let read = match (exit, report) {
             (0 | 1, Some(report)) => gate_report(tool, report, exit == 1),
@@ -250,21 +259,45 @@ fn not_run(tool: &str, report: Option<&Map<String, Value>>) -> Parsed {
 }
 
 fn gate_report(tool: &str, report: &Map<String, Value>, failed: bool) -> Result<Parsed, String> {
-    match report.get("status").and_then(Value::as_str) {
-        None => return Err("`status` is missing or not a string".to_string()),
-        Some("not-run") => return Err("`status` is `not-run` without exit code 2".to_string()),
-        Some(_) => {}
+    if report.get("status").and_then(Value::as_str).is_none() {
+        return Err("`status` is missing or not a string".to_string());
     }
     let blocking = report
         .get("blocking")
         .and_then(Value::as_bool)
         .ok_or("`blocking` is missing or not a boolean")?;
-    if blocking != failed {
-        return Err(format!(
-            "`blocking` is {blocking} but the exit code is {}",
-            u8::from(failed)
-        ));
+    if blocking && !failed {
+        return Ok(blocking_at_zero(tool, report));
     }
+    if failed && !blocking {
+        return Err("`blocking` is false but the exit code is 1".to_string());
+    }
+    judged(tool, report, blocking)
+}
+
+/// A report that says it blocks blocks, whatever its exit code says (RFC-2 §3).
+fn blocking_at_zero(tool: &str, report: &Map<String, Value>) -> Parsed {
+    let mismatch = ToolFinding {
+        severity: Severity::Error,
+        rule: format!("{tool}/exit-mismatch"),
+        file: None,
+        line: None,
+        column: None,
+        message: format!("{tool} reported `blocking: true` but exited 0"),
+        fix: None,
+    };
+    let mut parsed = judged(tool, report, true).unwrap_or_else(|_| Parsed {
+        outcome: Outcome::Findings,
+        findings: Vec::new(),
+        examined: Examined::new(),
+        notable: Vec::new(),
+    });
+    parsed.outcome = Outcome::Findings;
+    parsed.findings.push(mismatch);
+    parsed
+}
+
+fn judged(tool: &str, report: &Map<String, Value>, blocking: bool) -> Result<Parsed, String> {
     let examined = examined(report.get("examined"))?;
     let findings = report
         .get("findings")

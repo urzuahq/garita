@@ -209,8 +209,6 @@ fn an_unreadable_report_is_a_crash_at_exit_zero_and_an_error_otherwise() {
     let unreadable = [
         "not json".to_string(),
         r#"{"status":"ok"}"#.to_string(),
-        report("ok", true, "", r#"{"files":1}"#),
-        report("not-run", false, "", r#"{"files":1}"#),
         report(
             "ok",
             false,
@@ -242,4 +240,65 @@ fn an_unreadable_report_is_a_crash_at_exit_zero_and_an_error_otherwise() {
         assert_eq!(parsed.findings[0].rule, "urzua/unrecognized-output");
         assert_eq!(parsed.findings[0].severity, Severity::Error);
     }
+}
+
+#[test]
+fn a_report_that_blocks_at_exit_zero_still_blocks() {
+    let f = r#"{"rule":"r","severity":"warning","message":"m"}"#;
+    let parsed = parse(
+        &report("findings-present", true, f, r#"{"files":1}"#),
+        Some(0),
+    );
+    assert_eq!(parsed.outcome, Outcome::Findings);
+    let rules: Vec<(&str, Severity)> = parsed
+        .findings
+        .iter()
+        .map(|f| (f.rule.as_str(), f.severity))
+        .collect();
+    assert_eq!(
+        rules,
+        [
+            ("urzua/r", Severity::Warning),
+            ("urzua/exit-mismatch", Severity::Error)
+        ]
+    );
+    let partial = r#"{"status":"findings-present","blocking":true}"#;
+    let parsed = parse(partial, Some(0));
+    assert_eq!(parsed.findings[0].rule, "urzua/exit-mismatch");
+    assert_eq!(parsed.findings[0].severity, Severity::Error);
+}
+
+#[test]
+fn a_not_run_report_is_not_run_whatever_the_exit_code() {
+    let out = r#"{"status":"not-run","error":"no config","error_kinds":["config"]}"#;
+    for exit in [0, 1] {
+        let Outcome::NotRun { reason } = parse(out, Some(exit)).outcome else {
+            panic!("exit {exit} not not-run");
+        };
+        assert_eq!(reason.message, "urzua could not run: no config");
+        assert_eq!(reason.kinds, [ErrorKind::Config]);
+    }
+}
+
+#[test]
+fn a_report_from_another_tool_is_unrecognized() {
+    let out = report("ok", false, "", r#"{"files":1}"#).replacen(
+        '{',
+        r#"{"tool":{"name":"other","version":"1"},"#,
+        1,
+    );
+    for exit in [0, 1] {
+        let parsed = parse(&out, Some(exit));
+        assert_eq!(
+            parsed.findings[0].rule, "urzua/unrecognized-output",
+            "{exit}"
+        );
+        assert_eq!(parsed.findings[0].severity, Severity::Error);
+    }
+    let same = report("ok", false, "", r#"{"files":1}"#).replacen(
+        '{',
+        r#"{"tool":{"name":"urzua","version":"1"},"#,
+        1,
+    );
+    assert_eq!(parse(&same, Some(0)).outcome, Outcome::Clean);
 }

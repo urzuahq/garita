@@ -382,6 +382,7 @@ mod tests {
             files: Vec::new(),
             base: None,
             explicit: true,
+            removed: Vec::new(),
             findings: Vec::new(),
         }
     }
