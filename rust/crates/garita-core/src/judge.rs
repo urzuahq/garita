@@ -87,8 +87,11 @@ impl SessionCheck {
 
 /// An exact match, or one with pattern and path both folded, so a path a case-insensitive file
 /// system treats as the same is still matched. Only ever used to widen a match, never an exclude.
+/// The ASCII fold keeps the length a `?` or class needs where the Unicode fold changes it.
 pub fn matches_folded(pattern: &str, path: &str) -> bool {
-    glob::matches(pattern, path) || glob::matches(&fold(pattern), &fold(path))
+    glob::matches(pattern, path)
+        || glob::matches(&pattern.to_ascii_lowercase(), &path.to_ascii_lowercase())
+        || glob::matches(&fold(pattern), &fold(path))
 }
 
 /// Simple case folding (upper then lower, so `ſ` is `s` and the Kelvin sign `k`), with the code

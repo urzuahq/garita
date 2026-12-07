@@ -162,6 +162,13 @@ fn unicode_case_and_hfs_ignored_code_points_fold_into_a_checks_globs() {
 }
 
 #[test]
+fn a_unicode_fold_that_changes_the_length_never_loses_an_ascii_case_match() {
+    let check = urzua("[\"docs/adr/?.md\"]");
+    assert!(check.owns("docs/ADR/\u{df}.md"));
+    assert!(matches_folded("A?", "a\u{130}"));
+}
+
+#[test]
 fn rfc_13_s2_urzuas_silence_outside_its_records_is_a_pass_when_it_has_no_globs() {
     let c = config("  records:\n    native: urzua\n");
     let check = combine(Some(&c), None).remove(0);
