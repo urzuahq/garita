@@ -384,7 +384,7 @@ fn released(runner: &Keeping) {
 
 #[test]
 fn the_calls_private_git_directory_is_gone_when_urzua_times_out_or_outlives_the_ceiling() {
-    let config = CONFIG.replace("    globs:", "    session: { timeout: 200ms }\n    globs:");
+    let config = CONFIG.replace("    globs:", "    session: { timeout: 1s }\n    globs:");
     let f = Fixture::with_files(&config, &[(".urzua/config.yaml", URZUA_CONFIG)]);
     let fake = Fake::new(&f);
     fake.mode("sleep");
@@ -398,12 +398,61 @@ fn the_calls_private_git_directory_is_gone_when_urzua_times_out_or_outlives_the_
     fake.mode("sleep");
     let runner = keeping(&fake);
     let mut request = f.request(&[("docs/adr/ADR-1.md", b"x")]);
-    request.timeout = Duration::from_millis(300);
+    request.timeout = Duration::from_millis(1500);
     assert_eq!(
         engine::judge_with(&request, runner.clone()).status,
         RunStatus::NotRun
     );
     released(&runner);
+}
+
+/// A runner caught mid-read when the call answers: it holds the call's objects past the end.
+#[derive(Default)]
+struct Holding {
+    held: Mutex<Vec<(garita_core::ObjectId, Arc<garita_io::git::Objects>, PathBuf)>>,
+}
+
+impl SessionRunner for Holding {
+    fn run(&self, job: &SessionJob) -> Raw {
+        if let Some(objects) = job.files.held() {
+            let dir = objects.dir().to_path_buf();
+            self.held
+                .lock()
+                .unwrap()
+                .push((job.commit.clone(), objects, dir));
+        }
+        std::thread::sleep(Duration::from_secs(4));
+        Raw::TimedOut
+    }
+}
+
+#[test]
+fn the_calls_private_git_directory_is_removed_even_while_a_reader_still_holds_it() {
+    let timed_out = CONFIG.replace("    globs:", "    session: { timeout: 1s }\n    globs:");
+    for (config, ceiling) in [(CONFIG.to_string(), true), (timed_out, false)] {
+        let f = Fixture::with_files(&config, &[(".urzua/config.yaml", URZUA_CONFIG)]);
+        let runner = Arc::new(Holding::default());
+        let mut request = f.request(&[("docs/adr/ADR-1.md", b"x")]);
+        if ceiling {
+            request.timeout = Duration::from_millis(1500);
+        }
+        let report = engine::judge_with(&request, runner.clone());
+        assert_eq!(report.status == RunStatus::NotRun, ceiling);
+        let held = runner.held.lock().unwrap();
+        assert!(!held.is_empty());
+        for (commit, objects, dir) in held.iter() {
+            assert!(!dir.exists(), "{} outlived the call", dir.display());
+            let read = objects.bytes(
+                commit,
+                ".urzua/config.yaml",
+                Instant::now() + Duration::from_secs(1),
+            );
+            assert!(
+                read.is_err(),
+                "a reader still in flight reads nothing: {read:?}"
+            );
+        }
+    }
 }
 
 #[test]

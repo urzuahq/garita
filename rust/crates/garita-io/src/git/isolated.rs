@@ -252,6 +252,22 @@ impl Objects {
         Ok(made)
     }
 
+    /// The private git directory.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Removes the private git directory whoever still holds these objects; a read after it
+    /// fails. A git process still reading may leave an entry behind, so it is tried again.
+    pub fn remove(&self) {
+        for _ in 0..3 {
+            match fs::remove_dir_all(&self.dir) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {}
+                _ => return,
+            }
+        }
+    }
+
     fn command(&self) -> Command {
         let mut cmd = command(&self.dir);
         for name in CLEARED.iter().chain(&["GIT_WORK_TREE", "GIT_INDEX_FILE"]) {
@@ -521,6 +537,6 @@ impl Drop for Batch {
 
 impl Drop for Objects {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
+        self.remove();
     }
 }

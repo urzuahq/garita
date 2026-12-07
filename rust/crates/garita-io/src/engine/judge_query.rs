@@ -67,6 +67,12 @@ impl fmt::Debug for CommitFiles {
 }
 
 impl CommitFiles {
+    /// The objects, while the call that owns them has not answered.
+    #[doc(hidden)]
+    pub fn held(&self) -> Option<Arc<Objects>> {
+        self.0.upgrade()
+    }
+
     /// The bytes of the file at `path` in `commit`; `None` when there is none.
     pub fn bytes(
         &self,
@@ -219,6 +225,7 @@ fn answer(
         timeout: request.timeout,
     };
     let (policy, _, read) = policy::answer(&policy_request, deadline)?;
+    let _removed = Removed(read.objects.clone());
     let tip: ObjectId = request
         .base
         .parse()
@@ -319,6 +326,18 @@ fn answer(
         paths,
     };
     Ok(judge::into_report(verdict, detail, entries, findings))
+}
+
+/// Removes the call's private git directory when the call ends, on every path out of it,
+/// though a runner thread left behind still holds the objects.
+struct Removed(Option<Arc<Objects>>);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        if let Some(objects) = &self.0 {
+            objects.remove();
+        }
+    }
 }
 
 /// The session checks from the config at the merge base and the tip, or why they cannot be read.
