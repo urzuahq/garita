@@ -441,3 +441,37 @@ fn a_gitlink_bump_hidden_by_gitmodules_ignore_all_leaves_the_class_unmet() {
     ));
     assert_not_counted(&repo, &repo.run_at(Trigger::Ci).report);
 }
+
+#[test]
+fn a_required_native_check_with_no_input_in_its_cwd_meets_an_enforced_class() {
+    use crate::native::{fake, native_config, paths_only, report};
+    let repo = Repo::new();
+    fake(&repo, "urzua", "1.0", 0, &report(false, "", 1));
+    paths_only(&repo, "urzua");
+    let tool = repo.base().join("bin/urzua").to_string_lossy().into_owned();
+    let body = native_config(
+        &tool,
+        "    cwd: docs\n    globs: ['docs/**']\n    on: [ci]\n",
+    );
+    let checks = body.split_once("checks:\n").unwrap().1.to_string();
+    repo.config(&config(ENFORCED, &checks));
+    repo.write("src/a.rs", "a\n");
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("src/a.rs", "edited\n");
+    repo.commit_all("head");
+    let report = repo.run_at(Trigger::Ci).report;
+    assert_eq!(
+        check(&report, "records").status,
+        CheckStatus::Skipped,
+        "{report:#?}"
+    );
+    let risk = risk(&report);
+    assert_eq!(
+        required(&risk, "records").met_by,
+        Some(MetBy::NoInput),
+        "{risk:#?}"
+    );
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+}

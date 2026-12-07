@@ -215,6 +215,15 @@ pub fn head_commit(root: &Path) -> Result<Option<ObjectId>, GitError> {
 
 /// Files added, copied, modified or renamed in the index, by their new path.
 pub fn staged_files(root: &Path) -> Result<Vec<PathBuf>, GitError> {
+    staged(root, "--diff-filter=ACMR")
+}
+
+/// The paths the index deletes against HEAD.
+pub fn staged_deletions(root: &Path) -> Result<Vec<PathBuf>, GitError> {
+    staged(root, "--diff-filter=D")
+}
+
+fn staged(root: &Path, filter: &str) -> Result<Vec<PathBuf>, GitError> {
     run(
         root,
         [
@@ -225,7 +234,7 @@ pub fn staged_files(root: &Path) -> Result<Vec<PathBuf>, GitError> {
             "--no-renames",
             "--no-ext-diff",
             "--ignore-submodules=none",
-            "--diff-filter=ACMR",
+            filter,
         ],
     )
     .map(|b| paths(&b))
@@ -259,6 +268,15 @@ pub fn changed_files(root: &Path, base: &str) -> Result<Vec<PathBuf>, GitError> 
 
 /// Files that HEAD adds, copies, modifies or renames since `merge_base`.
 pub fn files_since(root: &Path, merge_base: &ObjectId) -> Result<Vec<PathBuf>, GitError> {
+    diff_since(root, merge_base, "--diff-filter=ACMR")
+}
+
+/// Files that HEAD deletes since `merge_base`.
+pub fn deleted_since(root: &Path, merge_base: &ObjectId) -> Result<Vec<PathBuf>, GitError> {
+    diff_since(root, merge_base, "--diff-filter=D")
+}
+
+fn diff_since(root: &Path, merge_base: &ObjectId, filter: &str) -> Result<Vec<PathBuf>, GitError> {
     run(
         root,
         [
@@ -268,7 +286,7 @@ pub fn files_since(root: &Path, merge_base: &ObjectId) -> Result<Vec<PathBuf>, G
             "--no-renames",
             "--no-ext-diff",
             "--ignore-submodules=none",
-            "--diff-filter=ACMR",
+            filter,
             merge_base.as_str(),
             "HEAD",
             "--",

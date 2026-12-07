@@ -364,7 +364,7 @@ fn a_required_check_skipped_by_a_stage_has_not_passed() {
 }
 
 #[test]
-fn an_unsupported_check_in_a_blocked_stage_is_skipped() {
+fn a_native_check_in_a_blocked_stage_is_skipped_without_running_its_tool() {
     let repo = Repo::new();
     staged(
         &repo,

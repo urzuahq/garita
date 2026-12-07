@@ -15,7 +15,7 @@ use crate::process::{self, Invocation, Outcome};
 use crate::receipts;
 
 /// Where output goes when not even a scratch file can hold it; the verdict does not depend on it.
-const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+pub(super) const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const TAIL_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Clone)]

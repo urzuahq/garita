@@ -1099,6 +1099,8 @@ impl Walker {
             (["native"], Some(native)) => {
                 let note = "a native check reads the tool's report itself";
                 self.forbid(f, path, &["parser"], note);
+                let note = "a native check is one run of the tool's gate command";
+                self.forbid(f, path, &["via", "partition"], note);
                 self.forbid(f, path, WEAKENING_KEYS, NOT_WEAKENING);
                 self.forbid(f, path, REGENERATED_KEYS, NOT_REGENERATED);
                 let tool = self.string(native, &join(path, "native"))?;
