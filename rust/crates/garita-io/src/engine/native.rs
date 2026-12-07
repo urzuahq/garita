@@ -1,0 +1,215 @@
+//! Native checks (RFC-2 §6): the tool's `describe`, read once per run and version-checked, and
+//! its gate command planned with the scope passed as agent-cli-kit RFC-3 §6 says.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use garita_core::adapter::{Outcome as Parsed, ParseContext, Parser, ToolOutput};
+use garita_core::config::{Check, Config};
+use garita_core::native::{self, Description, Input, Reader, SCOPE_BASE_REF, SCOPE_PATHS};
+use garita_core::report::{RunError, ScopeKind, Trigger};
+
+use super::exec::NULL_DEVICE;
+use super::plan::{self, ARG_LIMIT, Plan, Planned, Unit};
+use super::scope::Resolved;
+use crate::process::{self, Invocation, Outcome};
+
+/// Why a native tool cannot be run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub error: RunError,
+    /// The tool speaks a different major of the contract; `error` names both versions.
+    pub incompatible: bool,
+}
+
+impl Refusal {
+    fn environment(message: String) -> Self {
+        Self {
+            error: RunError::environment(message),
+            incompatible: false,
+        }
+    }
+}
+
+/// The program a `native:` value names: a name is looked up on `PATH`, a path is taken from
+/// the check's working directory.
+pub fn program(tool: &str, cwd: &Path) -> String {
+    if tool.contains('/') && !Path::new(tool).is_absolute() {
+        cwd.join(tool).to_string_lossy().into_owned()
+    } else {
+        tool.to_string()
+    }
+}
+
+/// Runs `<program> describe` in `root` and reads it: a tool that cannot start, is killed,
+/// could not run, prints something that is not a describe, speaks another major of the
+/// contract or has no gate command is refused.
+pub fn describe(program: &str, root: &Path, timeout: Duration) -> Result<Description, Refusal> {
+    let argv = vec![program.to_string(), "describe".to_string()];
+    let mut invocation = Invocation::new(argv, root, timeout, Path::new(NULL_DEVICE));
+    invocation.root = Some(root.to_path_buf());
+    let finished = match process::run(&invocation) {
+        Err(e) => return Err(Refusal::environment(e.to_string())),
+        Ok(Outcome::CouldNotStart { reason }) => return Err(Refusal::environment(reason)),
+        Ok(Outcome::Ran(finished)) => finished,
+    };
+    let shown = format!("`{program} describe`");
+    let exit = match (finished.exit_code, finished.timed_out) {
+        (_, true) => {
+            return Err(Refusal::environment(format!(
+                "{shown} did not finish within {}s and was killed",
+                timeout.as_secs_f64()
+            )));
+        }
+        (None, false) => {
+            return Err(Refusal::environment(format!(
+                "{shown} was killed before it finished"
+            )));
+        }
+        (Some(code), false) => code,
+    };
+    if exit == 2 {
+        let output = ToolOutput {
+            stdout: &finished.stdout,
+            stderr: &finished.stderr,
+            exit_code: Some(2),
+        };
+        let reader = Reader {
+            tool: program.to_string(),
+            kind: None,
+        };
+        if let Parsed::NotRun { reason } = reader.parse(&output, &ParseContext::default()).outcome {
+            return Err(Refusal {
+                error: reason,
+                incompatible: false,
+            });
+        }
+    }
+    let unreadable = |why: String| {
+        Refusal::environment(format!(
+            "{shown} gave no describe garita can read (agent-cli-kit RFC-1 §3), as a tool \
+             older than the agent CLI contract would not: {why}"
+        ))
+    };
+    if exit != 0 {
+        return Err(unreadable(format!("it exited with code {exit}")));
+    }
+    let description = native::read_describe(&finished.stdout).map_err(unreadable)?;
+    description.compatible().map_err(|message| Refusal {
+        error: RunError::environment(message),
+        incompatible: true,
+    })?;
+    description.gate().map_err(Refusal::environment)?;
+    Ok(description)
+}
+
+/// Each program's `describe`, read at most once per run.
+#[derive(Debug, Default)]
+pub struct Describes(Mutex<BTreeMap<String, Result<Description, Refusal>>>);
+
+impl Describes {
+    pub fn get(
+        &self,
+        program: &str,
+        root: &Path,
+        timeout: Duration,
+    ) -> Result<Description, Refusal> {
+        let mut seen = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        seen.entry(program.to_string())
+            .or_insert_with(|| describe(program, root, timeout))
+            .clone()
+    }
+}
+
+/// One run of the tool's gate command: the run's base ref when the command takes one, else
+/// the files the check's globs select when it takes paths, else the tool's own default.
+#[allow(clippy::too_many_arguments)]
+pub fn plan<'a>(
+    root: &Path,
+    config: &'a Config,
+    trigger: Trigger,
+    check: &'a Check,
+    scope: &Resolved,
+    required: bool,
+    program: &str,
+    description: &Description,
+) -> Planned<'a> {
+    let not_run = |reason: RunError| Planned::NotRun {
+        check,
+        reason: reason.with_message(format!("checks.{}: {}", check.name, reason.message)),
+    };
+    let cwd = check.cwd.clone().unwrap_or_default();
+    if !root.join(&cwd).is_dir() {
+        return not_run(RunError::config(format!(
+            "the directory `{cwd}` given as `cwd` does not exist"
+        )));
+    }
+    let command = match description.gate() {
+        Ok(command) => command,
+        Err(e) => return not_run(RunError::environment(e)),
+    };
+    let whole = scope.kind == ScopeKind::All && !scope.explicit;
+    let files = plan::inputs(check, &scope.files);
+    let input = match (&scope.base, scope.explicit) {
+        _ if whole => Input::Default,
+        (Some(base), false) if command.accepts(SCOPE_BASE_REF) => Input::Base(base.clone()),
+        _ if !check.globs.is_empty() && command.accepts(SCOPE_PATHS) => {
+            if files.is_empty() {
+                let message = "no file in scope matches this check, so it did not run";
+                return plan::no_input(check, files, Vec::new(), message);
+            }
+            Input::Paths(files.clone())
+        }
+        _ => Input::Default,
+    };
+    let units: Vec<Unit> = match &input {
+        Input::Paths(paths) => {
+            let fixed = native::argv(program, command, &Input::Default)
+                .iter()
+                .map(|a| a.len() + 1)
+                .sum();
+            plan::batches(paths, fixed, ARG_LIMIT)
+                .into_iter()
+                .map(|batch| Unit {
+                    files: u64::try_from(batch.len()).unwrap_or(u64::MAX),
+                    argv: native::argv(program, command, &Input::Paths(batch)),
+                    cwd: cwd.clone(),
+                })
+                .collect()
+        }
+        other => vec![Unit {
+            argv: native::argv(program, command, other),
+            cwd: cwd.clone(),
+            files: 0,
+        }],
+    };
+    let given =
+        matches!(input, Input::Paths(_)).then(|| u64::try_from(files.len()).unwrap_or(u64::MAX));
+    Planned::Run(Plan {
+        check,
+        config,
+        parser: Parser::Native(Reader {
+            tool: description.name.clone(),
+            kind: command.kind,
+        }),
+        units,
+        files,
+        given,
+        findings: Vec::new(),
+        timeout: config.timeout(check, trigger),
+        trigger,
+        required,
+        turbo: false,
+        env: Vec::new(),
+    })
+}
+
+/// The directory a check runs in.
+pub fn check_dir(root: &Path, check: &Check) -> PathBuf {
+    root.join(check.cwd.as_deref().unwrap_or_default())
+}

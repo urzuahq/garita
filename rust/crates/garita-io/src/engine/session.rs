@@ -15,8 +15,9 @@ use garita_core::report::{
 use super::builtin;
 use super::checks::{self, Checks, Owned};
 use super::exec;
-use super::finding::{run_finding, seconds};
+use super::finding::{finding, run_finding, seconds};
 use super::judge::{self, CheckResult, Record};
+use super::native::{self, Describes};
 use super::plan::{self, Planned};
 use super::record::{self, RunFacts};
 use super::regenerate;
@@ -86,6 +87,8 @@ struct Session<'a> {
     requires_none: bool,
     /// `core.autocrlf` read before any check ran, which `clean-tree` honours.
     autocrlf: Result<Option<String>, String>,
+    /// Each native tool's `describe`, read once per run (RFC-2 §6).
+    describes: Describes,
 }
 
 impl<'a> Session<'a> {
@@ -127,6 +130,7 @@ impl<'a> Session<'a> {
             tip: None,
             touched: Vec::new(),
             requires_none: false,
+            describes: Describes::default(),
         })
     }
 
@@ -244,7 +248,6 @@ impl<'a> Session<'a> {
                         };
                         *slot = match pick {
                             Pick::Run(owned) => Some(self.stage_skip(owned.check, stop)),
-                            Pick::NotRun { check, .. } => Some(self.stage_skip(check, stop)),
                             other => match self.prepare(other, scope) {
                                 Prepared::Done(result) => Some(*result),
                                 Prepared::Plan(_)
@@ -474,14 +477,23 @@ impl<'a> Session<'a> {
             Pick::Run(owned) => {
                 let required = self.requires(owned.check);
                 let trigger = self.request.trigger;
-                match plan::plan(
-                    &self.root,
-                    owned.config,
-                    trigger,
-                    owned.check,
-                    scope,
-                    required,
-                ) {
+                let planned = match &owned.check.form {
+                    CheckForm::Native { tool } => {
+                        match self.native_plan(*owned, tool, scope, required) {
+                            Ok(planned) => planned,
+                            Err(result) => return Prepared::Done(result),
+                        }
+                    }
+                    _ => plan::plan(
+                        &self.root,
+                        owned.config,
+                        trigger,
+                        owned.check,
+                        scope,
+                        required,
+                    ),
+                };
+                match planned {
                     Planned::Run(plan) => Prepared::Plan(plan),
                     Planned::Skip {
                         check,
@@ -504,14 +516,52 @@ impl<'a> Session<'a> {
                 None,
                 Vec::new(),
             )),
-            Pick::NotRun { check, reason } => Prepared::Done(unrun(
-                check,
-                CheckStatus::NotRun,
-                Vec::new(),
-                Some(reason.clone()),
-                Vec::new(),
-            )),
             Pick::Unknown(_) => Prepared::Nothing,
+        }
+    }
+
+    /// A native check's plan, from its tool's `describe`; a tool garita cannot read is not-run,
+    /// with a `contract-version` finding when it speaks another major of the contract.
+    fn native_plan<'p>(
+        &'p self,
+        owned: Owned<'p>,
+        tool: &str,
+        scope: &Resolved,
+        required: bool,
+    ) -> Result<Planned<'p>, Box<CheckResult>> {
+        let check = owned.check;
+        let trigger = self.request.trigger;
+        let program = native::program(tool, &native::check_dir(&self.root, check));
+        let timeout = owned.config.timeout(check, trigger);
+        match self.describes.get(&program, &self.root, timeout) {
+            Ok(description) => Ok(native::plan(
+                &self.root,
+                owned.config,
+                trigger,
+                check,
+                scope,
+                required,
+                &program,
+                &description,
+            )),
+            Err(refusal) => {
+                let message = format!("checks.{}: {}", check.name, refusal.error.message);
+                let findings = if refusal.incompatible {
+                    let rule = "contract-version";
+                    let message = refusal.error.message.clone();
+                    vec![finding(&check.name, Severity::Error, rule, message)]
+                } else {
+                    Vec::new()
+                };
+                Err(Box::new(self.unrun(
+                    &check.name,
+                    Some(check),
+                    CheckStatus::NotRun,
+                    findings,
+                    Some(refusal.error.with_message(message)),
+                    Vec::new(),
+                )))
+            }
         }
     }
 
@@ -711,7 +761,7 @@ fn runs_last(pick: &Pick<'_>) -> bool {
 fn picked<'a>(pick: &Pick<'a>) -> Option<&'a Check> {
     match pick {
         Pick::Run(owned) => Some(owned.check),
-        Pick::Skip(check, _) | Pick::NotRun { check, .. } => Some(check),
+        Pick::Skip(check, _) => Some(check),
         Pick::Unknown(_) => None,
     }
 }

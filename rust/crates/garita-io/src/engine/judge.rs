@@ -124,7 +124,7 @@ pub fn judge(plan: &Plan<'_>, executed: Executed) -> CheckResult {
     };
     let entry = CheckEntry {
         name: check.name.clone(),
-        kind: kind_of(check, Some(plan.adapter)),
+        kind: check.kind.unwrap_or_else(|| plan.parser.kind()),
         status,
         duration_ms: millis(executed.duration),
         examined: tally.examined,
@@ -196,7 +196,7 @@ impl Tally<'_> {
 
     fn parsed(&mut self, output: &ToolOutput<'_>, cwd: &str, given: Option<u64>) {
         let context = ParseContext { cwd, files: given };
-        let parsed = self.plan.adapter.parse(output, &context);
+        let parsed = self.plan.parser.parse(output, &context);
         self.units += 1;
         for (unit, count) in parsed.examined {
             let sum = self.examined.entry(unit).or_insert(0);
@@ -216,6 +216,10 @@ impl Tally<'_> {
             Parsed::Clean | Parsed::Findings => {}
             Parsed::Crashed { reason } => self.crash(&reason),
             Parsed::Nothing => self.nothing(output, cwd, given),
+            Parsed::NotRun { reason } => {
+                let message = format!("checks.{name}: {}", reason.message);
+                self.not_run = Some(reason.with_message(message));
+            }
         }
     }
 

@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::time::Duration;
 
-use garita_core::adapter::{Adapter, complete_turbo_argv};
+use garita_core::adapter::{Adapter, Parser, complete_turbo_argv};
 use garita_core::argv::{Command, Placeholder};
 use garita_core::config::{Check, CheckForm, Config};
 use garita_core::glob;
@@ -27,7 +27,7 @@ pub struct Plan<'a> {
     pub check: &'a Check,
     /// The config whose top-level keys the check inherits.
     pub config: &'a Config,
-    pub adapter: Adapter,
+    pub parser: Parser,
     pub units: Vec<Unit>,
     /// The check's input, repository-relative.
     pub files: Vec<String>,
@@ -155,7 +155,7 @@ fn try_plan<'a>(
     Ok(Planned::Run(Plan {
         check,
         config,
-        adapter,
+        parser: Parser::Adapter(adapter),
         units,
         files,
         given: wants_files.then(|| u64::try_from(given).unwrap_or(u64::MAX)),
@@ -169,7 +169,7 @@ fn try_plan<'a>(
 }
 
 /// The files in `scope` that `check`'s globs select and its excludes leave.
-fn inputs(check: &Check, scope: &[String]) -> Vec<String> {
+pub(super) fn inputs(check: &Check, scope: &[String]) -> Vec<String> {
     scope
         .iter()
         .filter(|f| check.globs.is_empty() || glob::any_matches(&check.globs, f))
@@ -188,7 +188,7 @@ pub fn selects(check: &Check, files: &[String]) -> bool {
     }
 }
 
-fn no_input<'a>(
+pub(super) fn no_input<'a>(
     check: &'a Check,
     files: Vec<String>,
     mut findings: Vec<Finding>,
@@ -236,7 +236,7 @@ fn unit(
 type Groups = BTreeMap<String, Vec<String>>;
 
 /// The most argument bytes one invocation carries, well under common OS limits.
-const ARG_LIMIT: usize = 128 * 1024;
+pub(super) const ARG_LIMIT: usize = 128 * 1024;
 /// Room for the flags an adapter appends and the `./` a dash-led path gets.
 const RESERVE: usize = 256;
 

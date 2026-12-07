@@ -3,6 +3,7 @@ mod budgets;
 mod builtins;
 mod doctor;
 mod hooks;
+mod native;
 mod observed;
 mod outcomes;
 mod policy;

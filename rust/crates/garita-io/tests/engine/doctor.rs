@@ -8,6 +8,7 @@ use garita_core::report::{Report, RunStatus, Severity, Trigger};
 use garita_io::doctor::{self, Request};
 use garita_io::hooks;
 
+use crate::native::{fake, report as native_report};
 use crate::support::{Repo, assert_contract, assert_relative, finding, git_in, run_rules};
 
 /// A repository where everything doctor looks at is in order: a resolvable tool, both hooks,
@@ -350,18 +351,62 @@ fn an_unknown_parser_is_an_error() {
     assert!(!has(&doctor(&healthy()), "doctor/unknown-parser"));
 }
 
+fn with_native(repo: &Repo, on: &str) {
+    repo.config(&format!(
+        "schema_version: 1\nchecks:\n  lint:\n    run: lint {{files}}\n    on: [commit, push]\n  records:\n    native: urzua\n    on: [{on}]\n"
+    ));
+}
+
 #[test]
-fn native_checks_warn_that_this_version_does_not_run_them() {
+fn a_native_tool_that_describes_a_gate_on_this_contract_is_healthy() {
     let repo = healthy();
-    repo.config("schema_version: 1\nchecks:\n  lint:\n    run: lint {files}\n    on: [commit, push]\n  records:\n    native: urzua\n    on: [ci]\n  clean:\n    builtin: clean-tree\n    on: [ci]\n");
+    fake(&repo, "urzua", "1.0", 0, &native_report(false, "", 1));
+    with_native(&repo, "commit, ci");
     let report = doctor(&repo);
-    let count = run_rules(&report)
-        .iter()
-        .filter(|r| **r == "doctor/form-unsupported")
-        .count();
-    assert_eq!(count, 1);
-    assert_eq!(report.status, RunStatus::Warn);
-    assert!(!has(&doctor(&healthy()), "doctor/form-unsupported"));
+    assert_eq!(report.status, RunStatus::Pass, "{report:#?}");
+    assert_eq!(repo.log("urzua").len(), 1);
+    assert!(repo.log("urzua")[0].ends_with("|describe"));
+}
+
+#[test]
+fn a_missing_native_tool_is_tool_missing() {
+    let repo = healthy();
+    with_native(&repo, "commit");
+    let report = doctor(&repo);
+    let f = finding(&report, "doctor/tool-missing");
+    assert_eq!(f.severity, Severity::Error);
+    assert!(
+        f.message.contains("checks.records") && f.message.contains("`urzua`"),
+        "{}",
+        f.message
+    );
+}
+
+#[test]
+fn a_native_tool_on_another_contract_major_is_contract_version() {
+    let repo = healthy();
+    fake(&repo, "urzua", "2.0", 0, &native_report(false, "", 1));
+    with_native(&repo, "commit");
+    let report = doctor(&repo);
+    let f = finding(&report, "doctor/contract-version");
+    assert_eq!(f.severity, Severity::Error);
+    assert!(
+        f.message.contains("2.0") && f.message.contains("1.1"),
+        "{}",
+        f.message
+    );
+}
+
+#[test]
+fn a_native_tool_without_a_readable_describe_is_native_describe() {
+    let repo = healthy();
+    repo.tool("urzua", "echo 'usage: urzua <command>'; exit 1");
+    with_native(&repo, "ci");
+    let report = doctor(&repo);
+    let f = finding(&report, "doctor/native-describe");
+    assert_eq!(f.severity, Severity::Warning);
+    assert!(f.message.contains("describe"), "{}", f.message);
+    assert!(!has(&report, "doctor/form-unsupported"));
 }
 
 #[test]
@@ -528,7 +573,7 @@ fn doctor_leaves_the_repository_byte_identical() {
 #[test]
 fn whenever_run_at_commit_is_not_run_doctor_does_not_pass() {
     let defects = [
-        "    native: urzua\n",
+        "    native: BIN/nosuch-native\n",
         "    run: BIN/nosuch-lint {files}\n",
         "    run: BIN/unexecutable {files}\n",
         "    run: BIN/lint {files}\n    parser: nope\n",
@@ -566,10 +611,7 @@ fn a_defect_in_a_check_that_runs_only_in_ci_is_a_warning() {
     );
     let report = doctor(&repo);
     assert_eq!(report.exit_code(), 0, "{report:#?}");
-    assert_eq!(
-        finding(&report, "doctor/form-unsupported").severity,
-        Severity::Warning
-    );
+    assert!(!has(&report, "doctor/form-unsupported"));
     assert_eq!(
         finding(&report, "doctor/tool-missing").severity,
         Severity::Warning

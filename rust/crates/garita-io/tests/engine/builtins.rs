@@ -567,19 +567,6 @@ fn a_required_test_weakening_check_keeps_the_merge_bases_tests() {
 }
 
 #[test]
-fn a_native_check_is_still_not_run() {
-    let repo = Repo::new();
-    repo.config("schema_version: 1\nchecks:\n  c:\n    native: urzua\n");
-    let out = repo.run();
-    assert_eq!(out.exit_code(), 2);
-    let error = out.report.error.as_deref().unwrap();
-    assert!(
-        error.contains("checks.c") && error.contains("not supported by this version"),
-        "{error}"
-    );
-}
-
-#[test]
 fn a_gitignore_a_check_writes_that_ignores_itself_cannot_hide_a_new_file() {
     let repo = writer_repo(
         "printf '*\\n' > src/.gitignore\necho x > src/new.rs",

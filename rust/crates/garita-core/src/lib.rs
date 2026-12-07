@@ -8,6 +8,7 @@ pub mod describe;
 pub mod glob;
 #[cfg(test)]
 mod mutation;
+pub mod native;
 pub mod object_id;
 pub mod policy;
 pub mod query;

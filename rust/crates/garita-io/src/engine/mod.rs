@@ -5,6 +5,7 @@ mod checks;
 mod exec;
 pub(crate) mod finding;
 mod judge;
+pub(crate) mod native;
 mod plan;
 mod policy;
 mod record;

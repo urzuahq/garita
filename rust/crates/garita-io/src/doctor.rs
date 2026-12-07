@@ -10,6 +10,7 @@ use garita_core::glob;
 use garita_core::report::{Examined, Finding, NextAction, RunError, ScopeKind, Severity};
 
 use crate::config_file;
+use crate::engine::native;
 use crate::engine::scope::base_unresolved;
 use crate::engine::session::requires_error;
 use crate::git;
@@ -20,6 +21,7 @@ use crate::verdict::{self, Next, Verdict, finding};
 
 const INSTALL: &str = "garita hooks install";
 const RECEIPTS_LINE: &str = ".garita/receipts/";
+const DESCRIBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// What `garita doctor` looks at.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,7 +212,10 @@ fn check_findings(root: &Path, check: &Check, path: Option<&OsStr>) -> Vec<Findi
                     Lookup::Found(_) => {}
                     Lookup::NotExecutable(at) => push(
                         "doctor/tool-not-executable",
-                        format!("the program `{program}` at {} is not executable", shown(root, &at)),
+                        format!(
+                            "the program `{program}` at {} is not executable",
+                            shown(root, &at)
+                        ),
                     ),
                     Lookup::Missing => push(
                         "doctor/tool-missing",
@@ -220,12 +225,44 @@ fn check_findings(root: &Path, check: &Check, path: Option<&OsStr>) -> Vec<Findi
             }
         }
         CheckForm::Builtin { .. } => {}
-        CheckForm::Native { .. } => push(
-            "doctor/form-unsupported",
-            "this version of garita does not run a `native` check, so a run that selects it is not-run".to_string(),
-        ),
+        CheckForm::Native { tool } => {
+            if let Some((rule, message)) = native_finding(root, tool, &base, path) {
+                push(rule, message);
+            }
+        }
     }
     findings
+}
+
+/// Whether a native check's tool resolves, describes itself, speaks garita's major of the
+/// contract and has a gate command (RFC-2 §6); its `describe` writes nothing.
+fn native_finding(
+    root: &Path,
+    tool: &str,
+    base: &Path,
+    path: Option<&OsStr>,
+) -> Option<(&'static str, String)> {
+    let program = match lookup(tool, base, path) {
+        Lookup::Found(at) => at,
+        Lookup::NotExecutable(at) => {
+            let message = format!(
+                "the native tool `{tool}` at {} is not executable",
+                shown(root, &at)
+            );
+            return Some(("doctor/tool-not-executable", message));
+        }
+        Lookup::Missing => {
+            let message = format!("the native tool `{tool}` cannot be found");
+            return Some(("doctor/tool-missing", message));
+        }
+    };
+    let refusal = native::describe(&program.to_string_lossy(), root, DESCRIBE_TIMEOUT).err()?;
+    let rule = if refusal.incompatible {
+        "doctor/contract-version"
+    } else {
+        "doctor/native-describe"
+    };
+    Some((rule, refusal.error.message))
 }
 
 fn partition_root_exists(root: &Path, pattern: &str) -> bool {

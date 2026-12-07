@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use garita_core::config::{Check, CheckForm, Config, OnExceed};
-use garita_core::report::{CheckStatus, Finding, RunError, Severity, Trigger};
+use garita_core::config::{Check, Config, OnExceed};
+use garita_core::report::{CheckStatus, Finding, Severity, Trigger};
 
 use super::checks::{Checks, Owned};
 use super::finding::{finding, seconds};
@@ -13,11 +13,6 @@ pub enum Pick<'a> {
     Run(Owned<'a>),
     /// Skipped before it ran, with the finding that says why.
     Skip(&'a Check, Finding),
-    /// A `native` check, a form this version does not support.
-    NotRun {
-        check: &'a Check,
-        reason: RunError,
-    },
     /// A name on the command line that is not a check; it gets no entry in the report.
     Unknown(String),
 }
@@ -39,7 +34,7 @@ pub fn select<'a>(
                 first
             })
             .map(|name| match checks.find(name) {
-                Some(owned) => supported(owned),
+                Some(owned) => Pick::Run(owned),
                 None => Pick::Unknown(name.clone()),
             })
             .collect();
@@ -49,23 +44,9 @@ pub fn select<'a>(
         .filter(|o| o.check.on.contains(&trigger))
         .map(|o| match demoted(o.config, o.check, trigger, history) {
             Some(finding) => Pick::Skip(o.check, finding),
-            None => supported(o),
+            None => Pick::Run(o),
         })
         .collect()
-}
-
-fn supported(owned: Owned<'_>) -> Pick<'_> {
-    let check = owned.check;
-    let CheckForm::Native { tool } = &check.form else {
-        return Pick::Run(owned);
-    };
-    Pick::NotRun {
-        check,
-        reason: RunError::config(format!(
-            "checks.{}: the `native: {tool}` form is not supported by this version of garita",
-            check.name
-        )),
-    }
 }
 
 /// The `demoted` finding when the last run of `check` at `trigger` went over its budget, exited

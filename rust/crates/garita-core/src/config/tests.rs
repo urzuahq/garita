@@ -340,6 +340,23 @@ fn a_check_needs_exactly_one_form() {
 }
 
 #[test]
+fn a_native_check_takes_no_task_runner_and_no_partition() {
+    assert_eq!(
+        paths(&with_check("    native: urzua\n    via: turbo\n")),
+        ["checks.c.via"]
+    );
+    assert_eq!(
+        paths(&with_check(
+            "    native: urzua\n    partition: { by: dir, roots: ['p/*'] }\n"
+        )),
+        ["checks.c.partition"]
+    );
+    ok(&with_check(
+        "    native: urzua\n    globs: ['docs/**']\n    cwd: docs\n",
+    ));
+}
+
+#[test]
 fn a_run_check_without_a_parser_uses_exit_code() {
     let c = ok(&with_check("    run: cargo test\n"));
     match &c.checks[0].form {

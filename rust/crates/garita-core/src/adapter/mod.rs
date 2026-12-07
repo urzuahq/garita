@@ -6,7 +6,8 @@ use std::num::NonZeroU64;
 use thiserror::Error;
 
 use crate::argv::join;
-use crate::report::{CheckKind, Examined, Finding, Severity};
+use crate::native::Reader;
+use crate::report::{CheckKind, Examined, Finding, RunError, Severity};
 
 mod exit_code;
 mod fingerprint;
@@ -55,6 +56,10 @@ pub enum Outcome {
     Crashed {
         reason: String,
     },
+    /// A native tool said it could not run (RFC-2 §6).
+    NotRun {
+        reason: RunError,
+    },
 }
 
 impl Outcome {
@@ -64,6 +69,7 @@ impl Outcome {
             Outcome::Findings => "findings",
             Outcome::Nothing => "nothing",
             Outcome::Crashed { .. } => "crashed",
+            Outcome::NotRun { .. } => "not-run",
         }
     }
 
@@ -130,7 +136,7 @@ pub struct Parsed {
 }
 
 impl Parsed {
-    fn crashed(reason: impl Into<String>) -> Self {
+    pub(crate) fn crashed(reason: impl Into<String>) -> Self {
         Self {
             outcome: Outcome::crashed(reason),
             findings: Vec::new(),
@@ -139,12 +145,12 @@ impl Parsed {
         }
     }
 
-    fn killed() -> Self {
+    pub(crate) fn killed() -> Self {
         Self::crashed("the tool was killed or did not exit normally")
     }
 
     /// A non-zero exit the parser could not read still blocks: the tool gave its own verdict.
-    fn unrecognized(tool: &str, exit: i32, output: &ToolOutput<'_>) -> Self {
+    pub(crate) fn unrecognized(tool: &str, exit: i32, output: &ToolOutput<'_>) -> Self {
         let message = if printed_nothing(output.stderr, output.stdout) {
             format!("{tool} exited with code {exit} and printed nothing")
         } else {
@@ -168,7 +174,7 @@ impl Parsed {
 
     /// A tool that exited non-zero blocks even when every finding it printed is below `error`,
     /// as a linter told to deny warnings does. Only "ran on nothing" and a crash are left alone.
-    fn blocking_on_failure(mut self, tool: &str, exit: Option<i32>) -> Self {
+    pub(crate) fn blocking_on_failure(mut self, tool: &str, exit: Option<i32>) -> Self {
         let failed = exit.filter(|code| *code != 0);
         let judged = matches!(self.outcome, Outcome::Clean | Outcome::Findings);
         let has_error = self.findings.iter().any(|f| f.severity == Severity::Error);
@@ -265,7 +271,7 @@ pub fn strip_ansi(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-fn nonzero(n: u64) -> Option<NonZeroU64> {
+pub(crate) fn nonzero(n: u64) -> Option<NonZeroU64> {
     NonZeroU64::new(n)
 }
 
@@ -334,6 +340,29 @@ impl Adapter {
             Adapter::ExitCode => exit_code::parse(output, context),
         };
         parsed.blocking_on_failure(self.name(), output.exit_code)
+    }
+}
+
+/// How a check's output is read: a built-in adapter, or a native tool's own report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Parser {
+    Adapter(Adapter),
+    Native(Reader),
+}
+
+impl Parser {
+    pub fn kind(&self) -> CheckKind {
+        match self {
+            Parser::Adapter(adapter) => adapter.kind(),
+            Parser::Native(reader) => reader.kind.unwrap_or(CheckKind::Other),
+        }
+    }
+
+    pub fn parse(&self, output: &ToolOutput<'_>, context: &ParseContext<'_>) -> Parsed {
+        match self {
+            Parser::Adapter(adapter) => adapter.parse(output, context),
+            Parser::Native(reader) => reader.parse(output, context),
+        }
     }
 }
 
