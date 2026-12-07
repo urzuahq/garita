@@ -761,8 +761,8 @@ fn cases() -> Vec<(&'static str, serde_json::Value)> {
     ]
 }
 
-/// The goldens under `drafts/`, validated against agent-cli-kit RFC-7's draft schemas.
-fn draft_cases() -> Vec<(&'static str, serde_json::Value)> {
+/// The policy and judge goldens, validated against agent-cli-kit RFC-7's released schemas.
+fn policy_and_judge_cases() -> Vec<(&'static str, serde_json::Value)> {
     vec![
         ("policy-report.refuse", json(policy_report())),
         ("policy-report.all-allow", json(policy_all_allow_report())),
@@ -774,7 +774,7 @@ fn draft_cases() -> Vec<(&'static str, serde_json::Value)> {
     ]
 }
 
-/// Query documents under `drafts/examples`, written by hand: garita reads them, never prints them.
+/// Query documents under `examples`, written by hand: garita reads them, never prints them.
 const QUERIES: &[&str] = &[
     "query.judge-own-pins.json",
     "query.policy.json",
@@ -793,12 +793,10 @@ const WRITTEN_BY_THE_CLI: &[&str] = &[
 
 #[test]
 fn examples_match_what_the_types_serialize() {
-    goldens("tests/contract/examples", cases(), WRITTEN_BY_THE_CLI);
-}
-
-#[test]
-fn draft_examples_match_what_the_types_serialize() {
-    goldens("tests/contract/drafts/examples", draft_cases(), QUERIES);
+    let mut all = cases();
+    all.extend(policy_and_judge_cases());
+    let others: Vec<&str> = WRITTEN_BY_THE_CLI.iter().chain(QUERIES).copied().collect();
+    goldens("tests/contract/examples", all, &others);
 }
 
 fn goldens(dir: &str, cases: Vec<(&'static str, serde_json::Value)>, others: &[&str]) {
@@ -922,9 +920,9 @@ fn no_golden_error_or_garita_message_has_a_newline() {
     assert!(seen > 0);
 }
 
-fn drafts(dir: &str) -> Vec<(String, String)> {
+fn contract_files(dir: &str) -> Vec<(String, String)> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contract/drafts")
+        .join("tests/contract")
         .join(dir);
     let mut found: Vec<(String, String)> = fs::read_dir(dir)
         .unwrap()
@@ -940,7 +938,7 @@ fn drafts(dir: &str) -> Vec<(String, String)> {
 
 #[test]
 fn rfc_7_s3_every_valid_query_document_parses() {
-    let queries: Vec<(String, String)> = drafts("examples")
+    let queries: Vec<(String, String)> = contract_files("examples")
         .into_iter()
         .filter(|(name, _)| name.starts_with("query."))
         .collect();
@@ -958,7 +956,7 @@ fn rfc_7_s3_every_valid_query_document_parses() {
 
 #[test]
 fn rfc_7_s3_every_invalid_query_document_is_a_usage_error() {
-    let invalid = drafts("invalid");
+    let invalid = contract_files("invalid");
     assert!(!invalid.is_empty());
     for (name, text) in invalid {
         let e = query::parse(&text).expect_err(&name);
@@ -969,7 +967,7 @@ fn rfc_7_s3_every_invalid_query_document_is_a_usage_error() {
 /// RFC-7 §2's reader rules a schema cannot hold, checked on every judge golden.
 #[test]
 fn rfc_7_s2_every_judge_report_reads_whole() {
-    for (name, value) in draft_cases()
+    for (name, value) in policy_and_judge_cases()
         .into_iter()
         .filter(|(n, _)| n.starts_with("judge-"))
     {
@@ -1006,7 +1004,7 @@ fn rfc_7_s2_every_judge_report_reads_whole() {
 /// RFC-7 §2's reader rules a schema cannot hold, checked on every policy golden.
 #[test]
 fn rfc_7_s2_every_policy_report_reads_whole() {
-    for (name, value) in draft_cases()
+    for (name, value) in policy_and_judge_cases()
         .into_iter()
         .filter(|(n, _)| n.starts_with("policy-"))
     {
