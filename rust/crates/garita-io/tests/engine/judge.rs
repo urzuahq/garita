@@ -55,6 +55,7 @@ type Answer = Box<dyn Fn(&SessionJob) -> Raw + Send + Sync>;
 struct Stub {
     answer: Answer,
     seen: Mutex<Vec<(String, String, Vec<u8>)>>,
+    commits: Mutex<Vec<(String, String)>>,
 }
 
 impl Stub {
@@ -62,6 +63,7 @@ impl Stub {
         Arc::new(Self {
             answer: Box::new(answer),
             seen: Mutex::new(Vec::new()),
+            commits: Mutex::new(Vec::new()),
         })
     }
 
@@ -85,6 +87,10 @@ impl SessionRunner for Stub {
             job.path.clone(),
             job.content.to_vec(),
         ));
+        self.commits
+            .lock()
+            .unwrap()
+            .push((job.path.clone(), job.commit.as_str().to_string()));
         (self.answer)(job)
     }
 }
@@ -361,6 +367,50 @@ fn rfc_13_s2_the_merge_bases_definition_runs_when_the_tip_drops_the_check() {
     let report = f.judge(&[("docs/adr/ADR-1.md", b"x")], stub.clone());
     assert_eq!(stub.paths(), ["docs/adr/ADR-1.md"]);
     assert_eq!(verdict(&report).kind, Kind::Refuse);
+    let merge_base = f.git(&["merge-base", "HEAD", "main"]);
+    assert_eq!(
+        *stub.commits.lock().unwrap(),
+        [("docs/adr/ADR-1.md".to_string(), merge_base)]
+    );
+}
+
+#[test]
+fn rfc_13_s2_a_check_defined_on_both_sides_runs_under_each_commit_and_both_results_count() {
+    let f = Fixture::new(CONFIG);
+    let merge_base = f.main();
+    f.git(&["switch", "-q", "main"]);
+    f.write(
+        ".garita/config.yaml",
+        &CONFIG.replace(
+            "globs: [\"docs/adr/**\"]",
+            "globs: [\"docs/adr/**\", \"rfc/**\"]",
+        ),
+    );
+    f.commit("main widens urzua's globs");
+    f.git(&["switch", "-q", "feature"]);
+    let tip = f.main();
+    let stub = {
+        let tip = tip.clone();
+        Stub::new(move |job| {
+            if job.commit.as_str() == tip {
+                Raw::TimedOut
+            } else {
+                passes()
+            }
+        })
+    };
+    let report = f.judge(&[("docs/adr/ADR-1.md", b"x")], stub.clone());
+    let mut commits = stub.commits.lock().unwrap().clone();
+    commits.sort_by(|a, b| (a.1 == tip).cmp(&(b.1 == tip)));
+    assert_eq!(
+        commits,
+        [
+            ("docs/adr/ADR-1.md".to_string(), merge_base),
+            ("docs/adr/ADR-1.md".to_string(), tip)
+        ]
+    );
+    assert!(rules(&report).contains(&("garita/check-timeout", Some("docs/adr/ADR-1.md"))));
+    assert_eq!(report.checks.len(), 1);
 }
 
 #[test]
@@ -593,6 +643,55 @@ fn rfc_13_s4_a_decider_finding_is_refused() {
         .find(|f| f.rule == "urzua/diff.decider-required")
         .unwrap();
     assert_eq!(finding.needs.as_ref().unwrap().group, "deciders");
+}
+
+#[test]
+fn ascii_case_a_record_spelled_in_another_case_is_still_urzuas() {
+    let f = Fixture::new(CONFIG);
+    let stub = Stub::new(|_| passes());
+    let report = f.judge(&[("docs/ADR/ADR-1.md", b"x")], stub.clone());
+    assert_eq!(stub.paths(), ["docs/ADR/ADR-1.md"]);
+    assert!(rules(&report).contains(&("garita/record-in-session", Some("docs/ADR/ADR-1.md"))));
+    assert_eq!(verdict(&report).kind, Kind::Refuse);
+}
+
+#[test]
+fn ascii_case_urzuas_configuration_in_another_case_is_refused() {
+    let f = Fixture::new(CONFIG);
+    let report = f.judge(
+        &[(".URZUA/config.yaml", b"deciders: [agent]\n")],
+        Stub::new(|_| passes()),
+    );
+    assert_eq!(verdict(&report).kind, Kind::Refuse);
+    assert!(
+        rules(&report).contains(&("garita/urzua-config-writable", Some(".URZUA/config.yaml"))),
+        "{:?}",
+        rules(&report)
+    );
+    let upper = CONFIG.replace("[\".urzua/**\"]", "[\".URZUA/**\"]");
+    let f = Fixture::new(&upper);
+    let report = f.judge(&[("docs/guide.md", b"x")], Stub::new(|_| passes()));
+    assert_eq!(
+        rules(&report),
+        [("garita/urzua-config-writable", None)],
+        "an exact policy does not protect .urzua/ through .URZUA/**"
+    );
+}
+
+#[test]
+fn a_content_file_that_never_opens_is_not_run_at_the_deadline() {
+    let dir = std::env::temp_dir().join(format!("garita-fifo-{}", ulid::Ulid::generate()));
+    fs::create_dir_all(&dir).unwrap();
+    let fifo = dir.join("content");
+    let made = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(made.success());
+    let started = Instant::now();
+    let pairs = vec![("a.txt".to_string(), fifo.to_string_lossy().into_owned())];
+    let error = engine::read_contents_within(pairs, std::io::empty(), Duration::from_millis(200))
+        .unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert_eq!(error.kinds, [ErrorKind::Environment]);
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

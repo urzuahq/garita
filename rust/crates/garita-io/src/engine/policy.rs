@@ -83,11 +83,11 @@ pub(super) fn read_within(
     match receiver.recv_timeout(timeout) {
         Ok(Ok(bytes)) => Ok(bytes),
         Ok(Err(e)) => Err(RunError::environment(format!(
-            "stdin could not be read: {e}"
+            "the input could not be read: {e}"
         ))),
         Err(_) => Err(RunError::environment(format!(
-            "stdin did not close within {} s",
-            timeout.as_secs()
+            "the input did not close within {} ms",
+            timeout.as_millis()
         ))),
     }
 }
@@ -281,7 +281,11 @@ impl Read {
             .into_iter()
             .flatten()
             .filter_map(|c| c.risk.as_ref())
-            .any(|r| r.protected.iter().any(|p| *p == whole || p == "**"))
+            .any(|r| {
+                r.protected
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case(&whole) || p == "**")
+            })
     }
 
     pub(super) fn judge(&self, path: &str) -> Judged {

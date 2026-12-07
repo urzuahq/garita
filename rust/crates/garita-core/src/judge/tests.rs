@@ -107,6 +107,31 @@ fn rfc_13_s2_nothing_is_quiet_in_session() {
         Failure::Quiet
     );
     assert!(read_run(&check, 2, exited(0, &report("", 2))).is_ok());
+    let units = report("", 0).replace(r#"{"records":0}"#, r#"{"records":0,"links":3}"#);
+    assert_eq!(failure(exited(0, &units)), Failure::Quiet);
+    let paths = report("", 0).replace(r#"{"records":0}"#, r#"{"paths":1,"records":0}"#);
+    assert!(read_run(&check, 1, exited(0, &paths)).is_ok());
+}
+
+#[test]
+fn rfc_13_s5_a_status_garita_does_not_know_is_check_unknown() {
+    let with = |status: &str| report("", 1).replace("\"pass\"", &format!("\"{status}\""));
+    assert_eq!(failure(exited(0, &with("ok"))), Failure::Unknown);
+    assert_eq!(failure(exited(0, &with("skipped"))), Failure::Unknown);
+    assert!(read_run(&urzua("[\"docs/**\"]"), 1, exited(0, &with("warn"))).is_ok());
+    assert_eq!(failure(exited(0, &with("fail"))), Failure::Unreadable);
+    let error = r#"{"rule":"e","severity":"error","file":"docs/a.md","message":"m"}"#;
+    let failed = report(error, 1).replace("\"pass\"", "\"fail\"");
+    assert!(read_run(&urzua("[\"docs/**\"]"), 1, exited(1, &failed)).is_ok());
+}
+
+#[test]
+fn ascii_case_a_glob_owns_a_path_spelled_in_another_case() {
+    let check = urzua("[\"docs/adr/**\"]");
+    assert!(check.owns("docs/adr/ADR-1.md"));
+    assert!(check.owns("docs/ADR/ADR-1.md"));
+    assert!(check.owns("DOCS/adr/x.md"));
+    assert!(!check.owns("docs/guide.md"));
 }
 
 #[test]

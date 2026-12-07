@@ -131,7 +131,16 @@ pub fn read_contents(
     pairs: Vec<(String, String)>,
     stdin: impl std::io::Read + Send + 'static,
 ) -> Result<Vec<(String, Vec<u8>)>, RunError> {
-    judge_query::read_contents(pairs, stdin)
+    judge_query::read_contents(pairs, stdin, garita_core::judge::CALL_TIMEOUT)
+}
+
+/// [`read_contents`], giving up when `timeout` passes first.
+pub fn read_contents_within(
+    pairs: Vec<(String, String)>,
+    stdin: impl std::io::Read + Send + 'static,
+    timeout: std::time::Duration,
+) -> Result<Vec<(String, Vec<u8>)>, RunError> {
+    judge_query::read_contents(pairs, stdin, timeout)
 }
 
 /// `garita judge` asked by agent-cli-kit RFC-7 §3's query document on `input`.

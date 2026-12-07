@@ -64,11 +64,11 @@ impl SessionCheck {
         let included = self
             .globs
             .as_ref()
-            .is_none_or(|globs| globs.iter().any(|g| glob::matches(g, path)));
+            .is_none_or(|globs| globs.iter().any(|g| matches_folded(g, path)));
         let excluded = self
             .excludes
             .iter()
-            .all(|list| list.iter().any(|g| glob::matches(g, path)));
+            .all(|list| list.iter().any(|g| matches_folded(g, path)));
         included && !excluded
     }
 
@@ -84,6 +84,16 @@ impl SessionCheck {
         matches!(&self.form, CheckForm::Native { tool } if tool == URZUA)
     }
 }
+
+/// An exact match, or one with pattern and path both ASCII-lowercased, so a path spelled in
+/// another case on a case-insensitive file system is still the check's.
+pub fn matches_folded(pattern: &str, path: &str) -> bool {
+    glob::matches(pattern, path)
+        || glob::matches(&pattern.to_ascii_lowercase(), &path.to_ascii_lowercase())
+}
+
+/// The units a session check's `examined` counts paths in, in the order garita reads them.
+const PATH_UNITS: [&str; 3] = ["paths", "files", "records"];
 
 fn kind_of(check: &Check) -> CheckKind {
     check.kind.unwrap_or(match &check.form {
@@ -392,19 +402,26 @@ fn read_report(check: &SessionCheck, given: u64, code: i32, stdout: &str) -> Run
             format!("{label} answered not-run: it could not run"),
         );
     }
+    if !matches!(status, "pass" | "warn" | "fail") {
+        return fail(
+            Failure::Unknown,
+            format!("{label} answered status `{status}`, which garita does not know"),
+        );
+    }
     let (Some(findings), Some(examined)) = (
         report.get("findings").and_then(Value::as_array),
         report.get("examined").and_then(Value::as_object),
     ) else {
         return unreadable("it has no findings or no examined counts");
     };
-    let mut total: u64 = 0;
-    for count in examined.values() {
-        let Some(n) = count.as_u64() else {
-            return unreadable("an examined count is not a whole number");
-        };
-        total = total.saturating_add(n);
+    if examined.values().any(|n| n.as_u64().is_none()) {
+        return unreadable("an examined count is not a whole number");
     }
+    let total = PATH_UNITS
+        .iter()
+        .find_map(|unit| examined.get(*unit))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     let mut read = Read {
         examined: total,
         ..Read::default()
@@ -428,8 +445,12 @@ fn read_report(check: &SessionCheck, given: u64, code: i32, stdout: &str) -> Run
             read.findings.push(finding);
         }
     }
-    if code == 1 && !read.findings.iter().any(|f| f.severity == Severity::Error) {
+    let errors = read.findings.iter().any(|f| f.severity == Severity::Error);
+    if code == 1 && !errors {
         return unreadable("it exited 1 and reported no error");
+    }
+    if status == "fail" && !errors {
+        return unreadable("it answered fail and reported no error");
     }
     let silent_outside_records = check.is_urzua() && check.globs.is_none();
     if total < given && !(silent_outside_records && read.findings.is_empty()) {
@@ -588,6 +609,17 @@ pub fn urzua_config_cause() -> Cause {
         &garita("urzua-config-writable"),
         None,
         "urzua runs in session and reads its configuration from the work tree, and RFC-12 does not refuse a write to .urzua/**".to_string(),
+    )
+}
+
+/// A path that names urzua's configuration in another case, which RFC-12's exact match let through.
+pub fn urzua_config_path_cause(path: &str) -> Cause {
+    cause(
+        &garita("urzua-config-writable"),
+        Some(path),
+        format!(
+            "{path} names urzua's configuration on a case-insensitive file system, and urzua runs in session"
+        ),
     )
 }
 

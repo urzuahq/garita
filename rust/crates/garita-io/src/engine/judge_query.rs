@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use garita_core::ObjectId;
 use garita_core::config::Config;
 use garita_core::judge::{
-    self, Asked, CALL_TIMEOUT, MAX_DOCUMENT_BYTES, MAX_PATH_BYTES, MAX_TOTAL_BYTES, Raw, RunRead,
-    SessionCheck,
+    self, Asked, MAX_DOCUMENT_BYTES, MAX_PATH_BYTES, MAX_TOTAL_BYTES, Raw, RunRead, SessionCheck,
+    Side,
 };
 use garita_core::policy::{self as core_policy, Facts, PathAnswer};
 use garita_core::query::{self, QueryKind};
@@ -217,21 +217,42 @@ fn answer(
                     Vec::new()
                 }
             };
-            if checks.iter().any(SessionCheck::is_urzua) && !urzua_config_refused(&read) {
-                causes.push(judge::urzua_config_cause());
+            if checks.iter().any(SessionCheck::is_urzua) {
+                if !urzua_config_refused(&read) {
+                    causes.push(judge::urzua_config_cause());
+                }
+                for p in policy.paths.iter().filter(|p| {
+                    p.kind != Kind::Refuse && judge::matches_folded(".urzua/**", &p.path)
+                }) {
+                    causes.push(judge::urzua_config_path_cause(&p.path));
+                }
             }
             for check in checks.iter().filter(|c| c.is_urzua()) {
                 for p in policy.paths.iter().filter(|p| check.owns(&p.path)) {
                     causes.push(judge::record_cause(check, &p.path));
                 }
             }
-            let ran = run_checks(request, &checks, &policy.paths, &tip, runner, deadline)?;
+            let merge_base = read.merge_base.clone().unwrap_or_else(|| tip.clone());
+            let ran = run_checks(
+                request,
+                &checks,
+                &policy.paths,
+                (&merge_base, &tip),
+                runner,
+                deadline,
+            )?;
             let asked: Vec<&str> = request.paths.iter().map(|(p, _)| p.as_str()).collect();
             for (check, given, reads, took) in ran {
-                for (path, read) in given.iter().zip(&reads) {
+                for (path, read) in &reads {
                     causes.extend(judge::causes_of(check, path, read, &asked));
                     match read {
-                        Ok(read) => findings.extend(read.findings.iter().cloned()),
+                        Ok(read) => {
+                            for f in &read.findings {
+                                if !findings.contains(f) {
+                                    findings.push(f.clone());
+                                }
+                            }
+                        }
                         Err((failure, message)) => {
                             let mut f = finding(
                                 &check.label,
@@ -240,7 +261,9 @@ fn answer(
                                 message.clone(),
                             );
                             f.file = Some(path.clone());
-                            findings.push(f);
+                            if !findings.contains(&f) {
+                                findings.push(f);
+                            }
                         }
                     }
                 }
@@ -248,6 +271,7 @@ fn answer(
                     let message = format!("{} owns none of the paths asked", check.label);
                     findings.push(finding(&check.label, Severity::Info, "no-input", message));
                 }
+                let reads: Vec<RunRead> = reads.into_iter().map(|(_, r)| r).collect();
                 entries.push(judge::entry(check, &given, &reads, took));
             }
         }
@@ -335,70 +359,91 @@ fn urzua_config_refused(read: &Read) -> bool {
     answer.kind == Kind::Refuse && read.protects_all_of(".urzua")
 }
 
-type Ran<'a> = (&'a SessionCheck, Vec<String>, Vec<RunRead>, Duration);
+type Ran<'a> = (
+    &'a SessionCheck,
+    Vec<String>,
+    Vec<(String, RunRead)>,
+    Duration,
+);
 
-/// Runs every check on every path it is given, all at once; each run stops at its own timeout
-/// and the whole at `deadline`.
+/// The commits a check runs under: its own side's, or both when both sides define it alike.
+fn commits_of(check: &SessionCheck, merge_base: &ObjectId, tip: &ObjectId) -> Vec<ObjectId> {
+    match check.side {
+        Side::MergeBase => vec![merge_base.clone()],
+        Side::Tip => vec![tip.clone()],
+        Side::Both if merge_base == tip => vec![tip.clone()],
+        Side::Both => vec![merge_base.clone(), tip.clone()],
+    }
+}
+
+/// Runs every check on every path it is given, under each commit it runs at, all at once; each
+/// run stops at its own timeout and the whole at `deadline`.
 fn run_checks<'a>(
     request: &JudgeRequest,
     checks: &'a [SessionCheck],
     paths: &[PathAnswer],
-    tip: &ObjectId,
+    (merge_base, tip): (&ObjectId, &ObjectId),
     runner: Arc<dyn SessionRunner>,
     deadline: Instant,
 ) -> Result<Vec<Ran<'a>>, RunError> {
     let routes = judge::route(checks, paths);
     let started = Instant::now();
     let (sender, receiver) = mpsc::channel();
-    let mut jobs = Vec::new();
+    let mut units: Vec<(usize, String)> = Vec::new();
     for (i, (check, given)) in checks.iter().zip(&routes).enumerate() {
-        for (j, path) in given.iter().enumerate() {
-            let content: Arc<[u8]> = request
-                .paths
-                .iter()
-                .find(|(p, _)| p == path)
-                .map(|(_, c)| Arc::from(c.as_slice()))
-                .unwrap_or_else(|| Arc::from(&[][..]));
-            let job = SessionJob {
-                check: check.clone(),
-                path: path.clone(),
-                content,
-                commit: tip.clone(),
-                work_tree: request.work_tree.clone(),
-                timeout: check.timeout,
-            };
-            jobs.push((i, j, started + check.timeout + GRACE));
-            let sender = sender.clone();
-            let runner = Arc::clone(&runner);
-            // A runner that overstays is left behind; its answer is dropped.
-            std::thread::spawn(move || {
-                let raw = runner.run(&job);
-                let _ = sender.send((i, j, raw, started.elapsed()));
-            });
+        for commit in commits_of(check, merge_base, tip) {
+            for path in given {
+                let content: Arc<[u8]> = request
+                    .paths
+                    .iter()
+                    .find(|(p, _)| p == path)
+                    .map(|(_, c)| Arc::from(c.as_slice()))
+                    .unwrap_or_else(|| Arc::from(&[][..]));
+                let job = SessionJob {
+                    check: check.clone(),
+                    path: path.clone(),
+                    content,
+                    commit: commit.clone(),
+                    work_tree: request.work_tree.clone(),
+                    timeout: check.timeout,
+                };
+                let unit = units.len();
+                units.push((i, path.clone()));
+                let sender = sender.clone();
+                let runner = Arc::clone(&runner);
+                // A runner that overstays is left behind; its answer is dropped.
+                std::thread::spawn(move || {
+                    let raw = runner.run(&job);
+                    let _ = sender.send((unit, raw, started.elapsed()));
+                });
+            }
         }
     }
     drop(sender);
-    let mut answers: Vec<Vec<Option<Raw>>> = routes.iter().map(|g| vec![None; g.len()]).collect();
+    let mut answers: Vec<Option<Raw>> = vec![None; units.len()];
     let mut took: Vec<Duration> = vec![Duration::ZERO; checks.len()];
-    let mut left = jobs.len();
+    let until = |i: usize| started + checks[i].timeout + GRACE;
+    let mut left = units.len();
     while left > 0 {
         let now = Instant::now();
         if now >= deadline {
             return Err(over_ceiling(request.timeout));
         }
-        let last = jobs
+        let last = units
             .iter()
-            .filter(|(i, j, _)| answers[*i][*j].is_none())
-            .map(|(_, _, until)| *until)
+            .zip(&answers)
+            .filter(|(_, a)| a.is_none())
+            .map(|((i, _), _)| until(*i))
             .max()
             .unwrap_or(now);
         if now >= last {
             break;
         }
         match receiver.recv_timeout(last.min(deadline) - now) {
-            Ok((i, j, raw, at)) => {
+            Ok((unit, raw, at)) => {
+                let i = units[unit].0;
                 let limit = checks[i].timeout + GRACE;
-                answers[i][j] = Some(if at > limit { Raw::TimedOut } else { raw });
+                answers[unit] = Some(if at > limit { Raw::TimedOut } else { raw });
                 took[i] = took[i].max(at);
                 left -= 1;
             }
@@ -409,16 +454,17 @@ fn run_checks<'a>(
     if Instant::now() >= deadline && left > 0 {
         return Err(over_ceiling(request.timeout));
     }
+    let mut reads: Vec<Vec<(String, RunRead)>> = vec![Vec::new(); checks.len()];
+    for ((i, path), raw) in units.into_iter().zip(answers) {
+        let read = judge::read_run(&checks[i], 1, raw.unwrap_or(Raw::TimedOut));
+        reads[i].push((path, read));
+    }
     Ok(checks
         .iter()
         .zip(routes)
-        .zip(answers)
+        .zip(reads)
         .enumerate()
-        .map(|(i, ((check, given), raws))| {
-            let reads = raws
-                .into_iter()
-                .map(|raw| judge::read_run(check, 1, raw.unwrap_or(Raw::TimedOut)))
-                .collect();
+        .map(|(i, ((check, given), reads))| {
             let duration = if took[i].is_zero() && !given.is_empty() {
                 check.timeout
             } else {
@@ -437,31 +483,57 @@ fn over_ceiling(timeout: Duration) -> RunError {
 }
 
 /// Reads each `--content`: a file, or `-` for `stdin`, which at most one path may use. Each is
-/// read to one byte past the per-path limit, so an oversized one is refused, not read whole.
+/// read to one byte past the per-path limit, so an oversized one is refused, not read whole, and
+/// all of them within `timeout`, so a file that never opens or closes ends the call.
 pub(crate) fn read_contents(
     pairs: Vec<(String, String)>,
     stdin: impl io::Read + Send + 'static,
+    timeout: Duration,
 ) -> Result<Vec<(String, Vec<u8>)>, RunError> {
-    use std::io::Read as _;
     if pairs.iter().filter(|(_, c)| c == "-").count() > 1 {
         return Err(RunError::usage("at most one --content is `-`, for stdin"));
     }
+    let deadline = Instant::now() + timeout;
     let mut stdin = Some(stdin);
     let mut out = Vec::with_capacity(pairs.len());
     for (path, content) in pairs {
-        let bytes = if content == "-" {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let read = if content == "-" {
             let input = stdin.take().expect("one `-` at most");
-            read_within(input, CALL_TIMEOUT, MAX_PATH_BYTES)?
+            read_within(input, left, MAX_PATH_BYTES)
         } else {
-            let mut bytes = Vec::new();
-            std::fs::File::open(&content)
-                .and_then(|f| f.take(MAX_PATH_BYTES + 1).read_to_end(&mut bytes))
-                .map_err(|e| {
-                    RunError::usage(format!("the --content for {path} cannot be read: {e}"))
-                })?;
-            bytes
+            read_within(Opened::new(&content), left, MAX_PATH_BYTES)
         };
+        let bytes = read.map_err(|e| {
+            let message = format!("the --content for {path} cannot be read: {}", e.message);
+            e.with_message(message)
+        })?;
         out.push((path, bytes));
     }
     Ok(out)
+}
+
+/// A file opened on its first read, so opening one that blocks, such as a FIFO with no writer,
+/// happens inside `read_within`'s deadline.
+struct Opened {
+    path: PathBuf,
+    file: Option<std::fs::File>,
+}
+
+impl Opened {
+    fn new(path: &str) -> Self {
+        Self {
+            path: PathBuf::from(path),
+            file: None,
+        }
+    }
+}
+
+impl io::Read for Opened {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.file.is_none() {
+            self.file = Some(std::fs::File::open(&self.path)?);
+        }
+        self.file.as_mut().map_or(Ok(0), |f| f.read(buf))
+    }
 }
