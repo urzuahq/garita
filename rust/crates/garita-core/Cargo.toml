@@ -16,3 +16,5 @@ serde_json.workspace = true
 thiserror.workspace = true
 yaml_serde.workspace = true
 regex.workspace = true
+caseless.workspace = true
+unicode-normalization.workspace = true

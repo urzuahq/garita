@@ -499,6 +499,18 @@ pub struct Risk {
 }
 
 impl Risk {
+    /// Each property at the stricter of its value and `other`'s; the class is left alone.
+    pub fn tighten(&mut self, other: &Risk) {
+        self.needs_person |= other.needs_person;
+        self.approvals = self.approvals.max(other.approvals);
+        self.requires = self.requires.max(other.requires);
+        self.author_counts = self
+            .author_counts
+            .zip(other.author_counts)
+            .map(|(a, b)| a && b);
+        self.enforced = self.enforced.zip(other.enforced).map(|(a, b)| a || b);
+    }
+
     /// A change whose merge base's policy could not be read: no class, and a person decides.
     pub fn base_unreadable() -> Self {
         Self {

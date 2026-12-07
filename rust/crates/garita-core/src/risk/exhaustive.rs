@@ -1,11 +1,17 @@
-//! RFC-10 §3 harnesses (i) and (ii), as exhaustive tests over the bounds of §2.
+//! RFC-10 §3 harnesses (i) and (ii), as exhaustive tests over the bounds of §2, and RFC-12 §3's
+//! property that the combined result never asks for less than either arm.
+
+use std::num::NonZeroUsize;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::{BUILTIN_PROTECTED, MatchRule, Matched, RiskClass, RiskPolicy, Session, Touched};
-use crate::glob;
+use crate::config::EvidenceAccept;
+use crate::glob::{self, Arm};
 use crate::mutation::Mutation;
 use crate::report::RiskSource;
 
-const P: [&str; 4] = ["src/**", "docs/[a-c]*.md", "*.{yml,yaml}", ".github/**"];
+const P: [&str; 4] = ["Src/**", "docs/[a-c]*.md", "*.{yml,yaml}", ".github/**"];
 const Q: [&str; 5] = [
     "src/a.rs",
     "docs/b.md",
@@ -13,7 +19,7 @@ const Q: [&str; 5] = [
     ".github/workflows/ci.yml",
     "README",
 ];
-const WIDENED: [&str; 9] = [
+const WIDENED: [&str; 12] = [
     ".garita/config.yaml",
     "spec/a.tla",
     "m.QNT",
@@ -23,24 +29,30 @@ const WIDENED: [&str; 9] = [
     "tla",
     "a/b.qn",
     "qnt",
+    ".Garita/config.yaml",
+    ".GitHub/Workflows/ci.yml",
+    "spec/a.Tl\u{e1}",
 ];
 const NAMES: [&str; 3] = ["low", "mid", "high"];
 
-/// Which pattern of P or the built-in list matches which path, computed once with the real matcher.
+/// Which pattern of P or the built-in list matches which path under each arm, computed once with
+/// the real matcher.
 struct Table {
     patterns: Vec<&'static str>,
     paths: Vec<&'static str>,
-    hits: Vec<bool>,
+    hits: [Vec<bool>; 2],
 }
 
 impl Table {
     fn new() -> Self {
         let patterns: Vec<&str> = P.iter().chain(BUILTIN_PROTECTED.iter()).copied().collect();
         let paths: Vec<&str> = Q.iter().chain(WIDENED.iter()).copied().collect();
-        let hits = patterns
-            .iter()
-            .flat_map(|p| paths.iter().map(|path| glob::matches(p, path)))
-            .collect();
+        let hits = Arm::BOTH.map(|arm| {
+            patterns
+                .iter()
+                .flat_map(|p| paths.iter().map(move |path| glob::matches_by(arm, p, path)))
+                .collect()
+        });
         Self {
             patterns,
             paths,
@@ -48,53 +60,84 @@ impl Table {
         }
     }
 
-    fn matches(&self, pattern: &str, path: &str) -> bool {
+    fn matches(&self, arm: Arm, pattern: &str, path: &str) -> bool {
         let i = self.patterns.iter().position(|p| *p == pattern);
         let j = self.paths.iter().position(|p| *p == path);
         let (Some(i), Some(j)) = (i, j) else {
             panic!("{pattern:?} or {path:?} is outside the table");
         };
-        self.hits[i * self.paths.len() + j]
+        let arm = usize::from(arm == Arm::Folded);
+        self.hits[arm][i * self.paths.len() + j]
     }
 
-    fn protected(&self, policy: &RiskPolicy, builtin: &[&str], path: &str) -> bool {
+    fn protected_by(&self, arm: Arm, policy: &RiskPolicy, builtin: &[&str], path: &str) -> bool {
         builtin
             .iter()
             .copied()
             .chain(policy.protected.iter().map(String::as_str))
-            .any(|p| self.matches(p, path))
+            .any(|p| self.matches(arm, p, path))
+    }
+
+    fn protected(&self, policy: &RiskPolicy, builtin: &[&str], path: &str) -> bool {
+        Arm::BOTH
+            .iter()
+            .any(|arm| self.protected_by(*arm, policy, builtin, path))
     }
 
     fn rule_classes<'a>(
         &'a self,
+        arm: Arm,
         policy: &'a RiskPolicy,
         path: &'a str,
     ) -> impl Iterator<Item = usize> + 'a {
         policy
             .rules
             .iter()
-            .filter(move |r| r.paths.iter().any(|p| self.matches(p, path)))
+            .filter(move |r| r.paths.iter().any(|p| self.matches(arm, p, path)))
             .map(|r| r.class)
     }
 
-    /// RFC-3 §3 stated directly.
-    fn reference_path(&self, policy: &RiskPolicy, builtin: &[&str], path: &str) -> usize {
+    /// RFC-3 §3 stated directly, for one arm.
+    fn reference_path(&self, arm: Arm, policy: &RiskPolicy, builtin: &[&str], path: &str) -> usize {
         let highest = policy.classes.len() - 1;
-        if self.protected(policy, builtin, path) {
+        if self.protected_by(arm, policy, builtin, path) {
             return highest;
         }
-        self.rule_classes(policy, path)
+        self.rule_classes(arm, policy, path)
             .max()
             .or(policy.default)
             .unwrap_or(highest)
     }
 
-    fn reference_class(&self, policy: &RiskPolicy, builtin: &[&str], touched: &[Touched]) -> usize {
+    fn reference_arm(
+        &self,
+        arm: Arm,
+        policy: &RiskPolicy,
+        builtin: &[&str],
+        touched: &[Touched],
+    ) -> usize {
         sides(touched)
-            .map(|path| self.reference_path(policy, builtin, path))
+            .map(|path| self.reference_path(arm, policy, builtin, path))
             .max()
             .unwrap_or_else(|| policy.default.unwrap_or(policy.classes.len() - 1))
     }
+
+    /// RFC-12 §3: the class the order ranks higher of the two arms.
+    fn reference_class(&self, policy: &RiskPolicy, builtin: &[&str], touched: &[Touched]) -> usize {
+        Arm::BOTH
+            .iter()
+            .map(|arm| self.reference_arm(*arm, policy, builtin, touched))
+            .max()
+            .unwrap_or_default()
+    }
+}
+
+/// The class the order ranks higher of the two arms.
+fn class_of(matched: &Matched) -> usize {
+    matched
+        .folded
+        .as_ref()
+        .map_or(matched.class, |f| f.class.max(matched.class))
 }
 
 fn sides(touched: &[Touched]) -> impl Iterator<Item = &str> {
@@ -132,6 +175,24 @@ fn rule_lists(classes: usize, max_rules: usize) -> Vec<Vec<MatchRule>> {
     out
 }
 
+/// The fields are out of step with the order, so the higher class asks for less on some, as
+/// RFC-12 §3 warns.
+fn class(name: &str) -> RiskClass {
+    let (requires, approvals, author_counts, evidence, session) = match name {
+        "low" => (2, 1, false, Some(EvidenceAccept::Ci), Session::Refuse),
+        "mid" => (0, 0, true, None, Session::Ask),
+        _ => (1, 0, true, Some(EvidenceAccept::Local), Session::Ask),
+    };
+    RiskClass {
+        name: name.to_string(),
+        requires,
+        approvals,
+        author_counts,
+        evidence,
+        session,
+    }
+}
+
 /// 1 to 3 classes, up to `max_rules` rules, no protected pattern or one of P, any `default`.
 /// Most classes and the lowest default come first, so a twin that loses the class fails there.
 fn policies(max_rules: usize) -> Vec<RiskPolicy> {
@@ -141,17 +202,7 @@ fn policies(max_rules: usize) -> Vec<RiskPolicy> {
             for protected in std::iter::once(None).chain(P.iter().map(Some)) {
                 for default in (0..classes).map(Some).chain(std::iter::once(None)) {
                     out.push(RiskPolicy {
-                        classes: NAMES[..classes]
-                            .iter()
-                            .map(|name| RiskClass {
-                                name: (*name).to_string(),
-                                requires: 0,
-                                approvals: 0,
-                                author_counts: false,
-                                evidence: None,
-                                session: Session::Refuse,
-                            })
-                            .collect(),
+                        classes: NAMES[..classes].iter().map(|n| class(n)).collect(),
                         default,
                         protected: protected.iter().map(|p| (**p).to_string()).collect(),
                         enforce: true,
@@ -209,6 +260,12 @@ impl Covers {
         }
     }
 
+    fn add(&mut self, other: &Covers) {
+        for ((_, total), (_, count)) in self.0.iter_mut().zip(&other.0) {
+            *total += count;
+        }
+    }
+
     fn assert_reached(&self, suite: &str) {
         for (name, count) in &self.0 {
             assert!(*count > 0, "{suite} never reached {name}");
@@ -216,7 +273,7 @@ impl Covers {
     }
 }
 
-const AGREEMENT_COVERS: [&str; 7] = [
+const AGREEMENT_COVERS: [&str; 9] = [
     "a path that matches a protected pattern",
     "a path that matches only a rule",
     "a path that matches nothing",
@@ -224,6 +281,8 @@ const AGREEMENT_COVERS: [&str; 7] = [
     "a path that is also a side of a rename",
     "two rules where the later one is higher",
     "an unmatched path that gets default",
+    "a change folding ranks higher",
+    "a change folding alone would rank lower",
 ];
 
 fn agreement_covers(
@@ -235,8 +294,8 @@ fn agreement_covers(
 ) {
     let builtin = BUILTIN_PROTECTED.as_slice();
     for path in sides(touched) {
-        let protected = table.protected(policy, builtin, path);
-        let rules: Vec<usize> = table.rule_classes(policy, path).collect();
+        let protected = table.protected_by(Arm::Exact, policy, builtin, path);
+        let rules: Vec<usize> = table.rule_classes(Arm::Exact, policy, path).collect();
         covers.hit(AGREEMENT_COVERS[0], protected);
         covers.hit(AGREEMENT_COVERS[1], !protected && !rules.is_empty());
         covers.hit(AGREEMENT_COVERS[2], !protected && rules.is_empty());
@@ -247,8 +306,8 @@ fn agreement_covers(
         from: Some(from),
     }) = touched.first()
     {
-        let sides_differ = table.reference_path(policy, builtin, from)
-            != table.reference_path(policy, builtin, path);
+        let sides_differ = table.reference_path(Arm::Exact, policy, builtin, from)
+            != table.reference_path(Arm::Exact, policy, builtin, path);
         covers.hit(AGREEMENT_COVERS[3], sides_differ);
         let shared = touched
             .get(1)
@@ -261,9 +320,14 @@ fn agreement_covers(
             && policy.default.is_some()
             && sides(touched).any(|path| {
                 !table.protected(policy, builtin, path)
-                    && table.rule_classes(policy, path).next().is_none()
+                    && Arm::BOTH
+                        .iter()
+                        .all(|arm| table.rule_classes(*arm, policy, path).next().is_none())
             }),
     );
+    let [exact, folded] = Arm::BOTH.map(|arm| table.reference_arm(arm, policy, builtin, touched));
+    covers.hit(AGREEMENT_COVERS[7], folded > exact);
+    covers.hit(AGREEMENT_COVERS[8], folded < exact);
 }
 
 fn agreement(mutation: Mutation) -> usize {
@@ -271,28 +335,73 @@ fn agreement(mutation: Mutation) -> usize {
     let policies = policies(2);
     let changes = changes(&Q, true, true);
     assert_eq!((policies.len(), changes.len()), (4_445, 88));
+    let parts = in_parallel(&policies, |policies| {
+        let mut covers = Covers::new(&AGREEMENT_COVERS);
+        let mut cases = 0;
+        for policy in policies {
+            for touched in &changes {
+                let expected = table.reference_class(policy, &BUILTIN_PROTECTED, touched);
+                let matched = policy.match_change_in(&BUILTIN_PROTECTED, touched, mutation);
+                assert_eq!(
+                    class_of(&matched),
+                    expected,
+                    "match_change disagrees with the reference: {policy:?} {touched:?}"
+                );
+                agreement_covers(&mut covers, &table, policy, touched, &matched);
+                let risk = policy.report(matched);
+                assert_eq!(
+                    risk.class.as_deref(),
+                    Some(policy.classes[expected].name.as_str()),
+                    "report names another class: {policy:?} {touched:?}"
+                );
+                cases += 1;
+            }
+        }
+        (covers, cases)
+    });
     let mut covers = Covers::new(&AGREEMENT_COVERS);
     let mut cases = 0;
-    for policy in &policies {
-        for touched in &changes {
-            let expected = table.reference_class(policy, &BUILTIN_PROTECTED, touched);
-            let matched = policy.match_change_in(&BUILTIN_PROTECTED, touched, mutation);
-            assert_eq!(
-                matched.class, expected,
-                "match_change disagrees with the reference: {policy:?} {touched:?}"
-            );
-            agreement_covers(&mut covers, &table, policy, touched, &matched);
-            let risk = policy.report(matched);
-            assert_eq!(
-                risk.class.as_deref(),
-                Some(policy.classes[expected].name.as_str()),
-                "report names another class: {policy:?} {touched:?}"
-            );
-            cases += 1;
-        }
+    for (part, count) in parts {
+        covers.add(&part);
+        cases += count;
     }
     covers.assert_reached("(i)");
     cases
+}
+
+/// `run` over small chunks of `items` that threads take in turn; after a panic no chunk is
+/// started, and the panic is resumed with its own message.
+fn in_parallel<T: Sync, R: Send>(items: &[T], run: impl Fn(&[T]) -> R + Sync) -> Vec<R> {
+    let chunks: Vec<&[T]> = items.chunks(32).collect();
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let threads = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut out = Vec::new();
+                    while !failed.load(Ordering::Relaxed) {
+                        let Some(chunk) = chunks.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                            break;
+                        };
+                        match catch_unwind(AssertUnwindSafe(|| run(chunk))) {
+                            Ok(part) => out.push(part),
+                            Err(payload) => {
+                                failed.store(true, Ordering::Relaxed);
+                                resume_unwind(payload);
+                            }
+                        }
+                    }
+                    out
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_else(|payload| resume_unwind(payload)))
+            .collect()
+    })
 }
 
 #[test]
@@ -316,22 +425,24 @@ fn assert_protected_wins(
 ) {
     let matched = policy.match_change_in(builtin, touched, mutation);
     let highest = policy.classes.len() - 1;
+    let class = class_of(&matched);
+    let risk = policy.report(matched);
     let is_protected_pattern =
         |p: &str| builtin.contains(&p) || policy.protected.iter().any(|d| d == p);
     for path in sides(touched).filter(|p| table.protected(policy, builtin, p)) {
-        let named = matched
+        let named = risk
             .matched_by
             .iter()
             .any(|m| m.path == path && is_protected_pattern(&m.pattern));
         assert_eq!(
-            matched.class, highest,
+            class, highest,
             "a protected path did not get the highest class: {path:?} {builtin:?} {policy:?} \
              {touched:?}"
         );
         assert!(
-            matched.source == RiskSource::Matched && named,
+            risk.source == RiskSource::Matched && named,
             "a protected pattern did not set the class: {path:?} {builtin:?} {policy:?} \
-             {touched:?} {matched:?}"
+             {touched:?} {risk:?}"
         );
     }
 }
@@ -359,10 +470,14 @@ fn protected_with_the_list_as_an_input(mutation: Mutation) -> usize {
             for touched in &changes {
                 assert_protected_wins(&table, policy, builtin, touched, mutation);
                 for path in sides(touched).filter(|p| table.protected(policy, builtin, p)) {
-                    let by_builtin = builtin.iter().any(|p| table.matches(p, path));
+                    let by_builtin = builtin
+                        .iter()
+                        .any(|p| Arm::BOTH.iter().any(|arm| table.matches(*arm, p, path)));
                     covers.hit(INPUT_COVERS[0], by_builtin);
                     covers.hit(INPUT_COVERS[1], !by_builtin);
-                    let lower_rule = table.rule_classes(policy, path).any(|c| c < highest);
+                    let lower_rule = Arm::BOTH
+                        .iter()
+                        .any(|arm| table.rule_classes(*arm, policy, path).any(|c| c < highest));
                     covers.hit(INPUT_COVERS[2], lower_rule);
                     covers.hit(INPUT_COVERS[3], policy.default.is_some_and(|d| d < highest));
                 }
@@ -390,7 +505,7 @@ fn protected_with_the_real_list(mutation: Mutation) -> usize {
     let policies = policies(1);
     let paths: Vec<&str> = Q.iter().chain(WIDENED.iter()).copied().collect();
     let changes = changes(&paths, false, false);
-    assert_eq!((policies.len(), changes.len()), (445, 197));
+    assert_eq!((policies.len(), changes.len()), (445, 290));
     let mut alone = [0usize; BUILTIN_PROTECTED.len()];
     let mut near_misses = 0;
     let mut cases = 0;
@@ -399,7 +514,11 @@ fn protected_with_the_real_list(mutation: Mutation) -> usize {
             assert_protected_wins(&table, policy, &BUILTIN_PROTECTED, touched, mutation);
             for path in sides(touched) {
                 let hits: Vec<usize> = (0..BUILTIN_PROTECTED.len())
-                    .filter(|i| table.matches(BUILTIN_PROTECTED[*i], path))
+                    .filter(|i| {
+                        Arm::BOTH
+                            .iter()
+                            .any(|arm| table.matches(*arm, BUILTIN_PROTECTED[*i], path))
+                    })
                     .collect();
                 if let [only] = hits[..] {
                     alone[only] += 1;
@@ -421,7 +540,7 @@ fn protected_with_the_real_list(mutation: Mutation) -> usize {
 
 #[test]
 fn protected_paths_get_the_highest_class_with_the_real_list() {
-    assert_eq!(protected_with_the_real_list(Mutation::None), 87_665);
+    assert_eq!(protected_with_the_real_list(Mutation::None), 129_050);
 }
 
 #[test]
@@ -445,7 +564,8 @@ fn concrete_paths(mutation: Mutation) -> usize {
             ] {
                 let matched = policy.match_change_in(&BUILTIN_PROTECTED, &touched, mutation);
                 assert_eq!(
-                    matched.class, highest,
+                    class_of(&matched),
+                    highest,
                     "a built-in protected path did not get the highest class: {policy:?} \
                      {touched:?}"
                 );
@@ -465,4 +585,90 @@ fn concrete_protected_paths_get_the_highest_class() {
 #[should_panic(expected = "a built-in protected path did not get the highest class")]
 fn twin_skipping_the_protected_lookup_on_concrete_paths() {
     concrete_paths(Mutation::SkipProtected);
+}
+
+const LAXER_COVERS: [&str; 3] = [
+    "a change folding alone would rank lower",
+    "a property the lower-ranked arm raises",
+    "evidence the two arms share none of",
+];
+
+/// RFC-12 §3: per field, the combined result never asks for less than either arm.
+fn folded_never_asks_for_less(mutation: Mutation) -> usize {
+    let policies = policies(1);
+    let changes = changes(&Q, true, true);
+    let mut covers = Covers::new(&LAXER_COVERS);
+    let mut cases = 0;
+    for policy in &policies {
+        for touched in &changes {
+            let arms = Arm::BOTH
+                .map(|arm| policy.match_arm(arm, &BUILTIN_PROTECTED, touched, Mutation::None));
+            let combined = policy.match_change_in(&BUILTIN_PROTECTED, touched, mutation);
+            let [exact, _] = &arms;
+            let ranks_lower = combined
+                .folded
+                .as_ref()
+                .is_some_and(|f| f.class < exact.class)
+                || combined.class < exact.class;
+            covers.hit(LAXER_COVERS[0], ranks_lower);
+            let (session, evidence) = (
+                policy.session(&combined),
+                policy.evidence(&combined, EvidenceAccept::Any),
+            );
+            covers.hit(LAXER_COVERS[2], evidence.is_empty());
+            let risk = policy.report(combined);
+            let rank = |name: &Option<String>| {
+                policy
+                    .classes
+                    .iter()
+                    .position(|c| Some(&c.name) == name.as_ref())
+            };
+            let top = rank(&risk.class).and_then(|c| policy.classes.get(c));
+            covers.hit(
+                LAXER_COVERS[1],
+                top.is_some_and(|c| {
+                    risk.requires > Some(c.requires) || risk.approvals > Some(c.approvals)
+                }),
+            );
+            for (arm, matched) in Arm::BOTH.iter().zip(arms) {
+                let arm_session = policy.session(&matched);
+                let arm_evidence = policy.evidence(&matched, EvidenceAccept::Any);
+                let one = policy.report(matched);
+                let laxer = [
+                    rank(&risk.class) < rank(&one.class),
+                    one.needs_person && !risk.needs_person,
+                    risk.approvals < one.approvals,
+                    risk.requires < one.requires,
+                    risk.author_counts > one.author_counts,
+                    arm_session == Session::Refuse && session == Session::Ask,
+                    evidence.iter().any(|e| !arm_evidence.contains(e)),
+                ];
+                assert!(
+                    !laxer.contains(&true),
+                    "the combined result asks for less than the {arm:?} arm: {laxer:?} {policy:?} \
+                     {touched:?}"
+                );
+            }
+            cases += 1;
+        }
+    }
+    covers.assert_reached("the folded property");
+    cases
+}
+
+#[test]
+fn the_combined_result_never_asks_for_less_than_either_arm() {
+    assert_eq!(folded_never_asks_for_less(Mutation::None), 39_160);
+}
+
+#[test]
+#[should_panic(expected = "the combined result asks for less than the Exact arm")]
+fn twin_keeping_the_folded_match_alone_asks_for_less() {
+    folded_never_asks_for_less(Mutation::FoldedOnly);
+}
+
+#[test]
+#[should_panic(expected = "the combined result asks for less than the Folded arm")]
+fn twin_keeping_the_exact_match_alone_asks_for_less() {
+    folded_never_asks_for_less(Mutation::ExactOnly);
 }

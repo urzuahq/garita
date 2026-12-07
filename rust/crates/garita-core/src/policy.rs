@@ -39,7 +39,7 @@ pub enum PathSource {
 pub struct PolicyMatch {
     pub pattern: String,
     pub class: String,
-    /// Whether the entry came from the folded match; always false while the matcher is exact.
+    /// Whether only the folded match found it (RFC-12 §3).
     pub folded: bool,
 }
 
@@ -173,7 +173,12 @@ pub fn answer(path: &str, facts: Facts, judged: Judged) -> PathAnswer {
 }
 
 pub fn builtin_protected(path: &str) -> bool {
-    BUILTIN_PROTECTED.iter().any(|p| glob::matches(p, path))
+    glob::Arm::BOTH.iter().any(|arm| {
+        let path = glob::prepare(*arm, path);
+        BUILTIN_PROTECTED
+            .iter()
+            .any(|p| glob::matches_prepared(p, &path))
+    })
 }
 
 /// Relative, with no empty, `.` or `..` segment, and no `\` or NUL.

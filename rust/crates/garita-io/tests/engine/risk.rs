@@ -55,6 +55,20 @@ fn by(path: &str, pattern: &str, class: &str) -> MatchedBy {
 }
 
 #[test]
+fn a_case_variant_of_a_protected_path_takes_the_highest_class_in_ci() {
+    let policy = POLICY.replace(
+        "  default: core\n",
+        "  default: core\n  protected: [\".agent/**\"]\n",
+    );
+    let repo = branched(&policy, &[".Agent/x"]);
+    let (_, risk) = push(&repo);
+    let risk = risk.unwrap();
+    assert_eq!(risk.class.as_deref(), Some("guarded"));
+    assert!(risk.needs_person);
+    assert_eq!(risk.matched_by, [by(".Agent/x", ".agent/**", "guarded")]);
+}
+
+#[test]
 fn risk_is_null_when_the_base_declares_no_policy() {
     let repo = branched("", &["crates/core/a.rs"]);
     let (status, risk) = push(&repo);
