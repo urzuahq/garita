@@ -74,9 +74,13 @@ garita judge --git-dir <dir> --work-tree <dir> --root-id <dev>:<ino> --base <oid
   edit, the harness applies the edit first. garita reads each `--content` once into memory, hashes
   those bytes, and hands the same bytes to every check (§2); it never passes the harness's path to
   a tool. A MultiEdit is one call with a pair per file. A path
-  given twice, a `--path` without its `--content`, or content over 1 MiB for a path or 10 MiB in
-  all, is `refuse` for every path (`bad-input`).
-- **`--person`** is the forge login of the person attached to the session, from the harness's own
+  given twice is `not-run` (agent-cli-kit RFC-7 §3), and so is a `--path` without its
+  `--content`, garita's own usage error; a harness reads `not-run` as `refuse`. Content over 1 MiB for a path or
+  10 MiB in all is `refuse` for every path (`bad-input`).
+- **The query document.** The same request may come as agent-cli-kit RFC-7 §3's `judge` query
+  document on stdin. Each pin comes once, as a document key or as a flag; given both ways, the
+  call is `not-run`.
+- **`--person`** (Phase 2; Phase 1 takes no person) is the forge login of the person attached to the session, from the harness's own
   configuration, read at session start and never from the repository. Without it, `ask` is
   `refuse` (RFC-12 open question 9). garita does not authenticate it: the harness's configuration
   lives outside the repository and is read-only to the session, and a login set there wrongly is
@@ -86,13 +90,13 @@ garita judge --git-dir <dir> --work-tree <dir> --root-id <dev>:<ino> --base <oid
 
 **The verdict is the strictest of every source,** ordered `refuse` > `ask` > `allow`:
 
-- each path's RFC-12 `mode`, from the policy at the merge base and the tip (RFC-12 §1);
+- each path's RFC-12 answer (`kind`), from the policy at the merge base and the tip (RFC-12 §1);
 - each session check (§2): a decider finding decides as §4 says, whatever its severity; any other
   finding at `error` is `refuse`; otherwise `allow`. Findings at `warning` and `info` are reported
   and decide nothing.
 
 `ask.whom` is the union of the groups every `ask` needs, and `ask.why` lists each source. A
-`refuse` lists every reason, not the first. Checks still run when a path's mode is `refuse`, so the
+`refuse` lists every reason, not the first. Checks still run when a path's `kind` is `refuse`, so the
 agent sees every problem at once; a path refused by RFC-12 rows 1 to 3 is passed to no check.
 
 **The top-level `verdict` governs every path in the call.** A harness acts on it alone, not on a
@@ -102,7 +106,7 @@ a file outside the call, counts against every path.
 ```json
 {
   "schema_version": 1,
-  "status": "pass",
+  "status": "fail",
   "judge": {
     "tip": "<commit>", "merge_base": "<commit>",
     "verdict": "ask",
@@ -111,7 +115,7 @@ a file outside the call, counts against every path.
                "rule": "diff.decider-required" } ],
     "reasons": [],
     "bound": [ { "path": "docs/adr/ADR-4-x.md", "sha256": "<hex>" } ],
-    "paths": [ { "path": "docs/adr/ADR-4-x.md", "sha256": "<hex>", "mode": "allow",
+    "paths": [ { "path": "docs/adr/ADR-4-x.md", "sha256": "<hex>", "kind": "allow",
                  "reason": "no-person-needed", "verdict": "ask" } ],
     "checks": [ { "name": "records", "status": "pass", "duration_ms": 1900,
                   "findings": [ { "rule": "diff.decider-required", "severity": "error",
@@ -123,12 +127,15 @@ a file outside the call, counts against every path.
 }
 ```
 
-- `status` is `pass` when the call ran to a verdict, whatever the verdict, and `not-run` when it
-  could not: bad pins, no repository, or the 10 s ceiling (§3).
-- `verdict` is `allow`, `ask` or `refuse`. `whom` and `why` are empty unless it is `ask`;
-  `reasons` is empty unless it is `refuse`. A path's own `mode` and `reason` are RFC-12's; its
-  `verdict` is the strictest of its mode and its findings.
-- A path-mode `ask` (RFC-12 row 6) adds `{ "group": null, "source": "policy" }`: any person attached
+- `status` is `pass` with exit 0 when the call ran to `allow`, `fail` with exit 1 when it ran to
+  `ask` or `refuse` (as `garita policy` does; agent-cli-kit RFC-7 §5 leaves the word to the tool),
+  and `not-run` with exit 2 when it could not: bad pins, no repository, or the 10 s ceiling (§3).
+  The example is a sketch of garita's `judge` key; RFC-7's top-level `verdict`, with its `base`
+  and `person` echo and each cause's `<source>/` rule and `message`, sits beside it (§6).
+- The call's word is `allow`, `ask` or `refuse`. `whom` and `why` are empty unless it is `ask`;
+  `reasons` is empty unless it is `refuse`. A path's own `kind` and `reason` are RFC-12's; its
+  `verdict` is the strictest of its `kind` and its findings.
+- A path whose `kind` is `ask` (RFC-12 row 6) adds `{ "group": null, "source": "policy" }`: any person attached
   to the session.
 - **`bound`** is what an answer covers. The harness binds an `allow` or a person's answer to each
   path and its sha256, and checks the bytes written after the write, as RFC-12 §4 says. Different
@@ -137,8 +144,9 @@ a file outside the call, counts against every path.
   judges them: `garita policy` before, and `garita judge` after, where anything but `allow` stops
   the session. The harness copies the file from disk to a file outside the work tree, after RFC-12
   §4's link and hard-link checks on the path, and passes the copy as `--content`.
-- **Anything else is `refuse`**, for every path: a `status` other than `pass`, a `verdict` the
-  client does not know, a path missing from `paths`, or no answer within its ceiling.
+- **Anything else is `refuse`**, for every path: a `not-run`, a word the client does not know, a
+  path missing from `paths`, or no answer within its ceiling. A harness acts on the call's word, and
+  reads `not-run` as `refuse`.
 
 ### 2. Which checks run in session
 
@@ -273,16 +281,19 @@ the check:
 RFC-2 §3's `<tool>/unrecognized-output` finding refuses the same way. So does output it cannot read
 from a tool that exited zero: RFC-2 §3 reads oxlint's zero-exit unreadable output as clean, and in
 session that exception does not hold. RFC-1's `on_crash: warn` does not apply in session. A check's
-failure refuses the call; the call's `status` stays `pass` (§1).
+failure refuses the call, and the call's `status` is `fail` (§1).
 
 ### 6. Contracts
 
 The adapter input (a path, its proposed bytes and a commit), the verdict (`allow`, `ask`, `refuse`,
 `whom`, `why`, `reasons`, `bound`) and the decider finding (§4) are proposed to agent-cli-kit, so a
 native tool can take proposed content and a harness can read any judge's answer. The kit owns them; garita
-implements them. The request and verdict shapes of `garita judge` (§1) align with agent-cli-kit's
-contracts RFC once it merges. Until the kit accepts them, they are garita's extended contract
-(RFC-1 §5).
+implements them. agent-cli-kit RFC-7 fixes the request and verdict shapes, and where §1's example
+differs, RFC-7 wins: the verdict sits under a top-level `verdict` key, and the call's word is
+`verdict.kind`; in garita's `judge.paths`, a path's RFC-12 answer is its `kind` in place of
+`mode`, and its strictest word is garita's own `verdict`; and each reason carries a `<source>/`
+`rule`, `path` and `message`. garita's own keys beside them are its extended
+contract (RFC-1 §5).
 
 ## Phases
 
@@ -346,3 +357,4 @@ settled (Decided so far). Only (a) is open.
 - RFC-11, merged as a Draft in #89 (MILE-6 amends it): approvals belong to the forge.
 - `rust/crates/garita-core/src/adapter/invoke.rs`: the invoke half, which gains the input.
 - agent-cli-kit RFC-1 and RFC-3: the contract a native tool meets.
+- agent-cli-kit RFC-7: the query document, the verdict, the judge report and the needs finding.
