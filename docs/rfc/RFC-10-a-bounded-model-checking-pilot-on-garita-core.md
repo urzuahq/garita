@@ -361,7 +361,7 @@ Which way next?": "a: exhaustive tests + small Kani" (decision 581):
   | A change | Up to 2 touched paths, each possibly a rename | No path, one path, two distinct paths, one rename, or a rename and a path that is one of its sides or `README` (88); for (ii), the 36 with no path beside a rename, and none, one path or one rename on the widened set |
   | (ii)'s built-in list, as an input | Up to 2 symbolic patterns | No pattern or one from P |
   | (iii)'s parsed values | Mappings nested two deep, scalars from a small set | One level deep per section, the accepted record's fallback, inside a fixed valid document; eight values, four for a check entry |
-  | The glob matcher | Symbolic patterns and paths of up to 3 segments × 3 characters | Every string of 0–3 characters over the same 15-character alphabet |
+  | The glob matcher | Symbolic patterns and paths of up to 3 segments × 3 characters | Every string of 0–3 characters over the same 15-character alphabet (16 from 2026-12-07) |
 
 - **What does not change.** The three properties keep their meaning, and none is weakened. Only
   each property's evidence and bound change.
@@ -390,7 +390,8 @@ both after the reset" (decision 1058):
   §3's reference matches in both arms, a property says folding never asks for less than the exact
   match, and the glob tests cover `é` in both forms, U+212A against `k`, and `ß` against `ss` and
   `SS`. The folding tables are tested, not proved. §2's runtime estimate is 57 s, with (iii)'s top
-  level cut to 2 keys to pay for it.
+  level cut to 2 keys to pay for it. Folded calls may cost more than exact ones; Phase 1 measures
+  it.
 - **What does not change.** The three properties, the runtime budget of 60 s, the twins and the
   covers, beside the one twin and the covers the folded arm adds.
 

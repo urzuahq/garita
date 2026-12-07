@@ -40,7 +40,8 @@ A follow-up record, "Judging a proposed edit", extends this query to content and
 - **RFC-3 §3, a class's fields.** A class gains `session: refuse | ask`, `refuse` when omitted
   (§1).
 - **RFC-10 §2 and §3.** The reference function matches as §3 says, and the inputs gain an
-  upper-case letter, a precomposed and decomposed pair, and non-ASCII folds (§3). Amended
+  upper-case letter, and the glob tests gain a precomposed and decomposed pair and non-ASCII folds
+  (§3). Amended
   2026-12-07 (decision 1058).
 - **RFC-1 §7, "Agent hook".** The surface gains a `PreToolUse` hook on the agent's file-writing
   tools that runs `garita policy` (§1).

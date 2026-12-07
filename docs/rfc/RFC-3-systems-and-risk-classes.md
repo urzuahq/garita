@@ -13,8 +13,7 @@ Author: beauwilliams
 > shipped behaviour, for the maintainer to accept: the policy is read at the merge base and at the
 > target branch's tip, the stricter of the two judges a change, and a change with no merge base has
 > an unreadable class (§3, §6). The evidence is issues #85 and #87 and PRs #86 and #90; the draft in
-> PR #89 lists this amendment. Amended 2026-12-07 (decision 1058, answered 2026-12-02), for the
-> maintainer to accept: matching is done exactly and again with Unicode case folding and NFC, and
+> PR #89 lists this amendment. Amended 2026-12-07 (decision 1058, answered 2026-12-02): matching is done exactly and again with Unicode case folding and NFC, and
 > the two-policy combination intersects `evidence` (§3); see Decided so far.
 
 ## Summary
@@ -139,8 +138,11 @@ checks:
   path as well as its new one, so moving a file out of a critical directory is a critical change.
   Amended 2026-12-07 (decision 1058): matching is done twice, exactly and with path and pattern both
   NFC-normalised and Unicode full-case-folded, for `match`, `protected` and the built-ins alike. The
-  two results combine per field as the two policies do below, so the result never asks for less than
-  the exact match does, and `.Agent/x` is judged as `.agent/x`. The folded tokens are RFC-12 §3's.
+  two results combine per field: the class the policy's order ranks higher, `needs_person` if either
+  says so, the larger `approvals` and `requires`, `author_counts` only if both allow it, the
+  intersection of `evidence`, and, once a class has RFC-12's `session`, `refuse` over `ask`. The
+  result never asks for less than the exact match does, and `.Agent/x` is judged as `.agent/x`. The
+  folded tokens are RFC-12 §3's.
 - **An unmatched path gets `default`.** `default` names a declared class; when it is omitted, an
   unmatched path gets the highest class. A path no rule names is never the cheapest case by accident.
 - **Protected paths are the highest class by construction.** `.garita/**`, the forge's CI
