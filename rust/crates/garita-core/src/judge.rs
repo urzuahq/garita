@@ -68,7 +68,7 @@ impl SessionCheck {
         let excluded = self
             .excludes
             .iter()
-            .all(|list| list.iter().any(|g| matches_folded(g, path)));
+            .all(|list| list.iter().any(|g| glob::matches(g, path)));
         included && !excluded
     }
 
@@ -85,11 +85,20 @@ impl SessionCheck {
     }
 }
 
-/// An exact match, or one with pattern and path both ASCII-lowercased, so a path spelled in
-/// another case on a case-insensitive file system is still the check's.
+/// An exact match, or one with pattern and path both folded, so a path a case-insensitive file
+/// system treats as the same is still matched. Only ever used to widen a match, never an exclude.
 pub fn matches_folded(pattern: &str, path: &str) -> bool {
-    glob::matches(pattern, path)
-        || glob::matches(&pattern.to_ascii_lowercase(), &path.to_ascii_lowercase())
+    glob::matches(pattern, path) || glob::matches(&fold(pattern), &fold(path))
+}
+
+/// Simple case folding (upper then lower, so `ſ` is `s` and the Kelvin sign `k`), with the code
+/// points HFS+ ignores dropped.
+fn fold(text: &str) -> String {
+    text.chars()
+        .filter(|c| !crate::policy::hfs_ignored(*c))
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// The units a session check's `examined` counts paths in, in the order garita reads them.

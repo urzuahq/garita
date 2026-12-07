@@ -281,11 +281,7 @@ impl Read {
             .into_iter()
             .flatten()
             .filter_map(|c| c.risk.as_ref())
-            .any(|r| {
-                r.protected
-                    .iter()
-                    .any(|p| p.eq_ignore_ascii_case(&whole) || p == "**")
-            })
+            .any(|r| r.protected.iter().any(|p| *p == whole || p == "**"))
     }
 
     pub(super) fn judge(&self, path: &str) -> Judged {

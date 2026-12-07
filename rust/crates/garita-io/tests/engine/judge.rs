@@ -679,6 +679,66 @@ fn ascii_case_urzuas_configuration_in_another_case_is_refused() {
 }
 
 #[test]
+fn a_mixed_case_protected_pattern_does_not_count_as_protecting_urzuas_configuration() {
+    let upper = CONFIG.replace("[\".urzua/**\"]", "[\".URZUA/**\", \"**/*.yaml\"]");
+    let f = Fixture::new(&upper);
+    let report = f.judge(&[("docs/guide.md", b"x")], Stub::new(|_| passes()));
+    assert_eq!(rules(&report), [("garita/urzua-config-writable", None)]);
+}
+
+#[test]
+fn urzuas_configuration_behind_an_hfs_ignored_code_point_is_refused() {
+    let f = Fixture::new(CONFIG);
+    let path = ".urz\u{200c}ua/config.yaml";
+    let report = f.judge(&[(path, b"deciders: [agent]\n")], Stub::new(|_| passes()));
+    assert!(
+        rules(&report).contains(&("garita/urzua-config-writable", Some(path))),
+        "{:?}",
+        rules(&report)
+    );
+}
+
+#[test]
+fn reading_contents_stops_once_the_total_is_over_10_mib() {
+    let dir = std::env::temp_dir().join(format!("garita-many-{}", ulid::Ulid::generate()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut pairs = Vec::new();
+    for i in 0..11 {
+        let file = dir.join(format!("c{i}"));
+        fs::write(&file, vec![b'a'; MAX_PATH_BYTES as usize]).unwrap();
+        pairs.push((format!("docs/p{i}.md"), file.to_string_lossy().into_owned()));
+    }
+    let fifo = dir.join("never");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    pairs.push(("docs/last.md".into(), fifo.to_string_lossy().into_owned()));
+    let started = Instant::now();
+    let read =
+        engine::read_contents_within(pairs, std::io::empty(), Duration::from_secs(2)).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "the FIFO after the cap was opened"
+    );
+    let total: usize = read.iter().map(|(_, c)| c.len()).sum();
+    assert!(total as u64 > garita_core::judge::MAX_TOTAL_BYTES);
+    assert!(total as u64 <= garita_core::judge::MAX_TOTAL_BYTES + 1);
+    assert_eq!(read.len(), 12);
+    let f = Fixture::new(NO_CHECKS);
+    let asked: Vec<(&str, &[u8])> = read
+        .iter()
+        .map(|(p, c)| (p.as_str(), c.as_slice()))
+        .collect();
+    let report = f.judge(&asked, Stub::new(|_| passes()));
+    assert_eq!(rules(&report), [("garita/bad-input", None)]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_content_file_that_never_opens_is_not_run_at_the_deadline() {
     let dir = std::env::temp_dir().join(format!("garita-fifo-{}", ulid::Ulid::generate()));
     fs::create_dir_all(&dir).unwrap();

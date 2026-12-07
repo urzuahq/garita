@@ -496,18 +496,26 @@ pub(crate) fn read_contents(
     let deadline = Instant::now() + timeout;
     let mut stdin = Some(stdin);
     let mut out = Vec::with_capacity(pairs.len());
+    let mut total: u64 = 0;
     for (path, content) in pairs {
+        if total > MAX_TOTAL_BYTES {
+            // Past the cap the call is refused as `bad-input`, so the rest are never opened.
+            out.push((path, Vec::new()));
+            continue;
+        }
+        let limit = MAX_PATH_BYTES.min(MAX_TOTAL_BYTES - total);
         let left = deadline.saturating_duration_since(Instant::now());
         let read = if content == "-" {
             let input = stdin.take().expect("one `-` at most");
-            read_within(input, left, MAX_PATH_BYTES)
+            read_within(input, left, limit)
         } else {
-            read_within(Opened::new(&content), left, MAX_PATH_BYTES)
+            read_within(Opened::new(&content), left, limit)
         };
         let bytes = read.map_err(|e| {
             let message = format!("the --content for {path} cannot be read: {}", e.message);
             e.with_message(message)
         })?;
+        total += bytes.len() as u64;
         out.push((path, bytes));
     }
     Ok(out)

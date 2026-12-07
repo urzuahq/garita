@@ -135,6 +135,33 @@ fn ascii_case_a_glob_owns_a_path_spelled_in_another_case() {
 }
 
 #[test]
+fn folding_widens_what_a_check_owns_but_never_what_it_excludes() {
+    let c = config(
+        "  records:\n    native: urzua\n    globs: [\"docs/adr/**\"]\n    exclude: [\"docs/adr/README.md\"]\n",
+    );
+    let check = combine(Some(&c), None).remove(0);
+    assert!(!check.owns("docs/adr/README.md"));
+    assert!(
+        check.owns("docs/adr/readme.md"),
+        "a different file on a case-sensitive file system"
+    );
+}
+
+#[test]
+fn unicode_case_and_hfs_ignored_code_points_fold_into_a_checks_globs() {
+    let check = urzua("[\"docs/adr/**\"]");
+    assert!(check.owns("doc\u{17f}/adr/ADR-1.md"), "long s");
+    assert!(check.owns("docs/adr/\u{212a}.md"));
+    assert!(
+        check.owns("docs/a\u{200c}dr/ADR-1.md"),
+        "zero-width non-joiner"
+    );
+    assert!(matches_folded(".urzua/**", ".urz\u{200c}ua/config.yaml"));
+    assert!(matches_folded(".urzua/**", ".URZUA/config.yaml"));
+    assert!(!matches_folded(".urzua/**", ".urzuax/config.yaml"));
+}
+
+#[test]
 fn rfc_13_s2_urzuas_silence_outside_its_records_is_a_pass_when_it_has_no_globs() {
     let c = config("  records:\n    native: urzua\n");
     let check = combine(Some(&c), None).remove(0);

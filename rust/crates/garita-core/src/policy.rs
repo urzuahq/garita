@@ -199,7 +199,7 @@ pub fn names_git_dir(segment: &str) -> bool {
 }
 
 /// The code points HFS+ drops when it compares names.
-fn hfs_ignored(c: char) -> bool {
+pub fn hfs_ignored(c: char) -> bool {
     matches!(c, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}')
 }
 
