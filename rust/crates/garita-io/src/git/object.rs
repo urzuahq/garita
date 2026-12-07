@@ -2,6 +2,8 @@
 //! store is writable by whoever runs in the work tree and git does not check a blob's or a
 //! subtree's hash on read.
 
+use std::io::{self, BufRead, Read};
+
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 
@@ -65,6 +67,25 @@ pub fn parse_batch(oid: &str, out: &[u8]) -> Result<(String, Vec<u8>), GitError>
         return Err(fail("output is not one object"));
     }
     Ok((kind.to_string(), body.to_vec()))
+}
+
+/// The next reply of a `cat-file --batch` stream, as the bytes `parse_batch` takes: a header
+/// alone when it names no size (`<id> missing`), else the header, the body and its newline.
+/// `None` at the end of the stream.
+pub fn read_frame(stream: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
+    let mut frame = Vec::new();
+    if stream.read_until(b'\n', &mut frame)? == 0 {
+        return Ok(None);
+    }
+    let size = frame
+        .strip_suffix(b"\n")
+        .and_then(|header| header.rsplit(|b| *b == b' ').next())
+        .and_then(|last| std::str::from_utf8(last).ok())
+        .and_then(|last| last.parse::<u64>().ok());
+    if let Some(size) = size {
+        Read::take(&mut *stream, size.saturating_add(1)).read_to_end(&mut frame)?;
+    }
+    Ok(Some(frame))
 }
 
 /// The tree a commit's body names.
@@ -171,6 +192,30 @@ mod tests {
         assert!(parse_batch(oid, format!("{oid} missing\n").as_bytes()).is_err());
         let (kind, body) = parse_batch(oid, format!("{oid} blob 0\n\n").as_bytes()).unwrap();
         assert_eq!((kind.as_str(), body.len()), ("blob", 0));
+    }
+
+    #[test]
+    fn a_stream_with_a_missing_reply_splits_into_one_frame_per_reply() {
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        let c = "c".repeat(40);
+        let stream = format!("{a} commit 3\nx\ny\n{b} missing\n{c} blob 0\n\n");
+        let mut reader = stream.as_bytes();
+        let first = read_frame(&mut reader).unwrap().unwrap();
+        let second = read_frame(&mut reader).unwrap().unwrap();
+        let third = read_frame(&mut reader).unwrap().unwrap();
+        assert_eq!(read_frame(&mut reader).unwrap(), None);
+        assert_eq!(parse_batch(&a, &first).unwrap().1, b"x\ny");
+        assert!(parse_batch(&b, &second).is_err());
+        assert_eq!(parse_batch(&c, &third).unwrap().0, "blob");
+    }
+
+    #[test]
+    fn a_short_body_in_a_stream_is_an_error() {
+        let a = "a".repeat(40);
+        let stream = format!("{a} blob 9\nabc");
+        let frame = read_frame(&mut stream.as_bytes()).unwrap().unwrap();
+        assert!(parse_batch(&a, &frame).is_err());
     }
 
     #[test]
