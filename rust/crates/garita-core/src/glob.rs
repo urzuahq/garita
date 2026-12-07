@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 
 use caseless::Caseless;
 use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::{canonical_combining_class, compose, decompose_canonical};
 
 #[cfg(test)]
 use crate::mutation::Mutation;
@@ -55,129 +56,177 @@ enum Segment {
     Tokens(Vec<Token>),
 }
 
-/// How a path and a pattern's literals are spelled before they are compared.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Form {
-    Exact,
-    /// The canonical caseless form (Unicode D145), composed so `?` takes a whole letter.
-    Composed,
-    /// The canonical caseless form decomposed, for a combining mark written after a wildcard.
-    Decomposed,
-}
-
-impl Form {
-    fn apply(self, text: &str) -> Cow<'_, str> {
-        match self {
-            Form::Exact => Cow::Borrowed(text),
-            Form::Composed | Form::Decomposed => Cow::Owned(fold(self, text)),
-        }
-    }
-}
-
-/// A pattern parsed for one arm: each brace alternative as its segments, in the form it takes.
+/// A pattern parsed for one arm: each brace alternative as its segments.
 struct Compiled {
     arm: Arm,
-    alternatives: Vec<(Form, Vec<Segment>)>,
+    alternatives: Vec<Vec<Segment>>,
 }
 
 fn compile(arm: Arm, pattern: &str, #[cfg(test)] mutation: Mutation) -> Compiled {
-    let mut alternatives = Vec::new();
-    for alternative in expand_braces(pattern) {
-        let parse = |form: Form, text: &str| {
-            parse(
-                form,
-                text,
-                #[cfg(test)]
-                mutation,
-            )
-        };
-        if arm == Arm::Exact {
-            alternatives.push((Form::Exact, parse(Form::Exact, &alternative)));
-            continue;
-        }
-        let composed: Cow<'_, str> = if alternative.is_ascii() {
-            Cow::Borrowed(&alternative)
-        } else {
-            Cow::Owned(alternative.nfc().collect())
-        };
-        alternatives.push((Form::Composed, parse(Form::Composed, &composed)));
-        if !alternative.is_ascii() {
-            let decomposed = parse(Form::Decomposed, &alternative);
-            if marks_after_a_wildcard(&decomposed) {
-                alternatives.push((Form::Decomposed, decomposed));
-            }
-        }
-    }
-    Compiled { arm, alternatives }
-}
-
-fn parse(form: Form, alternative: &str, #[cfg(test)] mutation: Mutation) -> Vec<Segment> {
-    segments(alternative)
-        .into_iter()
-        .map(|segment| {
-            if segment == "**" {
-                return Segment::Globstar;
-            }
-            let tokens = tokens(
-                segment,
-                #[cfg(test)]
-                mutation,
-            );
-            Segment::Tokens(fold_tokens(form, tokens))
+    let alternatives = expand_braces(pattern)
+        .iter()
+        .map(|alternative| {
+            let alternative = match arm {
+                Arm::Folded if !alternative.is_ascii() => Cow::Owned(alternative.nfc().collect()),
+                _ => Cow::Borrowed(alternative.as_str()),
+            };
+            segments(&alternative)
+                .into_iter()
+                .map(|segment| {
+                    if segment == "**" {
+                        return Segment::Globstar;
+                    }
+                    let tokens = tokens(
+                        segment,
+                        #[cfg(test)]
+                        mutation,
+                    );
+                    Segment::Tokens(match arm {
+                        Arm::Exact => tokens,
+                        Arm::Folded => fold_tokens(tokens),
+                    })
+                })
+                .collect()
         })
-        .collect()
-}
-
-/// Whether a non-ASCII literal follows a class, `?` or `*`; NFC cannot join it to a letter there.
-fn marks_after_a_wildcard(segments: &[Segment]) -> bool {
-    segments.iter().any(|segment| match segment {
-        Segment::Globstar => false,
-        Segment::Tokens(tokens) => tokens.windows(2).any(|pair| {
-            matches!(pair, [a, Token::Literal(c)] if !matches!(a, Token::Literal(_)) && !c.is_ascii())
-        }),
-    })
+        .collect();
+    Compiled { arm, alternatives }
 }
 
 impl Compiled {
     fn matches(&self, path: &str) -> bool {
-        let split = |form: Form| -> Vec<Vec<char>> {
-            segments(&form.apply(path))
-                .iter()
-                .map(|s| s.chars().collect())
-                .collect()
+        let path = match self.arm {
+            Arm::Exact => Cow::Borrowed(path),
+            Arm::Folded => Cow::Owned(fold(path)),
         };
-        let (mut exact, mut composed, mut decomposed) = (None, None, None);
-        self.alternatives.iter().any(|(form, segments)| {
-            let path = match form {
-                Form::Exact => &mut exact,
-                Form::Composed => &mut composed,
-                Form::Decomposed => &mut decomposed,
-            }
-            .get_or_insert_with(|| split(*form));
-            match_segments(self.arm, segments, path)
-        })
+        let path: Vec<Text> = segments(&path).iter().map(|s| text(self.arm, s)).collect();
+        self.alternatives
+            .iter()
+            .any(|segments| match_segments(self.arm, segments, &path))
     }
 }
 
-/// `text` in the canonical caseless form `form` names (Unicode D145).
-fn fold(form: Form, text: &str) -> String {
+/// A path segment: its characters, or in the folded arm every canonically equivalent spelling.
+enum Text {
+    Chars(Vec<char>),
+    Spellings(Lattice),
+}
+
+/// Spellings as a graph whose edges each carry one character, from node 0 to `end`.
+struct Lattice {
+    edges: Vec<Vec<(char, usize)>>,
+    end: usize,
+}
+
+fn text(arm: Arm, segment: &str) -> Text {
+    if arm == Arm::Exact || segment.is_ascii() {
+        return Text::Chars(segment.chars().collect());
+    }
+    let clusters: Vec<Vec<Vec<char>>> = clusters(segment).iter().map(|c| spellings(c)).collect();
+    if clusters.iter().all(|c| c.len() == 1) {
+        return Text::Chars(clusters.into_iter().flatten().flatten().collect());
+    }
+    let end = clusters.len();
+    let mut edges: Vec<Vec<(char, usize)>> = vec![Vec::new(); end + 1];
+    for (i, spellings) in clusters.iter().enumerate() {
+        for spelling in spellings {
+            let mut from = i;
+            for (k, &c) in spelling.iter().enumerate() {
+                let to = if k + 1 == spelling.len() {
+                    i + 1
+                } else {
+                    edges.push(Vec::new());
+                    edges.len() - 1
+                };
+                if let Some(out) = edges.get_mut(from) {
+                    out.push((c, to));
+                }
+                from = to;
+            }
+        }
+    }
+    Text::Spellings(Lattice { edges, end })
+}
+
+/// Each character with the non-starters after it.
+fn clusters(segment: &str) -> Vec<Vec<char>> {
+    let mut out: Vec<Vec<char>> = Vec::new();
+    for c in segment.chars() {
+        match out.last_mut() {
+            Some(cluster) if canonical_combining_class(c) != 0 => cluster.push(c),
+            _ => out.push(vec![c]),
+        }
+    }
+    out
+}
+
+/// The canonically equivalent spellings of a cluster: its decomposition with any marks that
+/// compose with the first character composed into it, the rest left in order.
+fn spellings(cluster: &[char]) -> Vec<Vec<char>> {
+    let decomposed: Vec<char> = cluster.iter().copied().nfd().collect();
+    let Some((&first, marks)) = decomposed.split_first() else {
+        return Vec::new();
+    };
+    let ccc = canonical_combining_class;
+    let mut out: Vec<Vec<char>> = Vec::new();
+    let mut heads = vec![(first, vec![false; marks.len()])];
+    while let Some((head, used)) = heads.pop() {
+        let rest = marks
+            .iter()
+            .zip(&used)
+            .filter(|(_, u)| !**u)
+            .map(|(m, _)| *m);
+        let spelling: Vec<char> = std::iter::once(head).chain(rest).collect();
+        if out.contains(&spelling) {
+            continue;
+        }
+        out.push(spelling);
+        for (j, &mark) in marks.iter().enumerate() {
+            // A mark moves past an earlier one only when both are non-starters of different classes.
+            let blocked = marks
+                .iter()
+                .zip(&used)
+                .take(j)
+                .any(|(&skipped, &u)| !u && (ccc(skipped) == 0 || ccc(skipped) == ccc(mark)));
+            if used.get(j) == Some(&false) && !blocked {
+                if let Some(composed) = compose(head, mark) {
+                    let mut used = used.clone();
+                    if let Some(u) = used.get_mut(j) {
+                        *u = true;
+                    }
+                    heads.push((composed, used));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `text` in its canonical caseless form (Unicode D145), composed so `?` takes a whole letter.
+fn fold(text: &str) -> String {
     if text.is_ascii() {
         return text.to_ascii_lowercase();
     }
-    let folded = text.nfd().default_case_fold();
-    match form {
-        Form::Decomposed => folded.nfd().collect(),
-        Form::Exact | Form::Composed => folded.nfc().collect(),
-    }
+    text.nfd().default_case_fold().nfc().collect()
 }
 
-/// The composed fold of `c` when it is one character; `ß` folds to two.
+/// The fold of `c` when it is one character; `ß` folds to two.
 fn single_fold(c: char) -> Option<char> {
+    let mut simple = std::iter::once(c).default_case_fold();
+    let first = simple.next()?;
+    if simple.next().is_none() && undecomposed(c) && undecomposed(first) {
+        return Some(first);
+    }
     let mut buf = [0; 4];
-    let folded = fold(Form::Composed, c.encode_utf8(&mut buf));
+    let folded = fold(c.encode_utf8(&mut buf));
     let mut chars = folded.chars();
     let first = chars.next()?;
     chars.next().is_none().then_some(first)
+}
+
+fn undecomposed(c: char) -> bool {
+    let mut same = true;
+    decompose_canonical(c, |x| same &= x == c);
+    same
 }
 
 /// The characters other than itself that fold to a character, ASCII ones by index.
@@ -227,7 +276,7 @@ fn segments(text: &str) -> Vec<&str> {
     text.split('/').filter(|s| !s.is_empty()).collect()
 }
 
-fn match_segments(arm: Arm, pattern: &[Segment], path: &[Vec<char>]) -> bool {
+fn match_segments(arm: Arm, pattern: &[Segment], path: &[Text]) -> bool {
     match pattern.split_first() {
         None => path.is_empty(),
         Some((Segment::Globstar, rest)) => {
@@ -235,9 +284,38 @@ fn match_segments(arm: Arm, pattern: &[Segment], path: &[Vec<char>]) -> bool {
             (0..=path.len()).any(|i| path.get(i..).is_some_and(|p| match_segments(arm, rest, p)))
         }
         Some((Segment::Tokens(tokens), rest)) => path.split_first().is_some_and(|(first, tail)| {
-            match_segment(arm, tokens, first) && match_segments(arm, rest, tail)
+            let here = match first {
+                Text::Chars(chars) => match_segment(arm, tokens, chars),
+                Text::Spellings(lattice) => match_lattice(arm, tokens, lattice),
+            };
+            here && match_segments(arm, rest, tail)
         }),
     }
+}
+
+/// Whether some path through `lattice` matches `pattern`, each token stepping one edge.
+fn match_lattice(arm: Arm, pattern: &[Token], lattice: &Lattice) -> bool {
+    let width = pattern.len() + 1;
+    let mut seen = vec![false; width * lattice.edges.len()];
+    let mut stack = vec![(0, 0)];
+    while let Some((p, node)) = stack.pop() {
+        match seen.get_mut(node * width + p) {
+            Some(slot) if !*slot => *slot = true,
+            _ => continue,
+        }
+        let token = pattern.get(p);
+        if token == Some(&Token::AnyRun) {
+            stack.push((p + 1, node));
+        }
+        for &(c, next) in lattice.edges.get(node).into_iter().flatten() {
+            match token {
+                Some(Token::AnyRun) => stack.push((p, next)),
+                Some(t) if t.accepts(arm, c) => stack.push((p + 1, next)),
+                _ => {}
+            }
+        }
+    }
+    seen.get(lattice.end * width + pattern.len()) == Some(&true)
 }
 
 fn skip_globstars(mut pattern: &[Segment]) -> &[Segment] {
@@ -279,24 +357,21 @@ impl Token {
     }
 }
 
-/// The tokens with each run of literals spelled in `form`.
-fn fold_tokens(form: Form, tokens: Vec<Token>) -> Vec<Token> {
-    if form == Form::Exact {
-        return tokens;
-    }
+/// The folded arm's tokens: each run of literals folded as the path is.
+fn fold_tokens(tokens: Vec<Token>) -> Vec<Token> {
     let mut out = Vec::with_capacity(tokens.len());
     let mut run = String::new();
     for token in tokens {
         match token {
             Token::Literal(c) => run.push(c),
             other => {
-                out.extend(fold(form, &run).chars().map(Token::Literal));
+                out.extend(fold(&run).chars().map(Token::Literal));
                 run.clear();
                 out.push(other);
             }
         }
     }
-    out.extend(fold(form, &run).chars().map(Token::Literal));
+    out.extend(fold(&run).chars().map(Token::Literal));
     out
 }
 
@@ -586,6 +661,52 @@ mod tests {
             assert!(folded(pattern, "cafe\u{301}/x"), "{pattern}");
             assert!(!folded(pattern, "cafe/x"), "{pattern}");
         }
+    }
+
+    #[test]
+    fn a_mark_merged_into_the_last_letter_of_a_literal_run_still_matches() {
+        let cases = [
+            (".git*/**", ".GI\u{164}/x"),
+            (".git*/**", ".gi\u{165}/x"),
+            ("cafe?/**", "CAF\u{c9}/x"),
+            ("\u{ac00}*/**", "\u{ac01}/y"),
+            ("\u{3b9}*/**", "\u{390}x/y"),
+            ("\u{3b9}*/**", "\u{1fd3}x/y"),
+            ("\u{3b9}\u{308}*/**", "\u{390}x/y"),
+        ];
+        for (pattern, path) in cases {
+            assert!(folded(pattern, path), "{pattern} {path}");
+        }
+        assert!(!folded("cafe?/**", "cafe/x"));
+        assert!(!folded(".git*/**", ".gi/x"));
+    }
+
+    #[test]
+    fn a_wildcard_takes_a_letter_with_some_of_its_marks() {
+        let ee = "caf\u{1e17}/x";
+        assert!(folded("caf?\u{301}/**", ee));
+        assert!(folded("caf[\u{113}]\u{301}/**", ee));
+        assert!(folded("caf[\u{112}]\u{301}/**", ee));
+        assert!(folded("caf??\u{301}/**", ee));
+        assert!(!folded("caf[\u{e9}]\u{301}/**", ee));
+        for path in [
+            "\u{1eb9}\u{301}/x",
+            "e\u{323}\u{301}/x",
+            "e\u{301}\u{323}/x",
+        ] {
+            assert!(folded("[\u{e9}x]\u{323}/**", path), "{path}");
+            assert!(folded("[\u{1eb9}x]\u{301}/**", path), "{path}");
+            assert!(!folded("[\u{e9}x]\u{301}/**", path), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_question_mark_takes_a_whole_hangul_syllable_or_one_jamo() {
+        assert!(folded("?/**", "\u{ac01}/y"));
+        assert!(folded("???/**", "\u{ac01}/y"));
+        assert!(folded("??/**", "\u{ac01}/y"));
+        assert!(folded("\u{1100}*/**", "\u{ac01}/y"));
+        assert!(!folded("????/**", "\u{ac01}/y"));
     }
 
     #[test]
