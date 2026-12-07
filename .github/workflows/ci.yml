@@ -75,6 +75,8 @@ jobs:
         with:
           version: v0.4.15
           base-ref: ${{ github.base_ref }}
+          pr-number: ${{ github.event.pull_request.number }}
+          actors: "true"
 
   changeset:
     name: changeset required
