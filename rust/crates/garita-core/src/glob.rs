@@ -18,8 +18,12 @@ const MAX_COMPILED_BYTES: usize = 65_536;
 /// Whether `pattern` is too long, or expands to too much, to match in bounded time; config
 /// rejects it.
 pub fn too_large(pattern: &str) -> bool {
-    pattern.len() > MAX_PATTERN_BYTES
-        || expand_braces(pattern)
+    if pattern.len() > MAX_PATTERN_BYTES {
+        return true;
+    }
+    let alternatives = expand_braces(pattern);
+    alternatives.len() >= MAX_ALTERNATIVES
+        || alternatives
             .iter()
             .map(String::len)
             .try_fold(0usize, |total, n| {
@@ -1166,6 +1170,8 @@ mod tests {
     #[test]
     fn a_pattern_too_large_to_match_in_bounded_time_is_flagged() {
         assert!(!too_large("**/*.{ts,tsx}"));
+        assert!(too_large(&format!("{}x", "{a,b}".repeat(11))));
+        assert!(!too_large(&format!("{}x", "{a,b}".repeat(9))));
         assert!(too_large(&"a".repeat(4097)));
         assert!(too_large(&format!(
             "{}{}",

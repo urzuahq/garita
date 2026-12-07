@@ -835,7 +835,7 @@ impl Walker {
             }
         };
         let expected = match f.get("expected") {
-            Some(v) => self.strings(v, &join(path, "expected")),
+            Some(v) => self.globs(v, &join(path, "expected")),
             None => Some(Vec::new()),
         };
         let skip_markers =
