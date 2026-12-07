@@ -13,7 +13,9 @@ Author: beauwilliams
 > shipped behaviour, for the maintainer to accept: the policy is read at the merge base and at the
 > target branch's tip, the stricter of the two judges a change, and a change with no merge base has
 > an unreadable class (§3, §6). The evidence is issues #85 and #87 and PRs #86 and #90; the draft in
-> PR #89 lists this amendment.
+> PR #89 lists this amendment. Amended 2026-12-07 (decision 1058, answered 2026-12-02), for the
+> maintainer to accept: matching is done exactly and again with Unicode case folding and NFC, and
+> the two-policy combination intersects `evidence` (§3); see Decided so far.
 
 ## Summary
 
@@ -135,6 +137,10 @@ checks:
 - **Matching is deterministic.** A class is matched from the paths a change touches, and the highest
   class any touched path matches is the change's class. A renamed or deleted file matches on its old
   path as well as its new one, so moving a file out of a critical directory is a critical change.
+  Amended 2026-12-07 (decision 1058): matching is done twice, exactly and with path and pattern both
+  NFC-normalised and Unicode full-case-folded, for `match`, `protected` and the built-ins alike. The
+  two results combine per field as the two policies do below, so the result never asks for less than
+  the exact match does, and `.Agent/x` is judged as `.agent/x`. The folded tokens are RFC-12 §3's.
 - **An unmatched path gets `default`.** `default` names a declared class; when it is omitted, an
   unmatched path gets the highest class. A path no rule names is never the cheapest case by accident.
 - **Protected paths are the highest class by construction.** `.garita/**`, the forge's CI
@@ -157,8 +163,9 @@ checks:
     tip, the commit the `--base` ref names as given (or the first base candidate RFC-1 §2 finds).
     The stricter of the two judges the change: the class the tip's `classes` order ranks higher,
     the merge base's on a tie; `needs_person` and `enforced` if either side says so; the larger
-    `approvals` and `requires`; `author_counts` only if both sides allow it; and the union of the
-    two sides' required checks.
+    `approvals` and `requires`; `author_counts` only if both sides allow it; for `evidence`, the
+    intersection of what both sides accept (amended 2026-12-07; the engine does not use a class's
+    `evidence` yet); and the union of the two sides' required checks.
   - **The tip defines what it requires.** A check the tip requires runs the tip's definition, even
     when the merge base requires it too; only a check that only the merge base requires keeps the
     merge base's. Trigger settings come from the tip when it has a policy. When only the merge base
@@ -435,6 +442,14 @@ Decided by the maintainer on 2026-11-29, in answer to "garita: six edge cases of
   `status` stays `skipped`.
 - **Only a check with `{files}` can have a counted `no-input` skip** (§3). A check without `{files}`
   skipped because the change moved or deleted its directories stays unmet.
+
+Decided by the maintainer on 2026-12-02, in answer to "Case folding: amend RFC-3 §3 and RFC-10 for
+RFC-12 §3?": "a: yes, amend RFC-3 and RFC-10 for case folding; garita drafts both after the reset"
+(decision 1058). Edited 2026-12-07:
+
+- **Matching is exact and folded** (§3). Both arms run for `match`, `protected` and the built-ins,
+  and combine per field, so folding never asks for less than the exact match.
+- **Two policies intersect `evidence`** (§3), the follow-up RFC-12 §3 names.
 
 ## Open questions
 
