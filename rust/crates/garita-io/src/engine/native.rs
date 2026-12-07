@@ -179,7 +179,11 @@ pub fn plan<'a>(
                 ));
             }
             if inside.is_empty() {
-                let message = "no file in scope matches this check, so it did not run";
+                let message = if files.is_empty() {
+                    "no file in scope matches this check, so it did not run"
+                } else {
+                    "no file in scope lies where this check runs, so it did not run"
+                };
                 return plan::no_input(check, files, findings, message);
             }
             Input::Paths(inside)

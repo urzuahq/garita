@@ -5,6 +5,17 @@ use garita_core::report::{CheckKind, CheckStatus, RunStatus, Severity, Trigger};
 
 use crate::support::{Repo, check, finding, rules};
 
+/// Narrows the fake tool's gate command to taking paths, not `--base`.
+pub(crate) fn paths_only(repo: &Repo, name: &str) {
+    let path = repo.base().join(format!("{name}.describe"));
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        text.replace(r#"["paths","base-ref"]"#, r#"["paths"]"#),
+    )
+    .unwrap();
+}
+
 pub(crate) fn describe(name: &str, contract: &str) -> String {
     format!(
         r#"{{"name":"{name}","version":"9.9.9","contract_version":"{contract}","system":0,"commands":[
@@ -43,11 +54,11 @@ pub(crate) fn fake(repo: &Repo, name: &str, contract: &str, exit: i32, out: &str
     )
 }
 
-fn native_config(tool: &str, extra: &str) -> String {
+pub(crate) fn native_config(tool: &str, extra: &str) -> String {
     format!("schema_version: 1\nchecks:\n  records:\n    native: {tool}\n{extra}")
 }
 
-fn calls(repo: &Repo, name: &str) -> Vec<String> {
+pub(crate) fn calls(repo: &Repo, name: &str) -> Vec<String> {
     repo.log(name)
         .into_iter()
         .map(|l| l.split_once('|').unwrap().1.to_string())
@@ -450,4 +461,48 @@ fn a_staged_deletion_its_globs_select_runs_the_tool_on_its_default() {
     assert_eq!(out.exit_code(), 0, "{:#?}", out.report);
     assert_eq!(check(&out.report, "records").status, CheckStatus::Pass);
     assert_eq!(calls(&repo, "urzua"), ["describe", "check"]);
+}
+
+#[test]
+fn a_deletion_since_the_base_runs_a_paths_only_tool_on_its_default() {
+    let repo = Repo::new();
+    let tool = fake(&repo, "urzua", "1.0", 0, &report(false, "", 1));
+    paths_only(&repo, "urzua");
+    repo.config(&native_config(&tool, "    globs: [\"docs/**\"]\n"));
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.git(&["rm", "-q", "docs/a.md"]);
+    repo.commit_all("delete");
+    let mut request = repo.request(Trigger::Push);
+    request.base = Some("main".into());
+    let out = repo.run_request(&request);
+    assert_eq!(
+        check(&out.report, "records").status,
+        CheckStatus::Pass,
+        "{:#?}",
+        out.report
+    );
+    assert_eq!(calls(&repo, "urzua"), ["describe", "check"]);
+}
+
+#[test]
+fn files_only_outside_the_cwd_skip_as_lying_elsewhere() {
+    let repo = Repo::new();
+    let tool = fake(&repo, "urzua", "1.0", 0, &report(false, "", 1));
+    repo.config(&native_config(
+        &tool,
+        "    cwd: docs\n    globs: [\"src/**\"]\n",
+    ));
+    repo.write("docs/keep", "k\n");
+    repo.commit_all("base");
+    repo.write("src/b.md", "b\n");
+    repo.stage(&["src/b.md"]);
+    let out = repo.run();
+    assert_eq!(check(&out.report, "records").status, CheckStatus::Skipped);
+    let f = finding(&out.report, "no-input");
+    assert_eq!(
+        f.message,
+        "no file in scope lies where this check runs, so it did not run"
+    );
 }

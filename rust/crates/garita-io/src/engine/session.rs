@@ -888,10 +888,13 @@ fn without_files(checks: &Checks<'_>) -> BTreeSet<String> {
         .collect()
 }
 
+/// Whether a check is given the files in scope; a native check is given paths only through
+/// its `globs`.
 fn takes_files(check: &Check) -> bool {
     match &check.form {
         CheckForm::Run { command, .. } => command.placeholders().contains(&Placeholder::Files),
-        _ => false,
+        CheckForm::Native { .. } => !check.globs.is_empty(),
+        CheckForm::Builtin { .. } => false,
     }
 }
 

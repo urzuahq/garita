@@ -269,15 +269,17 @@ fn a_report_that_blocks_at_exit_zero_still_blocks() {
 }
 
 #[test]
-fn a_not_run_report_is_not_run_whatever_the_exit_code() {
+fn a_not_run_report_at_exit_zero_is_not_run_and_at_exit_one_unrecognized() {
     let out = r#"{"status":"not-run","error":"no config","error_kinds":["config"]}"#;
-    for exit in [0, 1] {
-        let Outcome::NotRun { reason } = parse(out, Some(exit)).outcome else {
-            panic!("exit {exit} not not-run");
-        };
-        assert_eq!(reason.message, "urzua could not run: no config");
-        assert_eq!(reason.kinds, [ErrorKind::Config]);
-    }
+    let Outcome::NotRun { reason } = parse(out, Some(0)).outcome else {
+        panic!("exit 0 not not-run");
+    };
+    assert_eq!(reason.message, "urzua could not run: no config");
+    assert_eq!(reason.kinds, [ErrorKind::Config]);
+    let parsed = parse(out, Some(1));
+    assert_eq!(parsed.outcome, Outcome::Findings);
+    assert_eq!(parsed.findings[0].rule, "urzua/unrecognized-output");
+    assert_eq!(parsed.findings[0].severity, Severity::Error);
 }
 
 #[test]

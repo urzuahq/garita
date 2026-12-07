@@ -119,8 +119,13 @@ fn from_git(root: &Path, kind: ScopeKind, base: Option<&str>) -> Result<Resolved
         }
         ScopeKind::All => Ok(resolved(kind, git::all_files(root)?, None)),
         ScopeKind::Changed | ScopeKind::Affected => match changed(root, base)? {
-            Ok((files, base, note)) => {
+            Ok((files, deleted, base, note)) => {
                 let mut r = resolved(kind, files, Some(base));
+                r.removed.extend(
+                    deleted
+                        .iter()
+                        .map(|f| f.to_string_lossy().replace('\\', "/")),
+                );
                 r.findings.extend(note);
                 Ok(r)
             }
@@ -138,9 +143,9 @@ fn from_git(root: &Path, kind: ScopeKind, base: Option<&str>) -> Result<Resolved
     }
 }
 
-type Changed = (Vec<PathBuf>, String, Option<Finding>);
+type Changed = (Vec<PathBuf>, Vec<PathBuf>, String, Option<Finding>);
 
-/// The changed files, the base they were measured against and any note about it, or why
+/// The changed and deleted files, the base they were measured against and any note about it, or why
 /// there are none.
 fn changed(root: &Path, base: Option<&str>) -> Result<Result<Changed, String>, GitError> {
     let BaseRef {
@@ -150,6 +155,7 @@ fn changed(root: &Path, base: Option<&str>) -> Result<Result<Changed, String>, G
         Err(why) => return Ok(Err(why)),
     };
     let files = git::files_since(root, &merge_base)?;
+    let deleted = git::deleted_since(root, &merge_base)?;
     let note = match base {
         Some(base) if equals_head(root, base)? => {
             let message =
@@ -158,7 +164,7 @@ fn changed(root: &Path, base: Option<&str>) -> Result<Result<Changed, String>, G
         }
         _ => None,
     };
-    Ok(Ok((files, name, note)))
+    Ok(Ok((files, deleted, name, note)))
 }
 
 /// A base ref as found: its name, the commit it named and that commit's merge base with HEAD.

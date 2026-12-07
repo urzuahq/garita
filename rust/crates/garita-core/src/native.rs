@@ -188,7 +188,7 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// Reads the gate report: exit 2 or a `not-run` status is not-run, a report that blocks
+    /// Reads the gate report: exit 2, or a `not-run` status at exit 0, is not-run, a report that blocks
     /// blocks whatever the exit code, a report naming another tool is unrecognized, and
     /// anything else that cannot be read is treated as RFC-2 §3 treats output an adapter cannot
     /// read.
@@ -200,7 +200,7 @@ impl Reader {
         let report = serde_json::from_str::<Value>(output.stdout.trim()).ok();
         let report = report.as_ref().and_then(Value::as_object);
         let status = report.and_then(|r| r.get("status")).and_then(Value::as_str);
-        if exit == 2 || (matches!(exit, 0 | 1) && status == Some("not-run")) {
+        if exit == 2 || (exit == 0 && status == Some("not-run")) {
             return not_run(tool, report);
         }
         let named = report

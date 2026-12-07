@@ -268,6 +268,15 @@ pub fn changed_files(root: &Path, base: &str) -> Result<Vec<PathBuf>, GitError> 
 
 /// Files that HEAD adds, copies, modifies or renames since `merge_base`.
 pub fn files_since(root: &Path, merge_base: &ObjectId) -> Result<Vec<PathBuf>, GitError> {
+    diff_since(root, merge_base, "--diff-filter=ACMR")
+}
+
+/// Files that HEAD deletes since `merge_base`.
+pub fn deleted_since(root: &Path, merge_base: &ObjectId) -> Result<Vec<PathBuf>, GitError> {
+    diff_since(root, merge_base, "--diff-filter=D")
+}
+
+fn diff_since(root: &Path, merge_base: &ObjectId, filter: &str) -> Result<Vec<PathBuf>, GitError> {
     run(
         root,
         [
@@ -277,7 +286,7 @@ pub fn files_since(root: &Path, merge_base: &ObjectId) -> Result<Vec<PathBuf>, G
             "--no-renames",
             "--no-ext-diff",
             "--ignore-submodules=none",
-            "--diff-filter=ACMR",
+            filter,
             merge_base.as_str(),
             "HEAD",
             "--",
