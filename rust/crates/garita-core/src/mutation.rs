@@ -9,6 +9,8 @@ pub(crate) enum Mutation {
     SkipProtected,
     /// `match_change` keeps the folded match alone, dropping the exact one.
     FoldedOnly,
+    /// `match_change` keeps the exact match alone, dropping the folded one.
+    ExactOnly,
     /// A class left unclosed at the end of the pattern indexes past it.
     UnclosedClass,
     /// `combine` intersects the two sides' globs instead of joining them.

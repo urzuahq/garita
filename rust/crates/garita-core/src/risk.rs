@@ -195,6 +195,10 @@ impl RiskPolicy {
         if mutation == Mutation::FoldedOnly {
             return folded;
         }
+        #[cfg(test)]
+        if mutation == Mutation::ExactOnly {
+            return exact;
+        }
         Matched {
             folded: Some(Box::new(folded)),
             ..exact

@@ -16,7 +16,7 @@ const MAX_ALTERNATIVES: usize = 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arm {
     Exact,
-    /// Path and pattern NFC-normalised, then fully case-folded.
+    /// Path and pattern in their canonical caseless form (Unicode D145), fully case-folded.
     Folded,
 }
 
@@ -55,69 +55,129 @@ enum Segment {
     Tokens(Vec<Token>),
 }
 
-/// A pattern parsed for one arm: each brace alternative as its segments.
+/// How a path and a pattern's literals are spelled before they are compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Form {
+    Exact,
+    /// The canonical caseless form (Unicode D145), composed so `?` takes a whole letter.
+    Composed,
+    /// The canonical caseless form decomposed, for a combining mark written after a wildcard.
+    Decomposed,
+}
+
+impl Form {
+    fn apply(self, text: &str) -> Cow<'_, str> {
+        match self {
+            Form::Exact => Cow::Borrowed(text),
+            Form::Composed | Form::Decomposed => Cow::Owned(fold(self, text)),
+        }
+    }
+}
+
+/// A pattern parsed for one arm: each brace alternative as its segments, in the form it takes.
 struct Compiled {
     arm: Arm,
-    alternatives: Vec<Vec<Segment>>,
+    alternatives: Vec<(Form, Vec<Segment>)>,
 }
 
 fn compile(arm: Arm, pattern: &str, #[cfg(test)] mutation: Mutation) -> Compiled {
-    let pattern = match arm {
-        Arm::Folded if !pattern.is_ascii() => Cow::Owned(pattern.nfc().collect()),
-        _ => Cow::Borrowed(pattern),
-    };
-    let alternatives = expand_braces(&pattern)
-        .iter()
-        .map(|alternative| {
-            segments(alternative)
-                .into_iter()
-                .map(|segment| {
-                    if segment == "**" {
-                        return Segment::Globstar;
-                    }
-                    let tokens = tokens(
-                        segment,
-                        #[cfg(test)]
-                        mutation,
-                    );
-                    Segment::Tokens(match arm {
-                        Arm::Exact => tokens,
-                        Arm::Folded => fold_tokens(tokens),
-                    })
-                })
-                .collect()
-        })
-        .collect();
+    let mut alternatives = Vec::new();
+    for alternative in expand_braces(pattern) {
+        let parse = |form: Form, text: &str| {
+            parse(
+                form,
+                text,
+                #[cfg(test)]
+                mutation,
+            )
+        };
+        if arm == Arm::Exact {
+            alternatives.push((Form::Exact, parse(Form::Exact, &alternative)));
+            continue;
+        }
+        let composed: Cow<'_, str> = if alternative.is_ascii() {
+            Cow::Borrowed(&alternative)
+        } else {
+            Cow::Owned(alternative.nfc().collect())
+        };
+        alternatives.push((Form::Composed, parse(Form::Composed, &composed)));
+        if !alternative.is_ascii() {
+            let decomposed = parse(Form::Decomposed, &alternative);
+            if marks_after_a_wildcard(&decomposed) {
+                alternatives.push((Form::Decomposed, decomposed));
+            }
+        }
+    }
     Compiled { arm, alternatives }
+}
+
+fn parse(form: Form, alternative: &str, #[cfg(test)] mutation: Mutation) -> Vec<Segment> {
+    segments(alternative)
+        .into_iter()
+        .map(|segment| {
+            if segment == "**" {
+                return Segment::Globstar;
+            }
+            let tokens = tokens(
+                segment,
+                #[cfg(test)]
+                mutation,
+            );
+            Segment::Tokens(fold_tokens(form, tokens))
+        })
+        .collect()
+}
+
+/// Whether a non-ASCII literal follows a class, `?` or `*`; NFC cannot join it to a letter there.
+fn marks_after_a_wildcard(segments: &[Segment]) -> bool {
+    segments.iter().any(|segment| match segment {
+        Segment::Globstar => false,
+        Segment::Tokens(tokens) => tokens.windows(2).any(|pair| {
+            matches!(pair, [a, Token::Literal(c)] if !matches!(a, Token::Literal(_)) && !c.is_ascii())
+        }),
+    })
 }
 
 impl Compiled {
     fn matches(&self, path: &str) -> bool {
-        let path = match self.arm {
-            Arm::Exact => Cow::Borrowed(path),
-            Arm::Folded if path.is_ascii() => Cow::Owned(path.to_ascii_lowercase()),
-            Arm::Folded => Cow::Owned(fold(path)),
+        let split = |form: Form| -> Vec<Vec<char>> {
+            segments(&form.apply(path))
+                .iter()
+                .map(|s| s.chars().collect())
+                .collect()
         };
-        let path: Vec<Vec<char>> = segments(&path)
-            .iter()
-            .map(|s| s.chars().collect())
-            .collect();
-        self.alternatives
-            .iter()
-            .any(|segments| match_segments(self.arm, segments, &path))
+        let (mut exact, mut composed, mut decomposed) = (None, None, None);
+        self.alternatives.iter().any(|(form, segments)| {
+            let path = match form {
+                Form::Exact => &mut exact,
+                Form::Composed => &mut composed,
+                Form::Decomposed => &mut decomposed,
+            }
+            .get_or_insert_with(|| split(*form));
+            match_segments(self.arm, segments, path)
+        })
     }
 }
 
-/// `text` NFC-normalised, then with Unicode full case folding.
-fn fold(text: &str) -> String {
-    text.nfc().default_case_fold().collect()
+/// `text` in the canonical caseless form `form` names (Unicode D145).
+fn fold(form: Form, text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let folded = text.nfd().default_case_fold();
+    match form {
+        Form::Decomposed => folded.nfd().collect(),
+        Form::Exact | Form::Composed => folded.nfc().collect(),
+    }
 }
 
-/// The fold of `c` when it is one character; `ß` folds to two.
+/// The composed fold of `c` when it is one character; `ß` folds to two.
 fn single_fold(c: char) -> Option<char> {
-    let mut folded = std::iter::once(c).default_case_fold();
-    let first = folded.next()?;
-    folded.next().is_none().then_some(first)
+    let mut buf = [0; 4];
+    let folded = fold(Form::Composed, c.encode_utf8(&mut buf));
+    let mut chars = folded.chars();
+    let first = chars.next()?;
+    chars.next().is_none().then_some(first)
 }
 
 /// The characters other than itself that fold to a character, ASCII ones by index.
@@ -219,18 +279,24 @@ impl Token {
     }
 }
 
-/// The folded arm's tokens: each literal becomes the characters it folds to.
-fn fold_tokens(tokens: Vec<Token>) -> Vec<Token> {
+/// The tokens with each run of literals spelled in `form`.
+fn fold_tokens(form: Form, tokens: Vec<Token>) -> Vec<Token> {
+    if form == Form::Exact {
+        return tokens;
+    }
     let mut out = Vec::with_capacity(tokens.len());
+    let mut run = String::new();
     for token in tokens {
         match token {
-            Token::Literal(c) if c.is_ascii() => out.push(Token::Literal(c.to_ascii_lowercase())),
-            Token::Literal(c) => {
-                out.extend(std::iter::once(c).default_case_fold().map(Token::Literal))
+            Token::Literal(c) => run.push(c),
+            other => {
+                out.extend(fold(form, &run).chars().map(Token::Literal));
+                run.clear();
+                out.push(other);
             }
-            other => out.push(other),
         }
     }
+    out.extend(fold(form, &run).chars().map(Token::Literal));
     out
 }
 
@@ -478,6 +544,51 @@ mod tests {
     }
 
     #[test]
+    fn greek_letters_with_two_marks_match_their_capital_with_marks() {
+        for c in [
+            '\u{390}', '\u{3b0}', '\u{1fd2}', '\u{1fd3}', '\u{1fd7}', '\u{1fe2}', '\u{1fe3}',
+            '\u{1fe7}',
+        ] {
+            let decomposed: String = c.to_string().nfd().flat_map(char::to_uppercase).collect();
+            let composed: String = decomposed.nfc().collect();
+            assert_ne!(composed, c.to_string());
+            for upper in [decomposed, composed] {
+                assert!(
+                    folded(&format!(".{c}/**"), &format!(".{upper}/x")),
+                    "{c} {upper}"
+                );
+                assert!(
+                    folded(&format!(".{upper}/**"), &format!(".{c}/x")),
+                    "{upper} {c}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_mark_composes_across_a_brace_and_an_escape() {
+        assert!(folded("caf{e,x}\u{301}/**", "caf\u{e9}/x"));
+        assert!(folded("caf{e,x}\u{301}/**", "CAF\u{c9}/x"));
+        assert!(folded("caf{e\u{301},x}/**", "caf\u{e9}/x"));
+        assert!(folded("caf\\e\u{301}/**", "caf\u{e9}/x"));
+        assert!(!folded("caf{e,x}\u{301}/**", "cafe/x"));
+    }
+
+    #[test]
+    fn a_mark_after_a_wildcard_matches_the_precomposed_letter() {
+        for pattern in [
+            "caf[e]\u{301}/**",
+            "caf[E]\u{301}/**",
+            "caf?\u{301}/**",
+            "caf*\u{301}/**",
+        ] {
+            assert!(folded(pattern, "caf\u{e9}/x"), "{pattern}");
+            assert!(folded(pattern, "cafe\u{301}/x"), "{pattern}");
+            assert!(!folded(pattern, "cafe/x"), "{pattern}");
+        }
+    }
+
+    #[test]
     fn the_kelvin_sign_folds_to_k() {
         assert!(!matches("\u{212a}ey", "key"));
         assert!(folded("\u{212a}ey", "key"));
@@ -534,6 +645,12 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn the_folding_tables_keep_their_unicode_versions() {
+        assert_eq!(caseless::UNICODE_VERSION, (16, 0, 0));
+        assert_eq!(unicode_normalization::UNICODE_VERSION, (18, 0, 0));
     }
 
     #[test]

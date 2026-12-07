@@ -1,5 +1,5 @@
 //! RFC-10 §3 harnesses (i) and (ii), as exhaustive tests over the bounds of §2, and RFC-12 §3's
-//! property that the folded result never asks for less than the exact one.
+//! property that the combined result never asks for less than either arm.
 
 use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -593,7 +593,7 @@ const LAXER_COVERS: [&str; 3] = [
     "evidence the two arms share none of",
 ];
 
-/// RFC-12 §3: per field, the combined result never asks for less than the exact match.
+/// RFC-12 §3: per field, the combined result never asks for less than either arm.
 fn folded_never_asks_for_less(mutation: Mutation) -> usize {
     let policies = policies(1);
     let changes = changes(&Q, true, true);
@@ -601,8 +601,10 @@ fn folded_never_asks_for_less(mutation: Mutation) -> usize {
     let mut cases = 0;
     for policy in &policies {
         for touched in &changes {
-            let exact = policy.match_arm(Arm::Exact, &BUILTIN_PROTECTED, touched, Mutation::None);
+            let arms = Arm::BOTH
+                .map(|arm| policy.match_arm(arm, &BUILTIN_PROTECTED, touched, Mutation::None));
             let combined = policy.match_change_in(&BUILTIN_PROTECTED, touched, mutation);
+            let [exact, _] = &arms;
             let ranks_lower = combined
                 .folded
                 .as_ref()
@@ -613,10 +615,8 @@ fn folded_never_asks_for_less(mutation: Mutation) -> usize {
                 policy.session(&combined),
                 policy.evidence(&combined, EvidenceAccept::Any),
             );
-            let exact_session = policy.session(&exact);
-            let exact_evidence = policy.evidence(&exact, EvidenceAccept::Any);
             covers.hit(LAXER_COVERS[2], evidence.is_empty());
-            let (exact, risk) = (policy.report(exact.clone()), policy.report(combined));
+            let risk = policy.report(combined);
             let rank = |name: &Option<String>| {
                 policy
                     .classes
@@ -630,20 +630,25 @@ fn folded_never_asks_for_less(mutation: Mutation) -> usize {
                     risk.requires > Some(c.requires) || risk.approvals > Some(c.approvals)
                 }),
             );
-            let laxer = [
-                rank(&risk.class) < rank(&exact.class),
-                exact.needs_person && !risk.needs_person,
-                risk.approvals < exact.approvals,
-                risk.requires < exact.requires,
-                risk.author_counts > exact.author_counts,
-                exact_session == Session::Refuse && session == Session::Ask,
-                evidence.iter().any(|e| !exact_evidence.contains(e)),
-            ];
-            assert!(
-                !laxer.contains(&true),
-                "the folded result asks for less than the exact one: {laxer:?} {policy:?} \
-                 {touched:?}"
-            );
+            for (arm, matched) in Arm::BOTH.iter().zip(arms) {
+                let arm_session = policy.session(&matched);
+                let arm_evidence = policy.evidence(&matched, EvidenceAccept::Any);
+                let one = policy.report(matched);
+                let laxer = [
+                    rank(&risk.class) < rank(&one.class),
+                    one.needs_person && !risk.needs_person,
+                    risk.approvals < one.approvals,
+                    risk.requires < one.requires,
+                    risk.author_counts > one.author_counts,
+                    arm_session == Session::Refuse && session == Session::Ask,
+                    evidence.iter().any(|e| !arm_evidence.contains(e)),
+                ];
+                assert!(
+                    !laxer.contains(&true),
+                    "the combined result asks for less than the {arm:?} arm: {laxer:?} {policy:?} \
+                     {touched:?}"
+                );
+            }
             cases += 1;
         }
     }
@@ -652,12 +657,18 @@ fn folded_never_asks_for_less(mutation: Mutation) -> usize {
 }
 
 #[test]
-fn the_folded_result_never_asks_for_less_than_the_exact_one() {
+fn the_combined_result_never_asks_for_less_than_either_arm() {
     assert_eq!(folded_never_asks_for_less(Mutation::None), 39_160);
 }
 
 #[test]
-#[should_panic(expected = "the folded result asks for less than the exact one")]
+#[should_panic(expected = "the combined result asks for less than the Exact arm")]
 fn twin_keeping_the_folded_match_alone_asks_for_less() {
     folded_never_asks_for_less(Mutation::FoldedOnly);
+}
+
+#[test]
+#[should_panic(expected = "the combined result asks for less than the Folded arm")]
+fn twin_keeping_the_exact_match_alone_asks_for_less() {
+    folded_never_asks_for_less(Mutation::ExactOnly);
 }

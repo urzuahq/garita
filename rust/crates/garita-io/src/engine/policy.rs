@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 
 use garita_core::ObjectId;
 use garita_core::config::Config;
-use garita_core::glob;
 use garita_core::policy::{
     self, Facts, Judged, PathAnswer, PathSource, PolicyAnswer, PolicyMatch, lexically_canonical,
     names_git_dir,
@@ -292,12 +291,15 @@ impl Read {
         let Some((base, tip)) = &self.policies else {
             return Judged::NoPolicy;
         };
-        let one = |config: &Config| {
+        let mut exact = Vec::new();
+        let mut one = |config: &Config| {
             let policy = config
                 .risk
                 .as_ref()
                 .expect("policies keeps only a declared policy");
-            policy.report(policy.match_change(&[Touched::path(path)]))
+            let matched = policy.match_change(&[Touched::path(path)]);
+            exact.extend(matched.matched_by.iter().cloned());
+            policy.report(matched)
         };
         let mut risk = one(base);
         if let Some(tip) = tip {
@@ -325,7 +327,7 @@ impl Read {
                 .matched_by
                 .into_iter()
                 .map(|m| PolicyMatch {
-                    folded: !glob::matches(&m.pattern, path),
+                    folded: !exact.contains(&m),
                     pattern: m.pattern,
                     class: m.class,
                 })
