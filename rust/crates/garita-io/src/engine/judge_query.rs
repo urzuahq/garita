@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use garita_core::ObjectId;
@@ -55,8 +55,10 @@ pub struct SessionJob {
 }
 
 /// The repository's hash-checked objects, from which a runner reads a file at a job's commit.
+/// The call owns them, so their private git directory goes when it answers, even while a runner
+/// thread it left behind still holds a job.
 #[derive(Clone, Default)]
-pub struct CommitFiles(Option<Arc<Objects>>);
+pub struct CommitFiles(Weak<Objects>);
 
 impl fmt::Debug for CommitFiles {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -74,8 +76,8 @@ impl CommitFiles {
     ) -> Result<Option<Vec<u8>>, String> {
         let objects = self
             .0
-            .as_ref()
-            .ok_or("the repository's objects cannot be read")?;
+            .upgrade()
+            .ok_or("the repository's objects are gone: the call has answered")?;
         objects
             .bytes(commit, path, deadline)
             .map_err(|e| e.to_string())
@@ -255,7 +257,15 @@ fn answer(
                 &checks,
                 &policy.paths,
                 (&merge_base, &tip),
-                (runner, CommitFiles(read.objects.clone())),
+                (
+                    runner,
+                    CommitFiles(
+                        read.objects
+                            .as_ref()
+                            .map(Arc::downgrade)
+                            .unwrap_or_default(),
+                    ),
+                ),
                 deadline,
             )?;
             let asked: Vec<&str> = request.paths.iter().map(|(p, _)| p.as_str()).collect();
