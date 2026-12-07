@@ -17,9 +17,9 @@ The maintainer said on 2026-12-01: "in terms of the plan, I think everything loo
 
 ## Done means
 
-- `garita judge --git-dir --work-tree --root-id --base --path --content` answers with the verdict, `whom`, `why`, `reasons`, `bound` and a per-path `mode`, as RFC-13 §1 shows, under tests that fail first, then pass.
+- `garita judge --git-dir --work-tree --root-id --base --path --content` and RFC-7's `judge` query document on stdin answer with the verdict, `whom`, `why`, `reasons`, `bound` and a per-path `kind`, in agent-cli-kit RFC-7's shapes (RFC-13 §6), under tests that fail first, then pass.
 - The verdict is the strictest of every source, and a test shows a path that RFC-12 rows 1 to 3 refuse is passed to no check while the other paths' checks still run.
-- Bad input is `refuse` for every path with `bad-input`: a path given twice, a `--path` without its `--content`, content over 1 MiB for a path, and over 10 MiB in all, each under a test.
+- Bad input never allows: a path given twice or a `--path` without its `--content` is `not-run`, and content over 1 MiB for a path or over 10 MiB in all is `refuse` for every path with `bad-input`, each under a test.
 - Nothing is quiet in session: a check's `no-op`, or an `examined` count below the number of paths given to it, is `refuse`, under a test.
 - The merge base's and the tip's check definitions combine as RFC-13 §2 says: a check defined and marked on one side runs with that side's definition; one defined on both with the same command runs once, with the union of `globs`, the intersection of `exclude`, the lower `min_severity` and the shorter timeout; one whose command, parser or tool differs runs once per side and both results count. Each case has a test.
 - A check runs in session only when marked `session`; urzua's is `true` by default, and a test shows `session` on a check with `via` is a configuration error.
@@ -33,3 +33,4 @@ The maintainer said on 2026-12-01: "in terms of the plan, I think everything loo
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
+> | 2026-12-07 | Done means follows RFC-13 §1 and §6 as amended for agent-cli-kit RFC-7 | structural |

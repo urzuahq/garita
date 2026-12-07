@@ -74,8 +74,11 @@ garita judge --git-dir <dir> --work-tree <dir> --root-id <dev>:<ino> --base <oid
   edit, the harness applies the edit first. garita reads each `--content` once into memory, hashes
   those bytes, and hands the same bytes to every check (§2); it never passes the harness's path to
   a tool. A MultiEdit is one call with a pair per file. A path
-  given twice, a `--path` without its `--content`, or content over 1 MiB for a path or 10 MiB in
-  all, is `refuse` for every path (`bad-input`).
+  given twice, or a `--path` without its `--content`, is a usage error and the call is `not-run`
+  (agent-cli-kit RFC-7 §3), which a harness reads as `refuse`. Content over 1 MiB for a path or
+  10 MiB in all is `refuse` for every path (`bad-input`).
+- **The query document.** The same request may come as agent-cli-kit RFC-7 §3's `judge` query
+  document on stdin, with the pins as flags beside it.
 - **`--person`** is the forge login of the person attached to the session, from the harness's own
   configuration, read at session start and never from the repository. Without it, `ask` is
   `refuse` (RFC-12 open question 9). garita does not authenticate it: the harness's configuration
@@ -280,9 +283,11 @@ failure refuses the call; the call's `status` stays `pass` (§1).
 The adapter input (a path, its proposed bytes and a commit), the verdict (`allow`, `ask`, `refuse`,
 `whom`, `why`, `reasons`, `bound`) and the decider finding (§4) are proposed to agent-cli-kit, so a
 native tool can take proposed content and a harness can read any judge's answer. The kit owns them; garita
-implements them. The request and verdict shapes of `garita judge` (§1) align with agent-cli-kit's
-contracts RFC once it merges. Until the kit accepts them, they are garita's extended contract
-(RFC-1 §5).
+implements them. agent-cli-kit RFC-7 fixes the request and verdict shapes, and where §1's example
+differs, RFC-7 wins: a path's RFC-12 answer is `kind`, not `mode`; the verdict sits under a
+top-level `verdict` key; the report's `status` is `fail` when the verdict is `refuse`; and each
+reason carries `rule`, `path` and `message`. garita's own keys beside them are its extended
+contract (RFC-1 §5).
 
 ## Phases
 
@@ -346,3 +351,4 @@ settled (Decided so far). Only (a) is open.
 - RFC-11, merged as a Draft in #89 (MILE-6 amends it): approvals belong to the forge.
 - `rust/crates/garita-core/src/adapter/invoke.rs`: the invoke half, which gains the input.
 - agent-cli-kit RFC-1 and RFC-3: the contract a native tool meets.
+- agent-cli-kit RFC-7: the query document, the verdict, the judge report and the needs finding.
