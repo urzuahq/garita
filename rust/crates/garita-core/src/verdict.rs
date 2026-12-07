@@ -38,6 +38,15 @@ pub struct Bound {
     pub sha256: String,
 }
 
+/// A finding's `needs` (RFC-7 §6): the group whose approval a change needs, its members, and the
+/// commit whose authority table gave them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Needs {
+    pub group: String,
+    pub logins: Vec<String>,
+    pub resolved_at: String,
+}
+
 /// One answer for a whole judge call (RFC-7 §1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Verdict {

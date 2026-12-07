@@ -39,6 +39,10 @@ Silicon.
   working tree or on HEAD changes its answer. It reads agent-cli-kit RFC-7's query document on
   stdin, or the same question as flags, and exits 1 when any path is not `allow`.
   `garita describe` lists its arguments.
+- `garita judge` gives one verdict, `allow` or `refuse`, for the proposed content of each path:
+  `garita policy`'s answer, then the checks marked `session` at the merge base and the tip, run
+  on the proposed bytes. It reads agent-cli-kit RFC-7's judge query on stdin, or `--path` and
+  `--content` pairs, writes nothing and exits 1 for `refuse`.
 
 To install the latest release, with its build provenance checked by `gh`:
 

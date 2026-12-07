@@ -271,6 +271,9 @@ pub struct Finding {
     pub repro_argv: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
+    /// The group a change needs a person from (agent-cli-kit RFC-7 §6), as a native tool gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<Box<crate::verdict::Needs>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -392,6 +395,13 @@ pub struct Report {
     /// `garita policy`'s answer per path (RFC-12 §1); absent on every other report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<crate::policy::PolicyAnswer>,
+    /// `garita judge`'s one verdict for the call (agent-cli-kit RFC-7 §5); absent on every other
+    /// report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<crate::verdict::Verdict>,
+    /// garita's own detail of a judge call: the commits read and each path's answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge: Option<crate::judge::JudgeAnswer>,
     /// Every declared stage, in order; absent when the config declares none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stages: Option<Vec<StageEntry>>,
@@ -594,6 +604,8 @@ impl Report {
             receipt: context.receipt,
             risk: None,
             policy: None,
+            verdict: None,
+            judge: None,
             stages: None,
             error_kinds: error.as_ref().map(|e| e.kinds.clone()),
             error: error.map(|e| e.message),
@@ -931,6 +943,7 @@ mod tests {
             fix_argv: None,
             repro_argv: None,
             fingerprint: None,
+            needs: None,
         }
     }
 

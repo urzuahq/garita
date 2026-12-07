@@ -1,0 +1,280 @@
+use std::time::Duration;
+
+use super::*;
+use crate::policy::{Facts, Judged, PathSource, answer};
+
+const COMMIT: &str = "5d41402abc4b2a76b9719d911017c592a3f0b2c1";
+
+fn config(yaml: &str) -> Config {
+    Config::parse(&format!("schema_version: 1\nchecks:\n{yaml}")).unwrap()
+}
+
+fn urzua(globs: &str) -> SessionCheck {
+    let c = config(&format!(
+        "  records:\n    native: urzua\n    globs: {globs}\n"
+    ));
+    combine(Some(&c), None).remove(0)
+}
+
+fn exited(code: i32, stdout: &str) -> Raw {
+    Raw::Exited {
+        code,
+        stdout: stdout.to_string(),
+    }
+}
+
+fn report(findings: &str, examined: u64) -> String {
+    format!(
+        r#"{{"status":"pass","blocking":false,"next_action":null,"next_action_reason":null,"next_action_inputs":[],"findings":[{findings}],"examined":{{"records":{examined}}}}}"#
+    )
+}
+
+fn failure(raw: Raw) -> Failure {
+    read_run(&urzua("[\"docs/**\"]"), 1, raw).unwrap_err().0
+}
+
+#[test]
+fn rfc_13_s5_each_failure_has_its_reason() {
+    assert_eq!(
+        failure(Raw::Missing("no such file".into())),
+        Failure::Missing
+    );
+    assert_eq!(
+        failure(Raw::Killed("was killed by signal 9".into())),
+        Failure::Crashed
+    );
+    assert_eq!(failure(exited(139, &report("", 1))), Failure::Crashed);
+    assert_eq!(failure(Raw::TimedOut), Failure::Timeout);
+    assert_eq!(failure(exited(0, "not json")), Failure::Unreadable);
+    assert_eq!(failure(exited(0, "{}")), Failure::Unreadable);
+    assert_eq!(failure(exited(1, "")), Failure::Unreadable);
+    assert_eq!(failure(exited(2, &report("", 1))), Failure::NotRun);
+    assert_eq!(
+        failure(exited(0, &report("", 1).replace("\"pass\"", "\"not-run\""))),
+        Failure::NotRun
+    );
+    assert_eq!(
+        failure(Raw::Unavailable("no runner".into())),
+        Failure::NotRun
+    );
+    let unknown_severity = r#"{"rule":"r","severity":"fatal","file":"docs/a.md","message":"m"}"#;
+    assert_eq!(
+        failure(exited(1, &report(unknown_severity, 1))),
+        Failure::Unknown
+    );
+    let bad_needs = r#"{"rule":"r","severity":"error","message":"m","needs":{"group":"g","logins":[],"resolved_at":"main"}}"#;
+    assert_eq!(failure(exited(1, &report(bad_needs, 1))), Failure::Unknown);
+    let newer = report("", 1).replacen('{', "{\"schema_version\":2,", 1);
+    assert_eq!(failure(exited(0, &newer)), Failure::Unknown);
+    let contract = report("", 1).replacen('{', "{\"tool\":{\"contract_version\":\"9.0\"},", 1);
+    assert_eq!(failure(exited(0, &contract)), Failure::Unknown);
+    let names: Vec<&str> = [
+        Failure::Missing,
+        Failure::Crashed,
+        Failure::Timeout,
+        Failure::Unreadable,
+        Failure::NotRun,
+        Failure::Unknown,
+    ]
+    .map(Failure::rule)
+    .to_vec();
+    assert_eq!(
+        names,
+        [
+            "check-missing",
+            "check-crashed",
+            "check-timeout",
+            "check-unreadable",
+            "check-not-run",
+            "check-unknown"
+        ]
+    );
+}
+
+#[test]
+fn rfc_13_s5_unreadable_output_from_a_zero_exit_is_not_clean_in_session() {
+    assert_eq!(failure(exited(0, "")), Failure::Unreadable);
+}
+
+#[test]
+fn rfc_13_s2_nothing_is_quiet_in_session() {
+    assert_eq!(failure(exited(0, &report("", 0))), Failure::Quiet);
+    let check = urzua("[\"docs/**\"]");
+    assert_eq!(
+        read_run(&check, 2, exited(0, &report("", 1)))
+            .unwrap_err()
+            .0,
+        Failure::Quiet
+    );
+    assert!(read_run(&check, 2, exited(0, &report("", 2))).is_ok());
+}
+
+#[test]
+fn rfc_13_s2_urzuas_silence_outside_its_records_is_a_pass_when_it_has_no_globs() {
+    let c = config("  records:\n    native: urzua\n");
+    let check = combine(Some(&c), None).remove(0);
+    assert!(read_run(&check, 1, exited(0, &report("", 0))).is_ok());
+}
+
+#[test]
+fn rfc_13_s4_a_decider_finding_is_refused_whatever_its_severity_or_floor() {
+    let c = config(
+        "  records:\n    native: urzua\n    globs: [\"docs/**\"]\n    min_severity: error\n",
+    );
+    let check = combine(Some(&c), None).remove(0);
+    let needs = format!(
+        r#"{{"rule":"diff.decider-required","severity":"info","file":"docs/a.md","message":"ADR-4 needs deciders","needs":{{"group":"deciders","logins":["alice"],"resolved_at":"{COMMIT}"}}}}"#
+    );
+    let flat = r#"{"rule":"diff.decider-required","severity":"warning","file":"docs/a.md","message":"ADR-4 needs deciders"}"#;
+    let info = r#"{"rule":"style","severity":"info","file":"docs/a.md","message":"m"}"#;
+    for finding in [needs.as_str(), flat] {
+        let read = read_run(
+            &check,
+            1,
+            exited(0, &report(&format!("{finding},{info}"), 1)),
+        );
+        assert_eq!(
+            read.as_ref().unwrap().suppressed.get(&Severity::Info),
+            Some(&1)
+        );
+        let causes = causes_of(&check, "docs/a.md", &read, &["docs/a.md"]);
+        assert_eq!(causes.len(), 1, "{finding}");
+        assert_eq!(causes[0].rule, "urzua/diff.decider-required");
+        assert_eq!(causes[0].path.as_deref(), Some("docs/a.md"));
+    }
+}
+
+#[test]
+fn rfc_13_s1_warnings_decide_nothing_and_a_finding_outside_the_call_counts_against_every_path() {
+    let check = urzua("[\"docs/**\"]");
+    let warning = r#"{"rule":"w","severity":"warning","file":"docs/a.md","message":"m"}"#;
+    let read = read_run(&check, 1, exited(0, &report(warning, 1)));
+    assert!(causes_of(&check, "docs/a.md", &read, &["docs/a.md"]).is_empty());
+    let elsewhere = r#"{"rule":"e","severity":"error","file":"docs/other.md","message":"m"}"#;
+    let read = read_run(&check, 1, exited(1, &report(elsewhere, 1)));
+    let causes = causes_of(&check, "docs/a.md", &read, &["docs/a.md"]);
+    assert_eq!(causes[0].path, None);
+    assert_eq!(causes[0].rule, "urzua/e");
+}
+
+fn policy(path: &str) -> PathAnswer {
+    let facts = Facts {
+        canonical: true,
+        git_dir: false,
+    };
+    answer(path, facts, Judged::NoPolicy)
+}
+
+#[test]
+fn rfc_13_s1_the_verdict_is_the_strictest_of_every_source_and_names_every_reason() {
+    let base: ObjectId = COMMIT.parse().unwrap();
+    let asked = |path: &str| Asked {
+        sha256: "0".repeat(64),
+        policy: policy(path),
+    };
+    let (allow, paths) = decide(&base, None, &[asked("a"), asked("b")], Vec::new());
+    assert_eq!(allow.kind, Kind::Allow);
+    assert!(allow.well_formed());
+    assert!(paths.iter().all(|p| p.verdict == Kind::Allow));
+    let causes = vec![
+        cause("urzua/x", Some("a"), "m".into()),
+        cause("garita/check-timeout", Some("a"), "t".into()),
+    ];
+    let (refuse, paths) = decide(&base, None, &[asked("a"), asked("b")], causes);
+    assert_eq!(refuse.kind, Kind::Refuse);
+    assert!(refuse.well_formed());
+    assert_eq!(refuse.reasons.len(), 2);
+    assert_eq!(
+        paths.iter().map(|p| p.verdict).collect::<Vec<_>>(),
+        [Kind::Refuse, Kind::Allow]
+    );
+    assert_eq!(refuse.bound.len(), 2);
+}
+
+fn defined(yaml: &str) -> Config {
+    config(yaml)
+}
+
+#[test]
+fn rfc_13_s2_a_check_defined_and_marked_on_one_side_runs_with_that_sides_definition() {
+    let base = defined("  records:\n    native: urzua\n    globs: [\"docs/**\"]\n");
+    let tip = defined("  other:\n    run: x\n");
+    let checks = combine(Some(&base), Some(&tip));
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0].side, Side::MergeBase);
+    assert_eq!(
+        checks[0].globs.as_deref(),
+        Some(&["docs/**".to_string()][..])
+    );
+    let checks = combine(Some(&tip), Some(&base));
+    assert_eq!(checks[0].side, Side::Tip);
+    let unmarked = defined("  records:\n    native: urzua\n    session: false\n");
+    assert!(combine(Some(&unmarked), Some(&tip)).is_empty());
+}
+
+#[test]
+fn rfc_13_s2_a_check_defined_alike_on_both_sides_runs_once_with_the_wider_selection() {
+    let base = defined(
+        "  records:\n    native: urzua\n    globs: [\"docs/**\"]\n    exclude: [\"docs/x/**\", \"docs/y/**\"]\n    min_severity: error\n    session: { timeout: 2s }\n",
+    );
+    let tip = defined(
+        "  records:\n    native: urzua\n    globs: [\"adr/**\"]\n    exclude: [\"docs/x/**\"]\n    session: false\n",
+    );
+    let checks = combine(Some(&base), Some(&tip));
+    assert_eq!(checks.len(), 1);
+    let c = &checks[0];
+    assert_eq!((c.side, c.label.as_str()), (Side::Both, "records"));
+    assert_eq!(
+        c.globs.as_deref(),
+        Some(&["docs/**".to_string(), "adr/**".to_string()][..])
+    );
+    assert!(c.owns("adr/1.md") && c.owns("docs/a.md") && c.owns("docs/y/a.md"));
+    assert!(!c.owns("docs/x/a.md") && !c.owns("src/a.rs"));
+    assert_eq!(c.min_severity, Severity::Info);
+    assert_eq!(c.timeout, Duration::from_secs(2));
+    let marked = defined("  records:\n    native: urzua\n    session: { timeout: 1s }\n");
+    let both = combine(Some(&base), Some(&marked));
+    assert_eq!(both[0].timeout, Duration::from_secs(1));
+    assert_eq!(both[0].globs, None);
+}
+
+#[test]
+fn rfc_13_s2_a_check_whose_tool_differs_runs_once_per_side_and_both_count() {
+    let base = defined("  records:\n    native: urzua\n    globs: [\"docs/**\"]\n");
+    let tip = defined("  records:\n    native: urzua\n    kind: lint\n    globs: [\"docs/**\"]\n")
+        .checks
+        .remove(0);
+    let mut tip_config = Config::parse("schema_version: 1\n").unwrap();
+    tip_config.checks.push(Check {
+        form: CheckForm::Native {
+            tool: "urzua-next".into(),
+        },
+        ..tip
+    });
+    let checks = combine(Some(&base), Some(&tip_config));
+    assert_eq!(
+        checks
+            .iter()
+            .map(|c| (c.side, c.label.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (Side::MergeBase, "records@merge-base"),
+            (Side::Tip, "records@tip")
+        ]
+    );
+    assert_eq!(checks[1].source(), "urzua-next");
+}
+
+#[test]
+fn rfc_13_s1_paths_rows_1_to_3_refuse_are_given_to_no_check() {
+    let check = urzua("[\"**\"]");
+    let mut refused = policy("docs/a.md");
+    refused.reason = Reason::NotCanonical;
+    refused.kind = Kind::Refuse;
+    let mut protected = policy("docs/b.md");
+    protected.reason = Reason::NeedsPerson;
+    protected.kind = Kind::Refuse;
+    let routes = route(&[check], &[refused, protected, policy("docs/c.md")]);
+    assert_eq!(routes, [vec!["docs/b.md".to_string(), "docs/c.md".into()]]);
+    let _ = PathSource::NoPolicy;
+}

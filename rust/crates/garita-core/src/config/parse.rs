@@ -81,12 +81,16 @@ const CHECK_KEYS: &[&str] = &[
     "generate",
     "paths",
     "env",
+    "session",
 ];
 const REGENERATED_KEYS: &[&str] = &["generate", "paths", "env"];
 const NOT_REGENERATED: &str = "only a `regenerated` check runs a generator";
 const BUILTIN_FORBIDS: &[&str] = &["parser", "globs", "partition", "via", "exclude", "cwd"];
 const NOT_WEAKENING: &str = "only a `test-weakening` check reads test files";
 pub(super) const VIA_TURBO: &str = "turbo";
+pub(super) const URZUA: &str = "urzua";
+pub(super) const SESSION_TIMEOUT: Duration = Duration::from_millis(1500);
+pub(super) const URZUA_SESSION_TIMEOUT: Duration = Duration::from_secs(3);
 const MIN_SEVERITY: &[(&str, Severity)] = &[
     ("error", Severity::Error),
     ("warning", Severity::Warning),
@@ -1028,6 +1032,13 @@ impl Walker {
             .get("min_severity")
             .and_then(|v| self.choice(v, &join(&path, "min_severity"), MIN_SEVERITY))
             .unwrap_or(Severity::Info);
+        let session = self.session(
+            f.get("session").copied(),
+            &join(&path, "session"),
+            form.as_ref(),
+            kind,
+            f.contains_key("via"),
+        );
         Some(Check {
             name: name.to_string(),
             form: form?,
@@ -1043,8 +1054,65 @@ impl Walker {
             on: on?,
             advisory,
             min_severity,
+            session,
         })
         .inspect(|check| self.check_invocation(check, &path))
+    }
+
+    /// RFC-13 §2: `true`, `false` or `{ timeout }`; omitted, only urzua runs in session.
+    fn session(
+        &mut self,
+        value: Option<&Value>,
+        path: &str,
+        form: Option<&CheckForm>,
+        kind: Option<CheckKind>,
+        via: bool,
+    ) -> Option<Duration> {
+        let urzua = matches!(form, Some(CheckForm::Native { tool }) if tool == URZUA);
+        let default = if urzua {
+            URZUA_SESSION_TIMEOUT
+        } else {
+            SESSION_TIMEOUT
+        };
+        let Some(value) = value else {
+            return (urzua && !via).then_some(default);
+        };
+        let timeout = match value {
+            Value::Bool(false) => return None,
+            Value::Bool(true) => Some(default),
+            Value::Mapping(_) => {
+                let f = self.fields(value, path, &["timeout"]);
+                match f.get("timeout") {
+                    Some(t) => self.duration(t, &join(path, "timeout")),
+                    None => Some(default),
+                }
+            }
+            _ => {
+                self.wrong_type(path, "true, false or a mapping with `timeout`");
+                None
+            }
+        }?;
+        let refused = if via {
+            Some("a check run through a task runner never runs in session")
+        } else if !urzua {
+            Some(
+                "only a check whose tool takes proposed content as input runs in session, and \
+                 in this version that is `native: urzua` alone",
+            )
+        } else if kind
+            .is_some_and(|k| !matches!(k, CheckKind::Lint | CheckKind::Format | CheckKind::Records))
+        {
+            Some("only a check of kind lint, format or records runs in session")
+        } else {
+            None
+        };
+        match refused {
+            Some(message) => {
+                self.invalid(path, message);
+                None
+            }
+            None => Some(timeout),
+        }
     }
 
     fn cwd(&mut self, value: &Value, path: &str) -> Option<String> {

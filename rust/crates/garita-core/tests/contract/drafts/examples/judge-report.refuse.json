@@ -1,0 +1,118 @@
+{
+  "blocking": true,
+  "checks": [
+    {
+      "duration_ms": 3000,
+      "examined": {
+        "paths": 1
+      },
+      "kind": "records",
+      "name": "records",
+      "rerun": null,
+      "status": "not-run"
+    }
+  ],
+  "commit": null,
+  "examined": {
+    "paths": 3
+  },
+  "findings": [
+    {
+      "check": "records",
+      "column": null,
+      "file": "docs/adr/ADR-4-x.md",
+      "line": null,
+      "message": "ADR-4 Status Draft to Accepted needs deciders",
+      "needs": {
+        "group": "deciders",
+        "logins": [
+          "alice"
+        ],
+        "resolved_at": "1b29de5ea3f04c7d9a6b2e8f5c1d0a7b3e9f4c62"
+      },
+      "rule": "urzua/diff.decider-required",
+      "severity": "warning"
+    }
+  ],
+  "judge": {
+    "merge_base": "9c1e4f2ab07d5e3c8f1a6b4d2e0c9f7a5b3d1e80",
+    "paths": [
+      {
+        "kind": "allow",
+        "path": "docs/adr/ADR-4-x.md",
+        "reason": "no-person-needed",
+        "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+        "verdict": "refuse"
+      },
+      {
+        "kind": "allow",
+        "path": "docs/a.md",
+        "reason": "no-person-needed",
+        "sha256": "7aa7a5359173d05b63cfd682e3c38487f3cb4f7f1d60659fe59fab1505977d4c",
+        "verdict": "allow"
+      },
+      {
+        "kind": "refuse",
+        "path": "src/app.ts",
+        "reason": "needs-person",
+        "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+        "verdict": "refuse"
+      }
+    ],
+    "tip": "1b29de5ea3f04c7d9a6b2e8f5c1d0a7b3e9f4c62"
+  },
+  "next_action": null,
+  "next_action_argv": null,
+  "next_action_inputs": [],
+  "next_action_reason": null,
+  "receipt": null,
+  "schema_version": 1,
+  "scope": null,
+  "status": "fail",
+  "tree": null,
+  "trigger": null,
+  "verdict": {
+    "base": "1b29de5ea3f04c7d9a6b2e8f5c1d0a7b3e9f4c62",
+    "bound": [
+      {
+        "path": "docs/adr/ADR-4-x.md",
+        "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+      },
+      {
+        "path": "docs/a.md",
+        "sha256": "7aa7a5359173d05b63cfd682e3c38487f3cb4f7f1d60659fe59fab1505977d4c"
+      },
+      {
+        "path": "src/app.ts",
+        "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+      }
+    ],
+    "kind": "refuse",
+    "person": null,
+    "reasons": [
+      {
+        "message": "RFC-12's policy query does not allow a write to src/app.ts (needs-person)",
+        "path": "src/app.ts",
+        "rule": "garita/needs-person"
+      },
+      {
+        "message": "docs/adr/ADR-4-x.md is a record records judges, and until urzua reports the decider a change needs and reads its configuration at a commit, a record is not written in session",
+        "path": "docs/adr/ADR-4-x.md",
+        "rule": "garita/record-in-session"
+      },
+      {
+        "message": "ADR-4 Status Draft to Accepted needs deciders; it needs a person in urzua's group `deciders`, and in this version that is refused",
+        "path": "docs/adr/ADR-4-x.md",
+        "rule": "urzua/diff.decider-required"
+      },
+      {
+        "message": "records did not answer within 3 s and was killed",
+        "path": "docs/adr/ADR-4-x.md",
+        "rule": "garita/check-timeout"
+      }
+    ],
+    "schema": 1,
+    "whom": [],
+    "why": []
+  }
+}

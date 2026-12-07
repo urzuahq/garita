@@ -295,6 +295,7 @@ fn rule_finding(job: &Job<'_>, rule: Rule, file: Option<String>, message: String
         fix: None,
         fix_argv: None,
         repro_argv: None,
+        needs: None,
     }
 }
 

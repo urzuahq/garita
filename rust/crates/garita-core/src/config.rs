@@ -16,6 +16,11 @@ use crate::risk::RiskPolicy;
 
 pub use duration::{DurationError, parse_duration};
 pub const VIA_TURBO: &str = parse::VIA_TURBO;
+pub const URZUA: &str = parse::URZUA;
+/// A session check's timeout when `session` gives none (RFC-13 §3).
+pub const SESSION_TIMEOUT: Duration = parse::SESSION_TIMEOUT;
+/// urzua's, until its corpus cache ships.
+pub const URZUA_SESSION_TIMEOUT: Duration = parse::URZUA_SESSION_TIMEOUT;
 pub use version::{Op, Version, VersionError, VersionReq, satisfies};
 
 pub const CONFIG_SCHEMA_VERSION: u64 = 1;
@@ -225,6 +230,8 @@ pub struct Check {
     pub advisory: bool,
     /// Tool findings below this severity are dropped and counted, not reported.
     pub min_severity: Severity,
+    /// The check's timeout when it runs in session (RFC-13 §2); `None` when it is not marked.
+    pub session: Option<Duration>,
 }
 
 impl Check {

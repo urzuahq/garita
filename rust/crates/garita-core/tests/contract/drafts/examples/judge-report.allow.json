@@ -1,0 +1,47 @@
+{
+  "blocking": false,
+  "checks": [],
+  "commit": null,
+  "examined": {
+    "paths": 1
+  },
+  "findings": [],
+  "judge": {
+    "merge_base": "9c1e4f2ab07d5e3c8f1a6b4d2e0c9f7a5b3d1e80",
+    "paths": [
+      {
+        "kind": "allow",
+        "path": "docs/a.md",
+        "reason": "no-person-needed",
+        "sha256": "7aa7a5359173d05b63cfd682e3c38487f3cb4f7f1d60659fe59fab1505977d4c",
+        "verdict": "allow"
+      }
+    ],
+    "tip": "1b29de5ea3f04c7d9a6b2e8f5c1d0a7b3e9f4c62"
+  },
+  "next_action": null,
+  "next_action_argv": null,
+  "next_action_inputs": [],
+  "next_action_reason": null,
+  "receipt": null,
+  "schema_version": 1,
+  "scope": null,
+  "status": "pass",
+  "tree": null,
+  "trigger": null,
+  "verdict": {
+    "base": "1b29de5ea3f04c7d9a6b2e8f5c1d0a7b3e9f4c62",
+    "bound": [
+      {
+        "path": "docs/a.md",
+        "sha256": "7aa7a5359173d05b63cfd682e3c38487f3cb4f7f1d60659fe59fab1505977d4c"
+      }
+    ],
+    "kind": "allow",
+    "person": null,
+    "reasons": [],
+    "schema": 1,
+    "whom": [],
+    "why": []
+  }
+}

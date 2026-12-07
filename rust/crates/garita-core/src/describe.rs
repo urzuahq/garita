@@ -216,6 +216,30 @@ fn policy_stdin() -> Stdin {
     }
 }
 
+fn judge_args() -> Vec<Arg> {
+    let option = |name, value_type, means| valued(ArgKind::Option, name, value_type, means);
+    let mut args = policy_args();
+    if let Some(path) = args.iter_mut().find(|a| a.name == "--path") {
+        path.means = "A repository-relative path to judge, each followed by its --content. With --base, in place of the stdin document.";
+    }
+    args.push(Arg {
+        repeatable: true,
+        ..option(
+            "--content",
+            ArgType::Path,
+            "The file holding the full content the write would leave at the --path before it, or `-` for stdin, which one path at most may use. Over 1 MiB for a path, or 10 MiB in all, refuses every path.",
+        )
+    });
+    args
+}
+
+fn judge_stdin() -> Stdin {
+    Stdin {
+        format: "json",
+        means: "The agent-cli-kit RFC-7 query document, read when neither --base nor --path is given. garita answers query judge; policy is not-run. Each path carries its content as base64. It also takes its own keys git_dir, work_tree and root_id, each given once, there or as a flag.",
+    }
+}
+
 fn base() -> Arg {
     valued(
         ArgKind::Option,
@@ -271,6 +295,11 @@ pub fn describe(version: &str) -> Describe {
                 stdin: Some(policy_stdin()),
                 queries: vec!["policy"],
                 ..command("policy", true, &[], policy_args())
+            },
+            Command {
+                stdin: Some(judge_stdin()),
+                queries: vec!["judge"],
+                ..command("judge", true, &[], judge_args())
             },
             command("doctor", true, &[], Vec::new()),
             command("hooks install", false, &[], vec![replace]),

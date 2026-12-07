@@ -505,6 +505,7 @@ fn check_with(budget: Option<u64>, on: Vec<Trigger>, on_exceed: Option<OnExceed>
         on,
         advisory: false,
         min_severity: Severity::Info,
+        session: None,
     }
 }
 
@@ -1396,4 +1397,61 @@ fn garitas_own_config_holds_the_contract_sums_check() {
         check.form
     );
     assert_eq!(check.on, [Trigger::Push, Trigger::Ci]);
+}
+
+fn session_of(body: &str) -> Option<Duration> {
+    ok(&with_check(body)).check("c").unwrap().session
+}
+
+#[test]
+fn rfc_13_s2_urzua_runs_in_session_by_default_with_3s() {
+    assert_eq!(
+        session_of("    native: urzua\n"),
+        Some(Duration::from_secs(3))
+    );
+    assert_eq!(session_of("    native: urzua\n    session: false\n"), None);
+    assert_eq!(
+        session_of("    native: urzua\n    session: true\n"),
+        Some(Duration::from_secs(3))
+    );
+    assert_eq!(
+        session_of("    native: urzua\n    session: { timeout: 800ms }\n"),
+        Some(Duration::from_millis(800))
+    );
+    assert_eq!(session_of("    run: x\n"), None);
+    assert_eq!(session_of("    run: x\n    session: false\n"), None);
+}
+
+#[test]
+fn rfc_13_s2_session_on_a_check_with_via_is_a_configuration_error() {
+    let at = |body: &str| invalid_at(&with_check(body));
+    assert_eq!(
+        at("    run: turbo test {affected}\n    via: turbo\n    kind: lint\n    session: true\n"),
+        ["invalid checks.c.session"]
+    );
+    assert_eq!(
+        at("    native: urzua\n    via: turbo\n    session: true\n"),
+        ["invalid checks.c.session"]
+    );
+}
+
+#[test]
+fn rfc_13_amends_session_needs_an_input_and_a_lint_format_or_records_kind() {
+    let at = |body: &str| invalid_at(&with_check(body));
+    for body in [
+        "    run: oxlint {files}\n    parser: oxlint\n    session: true\n",
+        "    run: x\n    kind: lint\n    session: { timeout: 1s }\n",
+        "    builtin: clean-tree\n    session: true\n",
+        "    native: other\n    session: true\n",
+        "    native: urzua\n    kind: test\n    session: true\n",
+    ] {
+        assert_eq!(at(body), ["invalid checks.c.session"], "{body}");
+    }
+    for body in [
+        "    native: urzua\n    session: yes\n",
+        "    native: urzua\n    session: { timeout: soon }\n",
+        "    native: urzua\n    session: { limit: 1s }\n",
+    ] {
+        assert!(!errs(&with_check(body)).is_empty(), "{body}");
+    }
 }

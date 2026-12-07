@@ -668,7 +668,15 @@ fn describe_declares_policy_safe_its_stdin_document_and_the_queries_it_answers()
     assert!(policy.safe);
     assert_eq!(policy.stdin.as_ref().map(|s| s.format), Some("json"));
     assert_eq!(policy.queries, ["policy"]);
-    for other in described.commands.iter().filter(|c| c.name != "policy") {
+    let judge = described.command("judge").unwrap();
+    assert!(judge.safe);
+    assert_eq!(judge.stdin.as_ref().map(|s| s.format), Some("json"));
+    assert_eq!(judge.queries, ["judge"]);
+    for other in described
+        .commands
+        .iter()
+        .filter(|c| c.name != "policy" && c.name != "judge")
+    {
         assert!(
             other.stdin.is_none() && other.queries.is_empty(),
             "{}",
@@ -894,4 +902,140 @@ fn garita_run_passes_clean_tree_on_a_clean_tree_and_fails_it_on_a_dirty_one() {
         .find(|f| f.rule == "clean-tree/dirty")
         .expect("a clean-tree/dirty finding");
     assert_eq!(dirty.file.as_deref(), Some("a.txt"));
+}
+
+/// `garita judge` with the pins `policy_args` gives, and `pairs` of `--path` and `--content`.
+fn judge_args(t: &Temp, pairs: &[(&str, &str)]) -> Vec<String> {
+    let mut args = policy_args(t, &[]);
+    args[0] = "judge".into();
+    for (path, content) in pairs {
+        args.extend([
+            "--path".to_string(),
+            (*path).to_string(),
+            "--content".into(),
+            (*content).to_string(),
+        ]);
+    }
+    args
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(bytes);
+    digest.iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+#[test]
+fn judge_pairs_each_path_with_its_content_from_a_file_or_stdin() {
+    use garita_core::verdict::Kind;
+    let t = Temp::new();
+    risk_repo(&t, RISK_POLICY);
+    let proposed = t.0.join("proposed.txt");
+    fs::write(&proposed, "new\n").unwrap();
+    let args = judge_args(&t, &[("a.txt", proposed.to_str().unwrap()), ("b.txt", "-")]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = garita_with_stdin(&t.0, &args, "from stdin\n");
+    assert!(out.stderr.is_empty(), "{}", stderr(&out));
+    let report = report_of(&out);
+    assert_eq!(out.status.code(), Some(0));
+    let verdict = report.verdict.unwrap();
+    assert_eq!(verdict.kind, Kind::Allow);
+    assert_eq!(
+        verdict
+            .bound
+            .iter()
+            .map(|b| (b.path.as_str(), b.sha256.clone()))
+            .collect::<Vec<_>>(),
+        [
+            ("a.txt", sha256_hex(b"new\n")),
+            ("b.txt", sha256_hex(b"from stdin\n"))
+        ]
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["judge"]["paths"][0]["kind"], "allow");
+    assert!(value["judge"]["paths"][0].get("mode").is_none());
+
+    let args = judge_args(&t, &[("crates/core/a.rs", proposed.to_str().unwrap())]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = garita(&t.0, &args);
+    let report = report_of(&out);
+    assert_eq!(
+        (report.status, out.status.code(), report.blocking),
+        (RunStatus::Fail, Some(1), true)
+    );
+    assert_eq!(report.verdict.unwrap().kind, Kind::Refuse);
+}
+
+#[test]
+fn judge_reads_the_rfc_7_judge_query_on_stdin() {
+    let t = Temp::new();
+    risk_repo(&t, RISK_POLICY);
+    let doc = policy_document(&t, "judge", r#"[{"path":"a.txt","content":"bmV3Cg=="}]"#);
+    let out = garita_with_stdin(&t.0, &["judge"], &doc);
+    let report = report_of(&out);
+    assert_eq!(out.status.code(), Some(0), "{report:?}");
+    let verdict = report.verdict.unwrap();
+    assert_eq!(verdict.person.as_deref(), Some("alice"));
+    assert_eq!(verdict.bound[0].sha256, sha256_hex(b"new\n"));
+}
+
+#[test]
+fn judge_with_a_path_twice_a_path_without_content_or_a_person_is_not_run() {
+    let t = Temp::new();
+    risk_repo(&t, RISK_POLICY);
+    let proposed = t.0.join("proposed.txt");
+    fs::write(&proposed, "x").unwrap();
+    let file = proposed.to_str().unwrap();
+    let twice = judge_args(&t, &[("a.txt", file), ("a.txt", file)]);
+    let mut unpaired = judge_args(&t, &[("a.txt", file)]);
+    unpaired.extend(["--path".into(), "b.txt".into()]);
+    let mut reordered = judge_args(&t, &[]);
+    reordered.extend([
+        "--path".into(),
+        "a.txt".into(),
+        "--path".into(),
+        "b.txt".into(),
+        "--content".into(),
+        file.into(),
+        "--content".into(),
+        file.into(),
+    ]);
+    let two_stdin = judge_args(&t, &[("a.txt", "-"), ("b.txt", "-")]);
+    let mut person = judge_args(&t, &[("a.txt", file)]);
+    person.extend(["--person".into(), "alice".into()]);
+    for args in [twice, unpaired, reordered, two_stdin, person] {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = garita(&t.repo(), &args);
+        let report = report_of(&out);
+        assert_eq!(report.status, RunStatus::NotRun, "{args:?}");
+        assert_eq!(report.error_kinds, Some(vec![ErrorKind::Usage]), "{args:?}");
+        assert!(report.verdict.is_none());
+    }
+}
+
+#[test]
+fn judge_refuses_every_path_when_a_content_file_is_over_1_mib() {
+    let t = Temp::new();
+    risk_repo(&t, RISK_POLICY);
+    let big = t.0.join("big.txt");
+    fs::write(&big, vec![b'a'; 1024 * 1024 + 1]).unwrap();
+    let small = t.0.join("small.txt");
+    fs::write(&small, "x").unwrap();
+    let args = judge_args(
+        &t,
+        &[
+            ("a.txt", big.to_str().unwrap()),
+            ("b.txt", small.to_str().unwrap()),
+        ],
+    );
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = garita(&t.0, &args);
+    let verdict = report_of(&out).verdict.unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(verdict.reasons.len(), 1);
+    assert_eq!(verdict.reasons[0].rule, "garita/bad-input");
+    assert_eq!(verdict.reasons[0].path, None);
 }

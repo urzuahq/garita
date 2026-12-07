@@ -1,0 +1,24 @@
+{
+  "blocking": false,
+  "checks": [],
+  "commit": null,
+  "error": "base is the target branch's tip as a full commit id, never a ref name",
+  "error_kinds": [
+    "usage"
+  ],
+  "examined": {},
+  "findings": [],
+  "next_action": "garita describe",
+  "next_action_argv": [
+    "garita",
+    "describe"
+  ],
+  "next_action_inputs": [],
+  "next_action_reason": "the arguments were wrong; describe lists the ones each command takes",
+  "receipt": null,
+  "schema_version": 1,
+  "scope": null,
+  "status": "not-run",
+  "tree": null,
+  "trigger": null
+}
