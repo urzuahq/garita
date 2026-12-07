@@ -41,6 +41,33 @@ pub fn matches_by(arm: Arm, pattern: &str, path: &str) -> bool {
     )
 }
 
+/// A path split and, in the folded arm, spelled out once, to match against many patterns.
+pub struct Prepared {
+    arm: Arm,
+    segments: Vec<Text>,
+}
+
+/// `path` prepared for matching under `arm`.
+pub fn prepare(arm: Arm, path: &str) -> Prepared {
+    let path = match arm {
+        Arm::Exact => Cow::Borrowed(path),
+        Arm::Folded => Cow::Owned(fold(path)),
+    };
+    let segments = segments(&path).iter().map(|s| text(arm, s)).collect();
+    Prepared { arm, segments }
+}
+
+/// Whether `pattern` matches the whole of a prepared path, under the arm it was prepared for.
+pub fn matches_prepared(pattern: &str, path: &Prepared) -> bool {
+    compile(
+        path.arm,
+        pattern,
+        #[cfg(test)]
+        Mutation::None,
+    )
+    .matches_prepared(path)
+}
+
 fn matches_in(arm: Arm, pattern: &str, path: &str, #[cfg(test)] mutation: Mutation) -> bool {
     compile(
         arm,
@@ -90,14 +117,13 @@ fn compile(arm: Arm, pattern: &str, #[cfg(test)] mutation: Mutation) -> Compiled
 
 impl Compiled {
     fn matches(&self, path: &str) -> bool {
-        let path = match self.arm {
-            Arm::Exact => Cow::Borrowed(path),
-            Arm::Folded => Cow::Owned(fold(path)),
-        };
-        let path: Vec<Text> = segments(&path).iter().map(|s| text(self.arm, s)).collect();
+        self.matches_prepared(&prepare(self.arm, path))
+    }
+
+    fn matches_prepared(&self, path: &Prepared) -> bool {
         self.alternatives
             .iter()
-            .any(|segments| match_segments(self.arm, segments, &path))
+            .any(|segments| match_segments(self.arm, segments, &path.segments))
     }
 }
 
@@ -118,11 +144,14 @@ struct Lattice {
 /// The stream-safe limit on non-starters in a row (UAX #15).
 const MAX_NON_STARTERS: usize = 30;
 const MAX_CLUSTER_NODES: usize = 4096;
+const MAX_SEGMENT_NODES: usize = 16_384;
 
-/// One way to start a cluster: its first character, possibly with marks composed in, and the
-/// marks left over, grouped so only marks of different classes trade places.
+/// One way to start a cluster: its first character, possibly with marks composed in, the
+/// leftovers up to the last starter in order, then the marks after it, grouped so only marks of
+/// different classes trade places.
 struct Variant {
     head: Option<char>,
+    fixed: Vec<char>,
     groups: Vec<Vec<char>>,
 }
 
@@ -131,6 +160,7 @@ impl Variant {
         self.groups
             .iter()
             .fold(1usize, |n, g| n.saturating_mul(g.len() + 1))
+            .saturating_add(self.fixed.len())
     }
 }
 
@@ -139,13 +169,17 @@ fn text(arm: Arm, segment: &str) -> Text {
         return Text::Chars(segment.chars().collect());
     }
     let mut clusters = Vec::new();
+    let mut total = 0usize;
     for cluster in clusters_of(segment) {
-        match variants(&cluster) {
-            Some(v) if v.iter().map(Variant::nodes).sum::<usize>() <= MAX_CLUSTER_NODES => {
-                clusters.push(v);
-            }
-            _ => return Text::Unbounded,
+        let Some(v) = variants(&cluster) else {
+            return Text::Unbounded;
+        };
+        let nodes = v.iter().map(Variant::nodes).sum::<usize>();
+        total = total.saturating_add(nodes);
+        if nodes > MAX_CLUSTER_NODES || total > MAX_SEGMENT_NODES {
+            return Text::Unbounded;
         }
+        clusters.push(v);
     }
     let single = |v: &[Variant]| v.len() == 1 && v.iter().all(|v| v.groups.len() <= 1);
     if clusters.iter().all(|v| single(v)) {
@@ -153,7 +187,12 @@ fn text(arm: Arm, segment: &str) -> Text {
             clusters
                 .iter()
                 .flatten()
-                .flat_map(|v| v.head.into_iter().chain(v.groups.iter().flatten().copied()))
+                .flat_map(|v| {
+                    v.head
+                        .into_iter()
+                        .chain(v.fixed.iter().copied())
+                        .chain(v.groups.iter().flatten().copied())
+                })
                 .collect(),
         );
     }
@@ -167,7 +206,7 @@ fn text(arm: Arm, segment: &str) -> Text {
     Text::Spellings(Lattice { edges, end })
 }
 
-/// Adds `variant`'s spellings from node `i` to node `i + 1`: its head, then its marks in every
+/// Adds `variant`'s spellings from node `i` to node `i + 1`: its head and fixed run, then its marks in every
 /// order that keeps each group's own order.
 fn spell(edges: &mut Vec<Vec<(char, usize)>>, i: usize, variant: &Variant) {
     let done: Vec<usize> = variant.groups.iter().map(Vec::len).collect();
@@ -182,16 +221,24 @@ fn spell(edges: &mut Vec<Vec<(char, usize)>>, i: usize, variant: &Variant) {
         })
     };
     let start = vec![0; done.len()];
-    let first = match variant.head {
-        Some(head) => {
-            let to = node(edges, &start);
-            if let Some(out) = edges.get_mut(i) {
-                out.push((head, to));
-            }
-            to
+    let prefix: Vec<char> = variant
+        .head
+        .into_iter()
+        .chain(variant.fixed.iter().copied())
+        .collect();
+    let mut first = i;
+    for (k, &c) in prefix.iter().enumerate() {
+        let to = if k + 1 == prefix.len() {
+            node(edges, &start)
+        } else {
+            edges.push(Vec::new());
+            edges.len() - 1
+        };
+        if let Some(out) = edges.get_mut(first) {
+            out.push((c, to));
         }
-        None => i,
-    };
+        first = to;
+    }
     let mut queue = vec![(start, first)];
     let mut seen = std::collections::HashSet::new();
     while let Some((counts, from)) = queue.pop() {
@@ -272,22 +319,23 @@ fn variants(cluster: &[char]) -> Option<Vec<Variant>> {
             .filter(|(_, u)| !**u)
             .map(|(m, _)| *m)
             .collect();
+        let split = rest.iter().rposition(|m| ccc(*m) == 0).map_or(0, |i| i + 1);
+        let (fixed, trailing) = rest.split_at(split);
         let mut groups: Vec<Vec<char>> = Vec::new();
-        if rest.iter().any(|m| ccc(*m) == 0) {
-            groups.push(rest);
-        } else {
-            for m in rest {
-                match groups
-                    .iter_mut()
-                    .find(|g| g.first().is_some_and(|f| ccc(*f) == ccc(m)))
-                {
-                    Some(group) => group.push(m),
-                    None => groups.push(vec![m]),
-                }
+        for &m in trailing {
+            match groups
+                .iter_mut()
+                .find(|g| g.first().is_some_and(|f| ccc(*f) == ccc(m)))
+            {
+                Some(group) => group.push(m),
+                None => groups.push(vec![m]),
             }
         }
-        groups.retain(|g| !g.is_empty());
-        Variant { head, groups }
+        Variant {
+            head,
+            fixed: fixed.to_vec(),
+            groups,
+        }
     });
     Some(variants.collect())
 }
@@ -875,6 +923,34 @@ mod tests {
                 "{pattern}"
             );
         }
+    }
+
+    #[test]
+    fn marks_after_a_starter_in_the_leftovers_still_reorder() {
+        for path in [
+            "\u{ac01}\u{323}\u{301}/y",
+            "\u{1100}\u{1161}\u{11a8}\u{301}\u{323}/y",
+        ] {
+            assert!(folded("\u{1100}*\u{301}?/**", path), "{path}");
+        }
+        assert!(folded("\u{bc6}*\u{301}?/**", "\u{bca}\u{323}\u{301}/y"));
+        assert!(!folded("\u{bc6}*\u{301}??/**", "\u{bca}\u{323}\u{301}/y"));
+    }
+
+    #[test]
+    fn a_segment_with_too_many_spellings_fails_closed_quickly() {
+        let marks: String = (0x5b0..=0x5b9)
+            .chain([0x5bb])
+            .filter_map(char::from_u32)
+            .collect();
+        let segment = format!("a{marks}").repeat(100);
+        let path = format!("{segment}/y");
+        let prepared = prepare(Arm::Folded, &path);
+        let start = std::time::Instant::now();
+        for i in 0..20 {
+            assert!(matches_prepared(&format!("p{i}/**"), &prepared));
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
     }
 
     #[test]

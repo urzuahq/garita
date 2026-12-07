@@ -238,8 +238,8 @@ Signed attestation of a chat answer is on hold, and this record proposes none.
 ### 3. Case folding and NFC
 
 garita matches each path twice, in CI and in session, for `match`, `protected` and the built-ins
-alike: exactly, as today, and folded, with both path and pattern NFC-normalised and Unicode
-full-case-folded.
+alike: exactly, as today, and folded: the path folds whole and each literal run of the pattern
+folds, to NFC after Unicode full case folding, and a class matches any character of the same fold.
 
 - **The two results combine per field,** as #92 combines two policies: the class the policy's order
   ranks higher, `needs_person` if either says so, the larger `approvals` and `requires`,

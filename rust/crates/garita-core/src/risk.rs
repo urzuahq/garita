@@ -139,11 +139,12 @@ impl RiskPolicy {
         path: &str,
         #[cfg(test)] mutation: Mutation,
     ) -> Option<(usize, String)> {
+        let path = glob::prepare(arm, path);
         let protected = builtin
             .iter()
             .map(|p| (*p).to_string())
             .chain(self.protected.iter().cloned())
-            .find(|p| glob::matches_by(arm, p, path));
+            .find(|p| glob::matches_prepared(p, &path));
         #[cfg(test)]
         let protected = protected.filter(|_| mutation != Mutation::SkipProtected);
         if let Some(pattern) = protected {
@@ -158,7 +159,7 @@ impl RiskPolicy {
             if best.as_ref().is_some_and(|(class, _)| *class >= rule.class) {
                 continue;
             }
-            if let Some(pattern) = rule.paths.iter().find(|p| glob::matches_by(arm, p, path)) {
+            if let Some(pattern) = rule.paths.iter().find(|p| glob::matches_prepared(p, &path)) {
                 best = Some((rule.class, pattern.clone()));
             }
         }
