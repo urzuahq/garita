@@ -12,7 +12,7 @@ use crate::receipts::Listing;
 pub enum Pick<'a> {
     Run(Owned<'a>),
     /// Skipped before it ran, with the finding that says why.
-    Skip(&'a Check, Finding),
+    Skip(&'a Check, Box<Finding>),
     /// A name on the command line that is not a check; it gets no entry in the report.
     Unknown(String),
 }
@@ -43,7 +43,7 @@ pub fn select<'a>(
         .iter()
         .filter(|o| o.check.on.contains(&trigger))
         .map(|o| match demoted(o.config, o.check, trigger, history) {
-            Some(finding) => Pick::Skip(o.check, finding),
+            Some(finding) => Pick::Skip(o.check, Box::new(finding)),
             None => Pick::Run(o),
         })
         .collect()

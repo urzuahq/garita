@@ -512,7 +512,7 @@ impl<'a> Session<'a> {
             Pick::Skip(check, f) => Prepared::Done(unrun(
                 check,
                 CheckStatus::Skipped,
-                vec![f.clone()],
+                vec![(**f).clone()],
                 None,
                 Vec::new(),
             )),

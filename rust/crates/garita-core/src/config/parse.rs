@@ -1037,7 +1037,8 @@ impl Walker {
             &join(&path, "session"),
             form.as_ref(),
             kind,
-            f.contains_key("via"),
+            // Only a `run` check may have `via`; on any other form that key is already the error.
+            f.contains_key("via") && matches!(form, Some(CheckForm::Run { .. })),
         );
         Some(Check {
             name: name.to_string(),

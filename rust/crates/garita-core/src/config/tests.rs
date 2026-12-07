@@ -1431,7 +1431,12 @@ fn rfc_13_s2_session_on_a_check_with_via_is_a_configuration_error() {
     );
     assert_eq!(
         at("    native: urzua\n    via: turbo\n    session: true\n"),
-        ["invalid checks.c.session"]
+        ["invalid checks.c.via"],
+        "a native check takes no `via`, which is the one error to fix"
+    );
+    assert_eq!(
+        at("    native: urzua\n    via: turbo\n"),
+        ["invalid checks.c.via"]
     );
 }
 
