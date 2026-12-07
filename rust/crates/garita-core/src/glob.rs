@@ -12,6 +12,21 @@ use unicode_normalization::char::{canonical_combining_class, compose, decompose_
 use crate::mutation::Mutation;
 
 const MAX_ALTERNATIVES: usize = 1024;
+const MAX_PATTERN_BYTES: usize = 4096;
+const MAX_COMPILED_BYTES: usize = 65_536;
+
+/// Whether `pattern` is too long, or expands to too much, to match in bounded time; config
+/// rejects it.
+pub fn too_large(pattern: &str) -> bool {
+    pattern.len() > MAX_PATTERN_BYTES
+        || expand_braces(pattern)
+            .iter()
+            .map(String::len)
+            .try_fold(0usize, |total, n| {
+                Some(total + n).filter(|t| *t <= MAX_COMPILED_BYTES)
+            })
+            .is_none()
+}
 
 /// How a path is compared with a pattern (RFC-12 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,7 +304,8 @@ fn spell(edges: &mut Vec<Vec<(char, usize)>>, i: usize, variant: &Variant) {
 }
 
 /// Whether `text`'s decomposition holds U+0345, which folds to a starter, or the decomposition of
-/// a composition-excluded character, which never recomposes; the lattice would miss spellings.
+/// a composition-excluded character with lower-class marks allowed between its parts; the
+/// lattice would miss spellings of either.
 fn reorders_when_folded(text: &str) -> bool {
     if text.is_ascii() {
         return false;
@@ -311,14 +327,23 @@ fn reorders_when_folded(text: &str) -> bool {
         out
     });
     let decomposed: Vec<char> = text.nfd().collect();
-    (0..decomposed.len()).any(|i| {
-        let rest = decomposed.get(i..).unwrap_or_default();
-        rest.first().is_some_and(|c| {
-            *c == '\u{345}'
-                || excluded
-                    .get(c)
-                    .is_some_and(|all| all.iter().any(|d| rest.starts_with(d)))
-        })
+    let ccc = canonical_combining_class;
+    decomposed.iter().enumerate().any(|(i, c)| {
+        let after = decomposed.get(i + 1..).unwrap_or_default();
+        *c == '\u{345}'
+            || excluded.get(c).is_some_and(|all| {
+                all.iter().any(|d| {
+                    let parts = d.get(1..).unwrap_or_default();
+                    let marks = after.iter().take_while(|m| ccc(**m) != 0).count();
+                    let window = if parts.iter().all(|p| ccc(*p) != 0) {
+                        after.get(..marks).unwrap_or_default()
+                    } else {
+                        after
+                    };
+                    let mut rest = window.iter();
+                    parts.iter().all(|p| rest.any(|m| m == p))
+                })
+            })
     })
 }
 
@@ -489,6 +514,9 @@ fn match_segments(arm: Arm, pattern: &[Segment], path: &[Text], work: &Work) -> 
     let n = path.len();
     let mut next: Vec<bool> = (0..=n).map(|j| j == n).collect();
     for segment in pattern.iter().rev() {
+        if !work.take(n + 1) {
+            return true;
+        }
         next = match segment {
             Segment::Globstar => {
                 let mut any = false;
@@ -560,7 +588,9 @@ fn match_text(arm: Arm, tokens: &[Token], text: &Text, work: &Work) -> bool {
     }
     match text {
         Text::Chars(chars) => {
-            work.take(tokens.len().saturating_mul(chars.len()).max(1));
+            if !work.take(tokens.len().saturating_mul(chars.len()).max(1)) {
+                return true;
+            }
             match_segment(arm, tokens, chars)
         }
         Text::Spellings(lattice) => match_lattice(arm, tokens, lattice, work),
@@ -1109,9 +1139,39 @@ mod tests {
         let marks: String = (0x5b0..=0x5b9).filter_map(char::from_u32).collect();
         let segment = format!("a{marks}").repeat(5);
         let path = format!("{segment}/{segment}/x");
+        assert!(too_large(&pattern));
         let start = std::time::Instant::now();
         assert!(folded(&pattern, &path));
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn an_exclusion_split_by_lower_class_marks_fails_closed() {
+        assert!(folded("X??", "x\u{fb1d}\u{334}"));
+        assert!(folded("X??", "x\u{958}\u{338}"));
+        assert!(folded("secrets/??", "secrets/\u{5d9}\u{5b0}\u{5b4}"));
+        assert!(!folded("secrets/zzz", "secrets/\u{5d9}\u{5b0}"));
+    }
+
+    #[test]
+    fn many_globstars_stay_within_the_budget() {
+        let pattern = format!("{}{}z", "{a,b}".repeat(10), "**/".repeat(1300));
+        let path = format!("{}b", "a/".repeat(2047));
+        assert!(too_large(&pattern));
+        let start = std::time::Instant::now();
+        assert!(folded(&pattern, &path));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_pattern_too_large_to_match_in_bounded_time_is_flagged() {
+        assert!(!too_large("**/*.{ts,tsx}"));
+        assert!(too_large(&"a".repeat(4097)));
+        assert!(too_large(&format!(
+            "{}{}",
+            "{a,b}".repeat(10),
+            "x".repeat(100)
+        )));
     }
 
     #[test]

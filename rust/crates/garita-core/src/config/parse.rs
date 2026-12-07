@@ -247,6 +247,22 @@ impl Walker {
         (out.len() == items.len()).then_some(out)
     }
 
+    /// A list of path globs, each within the size `glob` matches in bounded time.
+    fn globs(&mut self, value: &Value, path: &str) -> Option<Vec<String>> {
+        let globs = self.strings(value, path)?;
+        let mut fits = true;
+        for (i, glob) in globs.iter().enumerate() {
+            if crate::glob::too_large(glob) {
+                self.invalid(
+                    &format!("{path}[{i}]"),
+                    "keep the glob under 4096 bytes and its brace alternatives few",
+                );
+                fits = false;
+            }
+        }
+        fits.then_some(globs)
+    }
+
     fn positive_int(&mut self, value: &Value, path: &str) -> Option<u64> {
         match value.as_u64() {
             Some(n) if n > 0 => Some(n),
@@ -496,7 +512,7 @@ impl Walker {
             .and_then(|v| self.class_ref(v, &join(path, "default"), &names));
         let protected = f
             .get("protected")
-            .and_then(|v| self.strings(v, &join(path, "protected")))
+            .and_then(|v| self.globs(v, &join(path, "protected")))
             .unwrap_or_default();
         let enforce = f
             .get("enforce")
@@ -666,7 +682,7 @@ impl Walker {
                 continue;
             }
             let paths = match f.get("paths") {
-                Some(v) => self.strings(v, &join(&at, "paths")).filter(|p| {
+                Some(v) => self.globs(v, &join(&at, "paths")).filter(|p| {
                     if p.is_empty() {
                         self.invalid(&join(&at, "paths"), "list at least one path glob");
                     }
@@ -807,7 +823,7 @@ impl Walker {
     fn weakening(&mut self, f: &Fields<'_>, path: &str) -> Option<Settings> {
         let tests_path = join(path, "tests");
         let tests = match f.get("tests") {
-            Some(v) => self.strings(v, &tests_path).filter(|t| {
+            Some(v) => self.globs(v, &tests_path).filter(|t| {
                 if t.is_empty() {
                     self.invalid(&tests_path, "list at least one glob naming the test files");
                 }
@@ -997,7 +1013,7 @@ impl Walker {
         let form = self.form(&f, &path);
         let list = |w: &mut Self, key: &str| {
             f.get(key)
-                .and_then(|v| w.strings(v, &join(&path, key)))
+                .and_then(|v| w.globs(v, &join(&path, key)))
                 .unwrap_or_default()
         };
         let globs = list(self, "globs");
@@ -1258,7 +1274,7 @@ impl Walker {
         };
         let paths_path = join(check, "paths");
         let paths = match f.get("paths") {
-            Some(v) => self.strings(v, &paths_path).filter(|p| {
+            Some(v) => self.globs(v, &paths_path).filter(|p| {
                 let empty = p.is_empty();
                 if empty {
                     self.invalid(
@@ -1358,7 +1374,7 @@ impl Walker {
             }
         };
         let roots = match f.get("roots") {
-            Some(r) => self.strings(r, &join(path, "roots")),
+            Some(r) => self.globs(r, &join(path, "roots")),
             None => {
                 self.missing(
                     &join(path, "roots"),

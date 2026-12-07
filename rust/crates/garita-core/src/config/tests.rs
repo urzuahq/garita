@@ -1460,3 +1460,13 @@ fn rfc_13_amends_session_needs_an_input_and_a_lint_format_or_records_kind() {
         assert!(!errs(&with_check(body)).is_empty(), "{body}");
     }
 }
+#[test]
+fn a_glob_too_large_to_match_in_bounded_time_is_rejected() {
+    let huge = "a".repeat(4097);
+    assert_eq!(
+        paths(&with_risk(&format!(
+            "  classes: [{{ name: a }}]\n  protected: [ok, {huge}]\n"
+        ))),
+        ["risk.protected[1]"]
+    );
+}
