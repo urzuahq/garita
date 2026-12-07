@@ -1,6 +1,7 @@
 //! `garita judge`: one verdict for a proposed edit (RFC-13 Phase 1).
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
@@ -21,7 +22,7 @@ use sha2::Digest;
 use super::finding::finding;
 use super::policy::{self, FlagPins, PolicyRequest, Read, one_pin, read_within, timed_out};
 use crate::config_file;
-use crate::git::GitError;
+use crate::git::{GitError, Objects};
 
 /// What `garita judge` was asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,24 +51,40 @@ pub struct SessionJob {
     pub commit: ObjectId,
     pub work_tree: PathBuf,
     pub timeout: Duration,
+    pub files: CommitFiles,
+}
+
+/// The repository's hash-checked objects, from which a runner reads a file at a job's commit.
+#[derive(Clone, Default)]
+pub struct CommitFiles(Option<Arc<Objects>>);
+
+impl fmt::Debug for CommitFiles {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CommitFiles")
+    }
+}
+
+impl CommitFiles {
+    /// The bytes of the file at `path` in `commit`; `None` when there is none.
+    pub fn bytes(
+        &self,
+        commit: &ObjectId,
+        path: &str,
+        deadline: Instant,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let objects = self
+            .0
+            .as_ref()
+            .ok_or("the repository's objects cannot be read")?;
+        objects
+            .bytes(commit, path, deadline)
+            .map_err(|e| e.to_string())
+    }
 }
 
 /// Runs a session check on proposed bytes: the adapter input of RFC-13 §2.
 pub trait SessionRunner: Send + Sync + 'static {
     fn run(&self, job: &SessionJob) -> Raw;
-}
-
-/// The runner in this build: it runs no native tool, so a session check is `check-not-run`.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct NoNativeRunner;
-
-impl SessionRunner for NoNativeRunner {
-    fn run(&self, job: &SessionJob) -> Raw {
-        Raw::Unavailable(format!(
-            "this build of garita cannot run `{}` in session; it comes with the native-tool runner",
-            job.check.source()
-        ))
-    }
 }
 
 /// How long past its own timeout garita waits for a runner that did not stop its tool.
@@ -238,7 +255,7 @@ fn answer(
                 &checks,
                 &policy.paths,
                 (&merge_base, &tip),
-                runner,
+                (runner, CommitFiles(read.objects.clone())),
                 deadline,
             )?;
             let asked: Vec<&str> = request.paths.iter().map(|(p, _)| p.as_str()).collect();
@@ -383,7 +400,7 @@ fn run_checks<'a>(
     checks: &'a [SessionCheck],
     paths: &[PathAnswer],
     (merge_base, tip): (&ObjectId, &ObjectId),
-    runner: Arc<dyn SessionRunner>,
+    (runner, files): (Arc<dyn SessionRunner>, CommitFiles),
     deadline: Instant,
 ) -> Result<Vec<Ran<'a>>, RunError> {
     let routes = judge::route(checks, paths);
@@ -406,6 +423,7 @@ fn run_checks<'a>(
                     commit: commit.clone(),
                     work_tree: request.work_tree.clone(),
                     timeout: check.timeout,
+                    files: files.clone(),
                 };
                 let unit = units.len();
                 units.push((i, path.clone()));

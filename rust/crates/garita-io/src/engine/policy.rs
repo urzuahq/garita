@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Component, Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use garita_core::ObjectId;
@@ -258,11 +258,11 @@ pub(super) struct Read {
     policies: Option<(Config, Option<Config>)>,
     /// Why the class is unreadable; set exactly when it is.
     pub(super) unreadable: Option<String>,
-    pub(super) objects: Option<Objects>,
+    pub(super) objects: Option<Arc<Objects>>,
 }
 
 impl Read {
-    fn unreadable(why: String, objects: Option<Objects>) -> Self {
+    fn unreadable(why: String, objects: Option<Arc<Objects>>) -> Self {
         Self {
             merge_base: None,
             policies: None,
@@ -349,7 +349,7 @@ fn read_policies(git_dir: &Path, base: &ObjectId, deadline: Instant) -> Result<R
         "sha1"
     };
     let objects = match Objects::new(&pinned.objects, format) {
-        Ok(objects) => objects,
+        Ok(objects) => Arc::new(objects),
         Err(e) => return Ok(Read::unreadable(e.to_string(), None)),
     };
     let Some(head) = pinned.head else {

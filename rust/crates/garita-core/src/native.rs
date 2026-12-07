@@ -11,6 +11,10 @@ use crate::report::{CheckKind, ErrorKind, Examined, RunError, Severity};
 pub const GATE_COMMAND: &str = "check";
 pub const SCOPE_PATHS: &str = "paths";
 pub const SCOPE_BASE_REF: &str = "base-ref";
+/// The option a gate command declares when it judges one path's proposed content on stdin.
+pub const STDIN_PATH: &str = "--stdin-path";
+/// The option that names the tool's configuration file.
+pub const CONFIG_OPTION: &str = "--config";
 
 /// What garita reads from a tool's `describe` (agent-cli-kit RFC-1 §3); other keys are ignored.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +22,8 @@ pub struct Description {
     pub name: String,
     pub version: String,
     pub contract_version: String,
+    /// The repo-relative paths of the tool's configuration files.
+    pub config: Vec<String>,
     pub commands: Vec<DescribedCommand>,
 }
 
@@ -28,11 +34,17 @@ pub struct DescribedCommand {
     pub scopes: Vec<String>,
     /// `None` when the command states no kind or one garita does not know.
     pub kind: Option<CheckKind>,
+    /// The names of the options among its `args`.
+    pub options: Vec<String>,
 }
 
 impl DescribedCommand {
     pub fn accepts(&self, scope: &str) -> bool {
         self.scopes.iter().any(|s| s == scope)
+    }
+
+    pub fn takes(&self, option: &str) -> bool {
+        self.options.iter().any(|o| o == option)
     }
 }
 
@@ -56,10 +68,20 @@ pub fn read_describe(stdout: &str) -> Result<Description, String> {
         .enumerate()
         .map(|(i, c)| described_command(c).map_err(|e| format!("commands[{i}]: {e}")))
         .collect::<Result<Vec<_>, _>>()?;
+    let config = match object.get("config") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|c| c.get("path").and_then(Value::as_str).map(str::to_string))
+            .collect::<Option<Vec<_>>>()
+            .ok_or("`config` holds an entry with no `path` string")?,
+        Some(_) => return Err("`config` is not an array".to_string()),
+    };
     Ok(Description {
         name: text("name")?,
         version: text("version")?,
         contract_version: text("contract_version")?,
+        config,
         commands,
     })
 }
@@ -85,11 +107,20 @@ fn described_command(value: &Value) -> Result<DescribedCommand, String> {
         .get("kind")
         .and_then(Value::as_str)
         .and_then(|k| CheckKind::ALL.into_iter().find(|c| c.as_str() == k));
+    let options = object
+        .get("args")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|a| a.get("kind").and_then(Value::as_str) == Some("option"))
+        .filter_map(|a| a.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect();
     Ok(DescribedCommand {
         name: text("name")?,
         profile: text("profile")?,
         scopes,
         kind,
+        options,
     })
 }
 
@@ -176,6 +207,22 @@ pub fn argv(program: &str, command: &DescribedCommand, input: &Input) -> Vec<Str
             }
         })),
     }
+    argv
+}
+
+/// `program`, the command's words, the configuration it is pinned to, and the one path whose
+/// proposed content is on stdin; each value is joined to its option so a dash-led path stays one.
+pub fn stdin_argv(
+    program: &str,
+    command: &DescribedCommand,
+    config: Option<&str>,
+    path: &str,
+) -> Vec<String> {
+    let mut argv = argv(program, command, &Input::Default);
+    if let Some(config) = config {
+        argv.push(format!("{CONFIG_OPTION}={config}"));
+    }
+    argv.push(format!("{STDIN_PATH}={path}"));
     argv
 }
 

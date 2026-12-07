@@ -256,3 +256,23 @@ fn a_background_child_holding_the_pipe_does_not_hang_the_run() {
         clock.elapsed()
     );
 }
+
+#[test]
+fn feeds_its_stdin_and_a_tool_that_never_reads_it_still_finishes() {
+    let tmp = TempDir::new();
+    let mut inv = invoke(tmp.path(), &["cat"], LONG);
+    inv.stdin = Some(b"proposed \x00 bytes"[..].into());
+    assert_eq!(ran(&inv).stdout, "proposed \u{0} bytes");
+    let mut inv = invoke(tmp.path(), &["true"], LONG);
+    inv.stdin = Some(vec![b'a'; 1 << 20].into());
+    let started = Instant::now();
+    assert_eq!(ran(&inv).exit_code, Some(0));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let mut inv = invoke(tmp.path(), &["sh", "-c", "read x; echo \"[$x]\""], LONG);
+    inv.stdin = None;
+    assert_eq!(
+        ran(&inv).stdout,
+        "[]\n",
+        "without stdin the tool reads nothing"
+    );
+}

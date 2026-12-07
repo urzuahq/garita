@@ -266,7 +266,7 @@ fn native_finding(
     let refusal = describes
         .get(&program.to_string_lossy(), root, DESCRIBE_TIMEOUT)
         .err()?;
-    let rule = if refusal.incompatible {
+    let rule = if refusal.incompatible() {
         "doctor/contract-version"
     } else {
         "doctor/native-describe"

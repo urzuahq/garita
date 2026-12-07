@@ -285,6 +285,8 @@ pub enum Raw {
     TimedOut,
     /// garita has no way to run the tool in session.
     Unavailable(String),
+    /// The runner refused the tool before its gate command answered, for this reason.
+    Failed(Failure, String),
     Exited {
         code: i32,
         stdout: String,
@@ -357,6 +359,7 @@ pub fn read_run(check: &SessionCheck, given: u64, raw: Raw) -> RunRead {
             );
         }
         Raw::Unavailable(why) => return fail(Failure::NotRun, format!("{label}: {why}")),
+        Raw::Failed(failure, why) => return fail(failure, format!("{label}: {why}")),
         Raw::Exited { code, stdout } => (code, stdout),
     };
     if code == 2 {
@@ -405,7 +408,11 @@ fn read_report(check: &SessionCheck, given: u64, code: i32, stdout: &str) -> Run
             );
         }
     }
-    let Some(status) = report.get("status").and_then(Value::as_str) else {
+    let Some(status) = report
+        .get("status")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    else {
         return unreadable("it has no status");
     };
     if status == "not-run" {
@@ -414,12 +421,9 @@ fn read_report(check: &SessionCheck, given: u64, code: i32, stdout: &str) -> Run
             format!("{label} answered not-run: it could not run"),
         );
     }
-    if !matches!(status, "pass" | "warn" | "fail") {
-        return fail(
-            Failure::Unknown,
-            format!("{label} answered status `{status}`, which garita does not know"),
-        );
-    }
+    let Some(blocking) = report.get("blocking").and_then(Value::as_bool) else {
+        return unreadable("it does not say whether it blocks");
+    };
     let (Some(findings), Some(examined)) = (
         report.get("findings").and_then(Value::as_array),
         report.get("examined").and_then(Value::as_object),
@@ -461,8 +465,8 @@ fn read_report(check: &SessionCheck, given: u64, code: i32, stdout: &str) -> Run
     if code == 1 && !errors {
         return unreadable("it exited 1 and reported no error");
     }
-    if status == "fail" && !errors {
-        return unreadable("it answered fail and reported no error");
+    if blocking && !errors {
+        return unreadable("it blocks and reported no error");
     }
     let silent_outside_records = check.is_urzua() && check.globs.is_none();
     if total < given && !(silent_outside_records && read.findings.is_empty()) {

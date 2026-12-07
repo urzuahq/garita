@@ -15,6 +15,7 @@ mod risk;
 pub(crate) mod scope;
 mod select;
 pub(crate) mod session;
+mod session_runner;
 mod stages;
 mod turbo;
 mod weakening;
@@ -113,12 +114,13 @@ pub fn policy_document(input: impl std::io::Read + Send + 'static, pins: FlagPin
     policy::from_document(input, pins, POLICY_TIMEOUT)
 }
 
-pub use judge_query::{JudgeRequest, NoNativeRunner, SessionJob, SessionRunner};
+pub use judge_query::{CommitFiles, JudgeRequest, SessionJob, SessionRunner};
+pub use session_runner::NativeRunner;
 
-/// `garita judge`: one verdict for proposed content (RFC-13 Phase 1), with the runner this build
-/// has for session checks.
+/// `garita judge`: one verdict for proposed content (RFC-13 Phase 1), its session checks run by
+/// their native tools found on `PATH`.
 pub fn judge(request: &JudgeRequest) -> Report {
-    judge_query::judge(request, std::sync::Arc::new(NoNativeRunner))
+    judge_query::judge(request, std::sync::Arc::new(NativeRunner::new()))
 }
 
 /// `garita judge` with session checks run by `runner`.
@@ -145,7 +147,7 @@ pub fn read_contents_within(
 
 /// `garita judge` asked by agent-cli-kit RFC-7 §3's query document on `input`.
 pub fn judge_document(input: impl std::io::Read + Send + 'static, pins: FlagPins) -> Report {
-    judge_document_with(input, pins, std::sync::Arc::new(NoNativeRunner))
+    judge_document_with(input, pins, std::sync::Arc::new(NativeRunner::new()))
 }
 
 pub fn judge_document_with(

@@ -333,12 +333,21 @@ impl Objects {
         path: &str,
         deadline: Instant,
     ) -> Result<Option<String>, GitError> {
+        Ok(self
+            .bytes(commit, path, deadline)?
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+    }
+
+    /// [`Objects::file`]'s bytes, as they are.
+    pub fn bytes(
+        &self,
+        commit: &ObjectId,
+        path: &str,
+        deadline: Instant,
+    ) -> Result<Option<Vec<u8>>, GitError> {
         match self.walk(commit, path, deadline)? {
             None => Ok(None),
-            Some(Entry::File(oid)) => {
-                let bytes = self.object(&oid, "blob", deadline)?;
-                Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
-            }
+            Some(Entry::File(oid)) => Ok(Some(self.object(&oid, "blob", deadline)?)),
             Some(_) => Err(unexpected("cat-file", format!("{path} is not a file"))),
         }
     }

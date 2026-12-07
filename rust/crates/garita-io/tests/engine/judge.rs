@@ -11,7 +11,7 @@ use garita_core::report::{ErrorKind, Report, RunStatus};
 use garita_core::verdict::{Kind, Verdict};
 use garita_io::engine::{self, FlagPins, JudgeRequest, SessionJob, SessionRunner};
 
-const CONFIG: &str = "schema_version: 1
+pub(crate) const CONFIG: &str = "schema_version: 1
 risk:
   classes:
     - { name: routine, approvals: 0 }
@@ -95,8 +95,8 @@ impl SessionRunner for Stub {
     }
 }
 
-struct Fixture {
-    base: PathBuf,
+pub(crate) struct Fixture {
+    pub(crate) base: PathBuf,
 }
 
 impl Drop for Fixture {
@@ -106,7 +106,11 @@ impl Drop for Fixture {
 }
 
 impl Fixture {
-    fn new(config: &str) -> Self {
+    pub(crate) fn new(config: &str) -> Self {
+        Self::with_files(config, &[])
+    }
+
+    pub(crate) fn with_files(config: &str, files: &[(&str, &str)]) -> Self {
         let base = std::env::temp_dir().join(format!("garita-judge-{}", ulid::Ulid::generate()));
         fs::create_dir_all(base.join("repo")).unwrap();
         let fixture = Self {
@@ -117,16 +121,19 @@ impl Fixture {
         fixture.write("docs/guide.md", "a\n");
         fixture.write("src/a.rs", "a\n");
         fixture.write(".garita/config.yaml", config);
+        for (path, content) in files {
+            fixture.write(path, content);
+        }
         fixture.commit("base");
         fixture.git(&["switch", "-q", "-c", "feature"]);
         fixture
     }
 
-    fn root(&self) -> PathBuf {
+    pub(crate) fn root(&self) -> PathBuf {
         self.base.join("repo")
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub(crate) fn git(&self, args: &[&str]) -> String {
         let out = Command::new("git")
             .arg("-C")
             .arg(self.root())
@@ -143,18 +150,18 @@ impl Fixture {
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     }
 
-    fn write(&self, rel: &str, content: &str) {
+    pub(crate) fn write(&self, rel: &str, content: &str) {
         let path = self.root().join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
     }
 
-    fn commit(&self, message: &str) {
+    pub(crate) fn commit(&self, message: &str) {
         self.git(&["add", "-A"]);
         self.git(&["commit", "-q", "--allow-empty", "-m", message]);
     }
 
-    fn main(&self) -> String {
+    pub(crate) fn main(&self) -> String {
         self.git(&["rev-parse", "main"])
     }
 
@@ -167,7 +174,7 @@ impl Fixture {
         )
     }
 
-    fn request(&self, paths: &[(&str, &[u8])]) -> JudgeRequest {
+    pub(crate) fn request(&self, paths: &[(&str, &[u8])]) -> JudgeRequest {
         let (git_dir, work_tree, root_id) = self.pins();
         JudgeRequest {
             git_dir,
@@ -186,9 +193,17 @@ impl Fixture {
     fn judge(&self, paths: &[(&str, &[u8])], runner: Arc<Stub>) -> Report {
         engine::judge_with(&self.request(paths), runner)
     }
+
+    pub(crate) fn judge_by(
+        &self,
+        paths: &[(&str, &[u8])],
+        runner: Arc<dyn SessionRunner>,
+    ) -> Report {
+        engine::judge_with(&self.request(paths), runner)
+    }
 }
 
-fn verdict(report: &Report) -> &Verdict {
+pub(crate) fn verdict(report: &Report) -> &Verdict {
     assert_ne!(report.status, RunStatus::NotRun, "{report:?}");
     report
         .verdict
@@ -196,11 +211,11 @@ fn verdict(report: &Report) -> &Verdict {
         .expect("a judge report carries a verdict")
 }
 
-fn paths(report: &Report) -> &[JudgePath] {
+pub(crate) fn paths(report: &Report) -> &[JudgePath] {
     &report.judge.as_ref().unwrap().paths
 }
 
-fn rules(report: &Report) -> Vec<(&str, Option<&str>)> {
+pub(crate) fn rules(report: &Report) -> Vec<(&str, Option<&str>)> {
     verdict(report)
         .reasons
         .iter()
@@ -752,40 +767,4 @@ fn a_content_file_that_never_opens_is_not_run_at_the_deadline() {
     assert!(started.elapsed() < Duration::from_secs(3));
     assert_eq!(error.kinds, [ErrorKind::Environment]);
     let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn without_a_native_runner_urzua_is_check_not_run() {
-    let f = Fixture::new(CONFIG);
-    let report = engine::judge(&f.request(&[("docs/adr/ADR-1.md", b"x")]));
-    assert!(rules(&report).contains(&("garita/check-not-run", Some("docs/adr/ADR-1.md"))));
-}
-
-/// `cargo test --release -p garita-io --test engine -- --ignored --nocapture judge_bench`
-#[test]
-#[ignore = "a benchmark; run with --release"]
-fn judge_bench_10_paths_p95_under_2s() {
-    let f = Fixture::new(&CONFIG.replace("globs: [\"docs/adr/**\"]", "globs: [\"**\"]"));
-    let names: Vec<String> = (0..10).map(|i| format!("docs/adr/ADR-{i}.md")).collect();
-    let asked: Vec<(&str, &[u8])> = names
-        .iter()
-        .map(|n| (n.as_str(), &b"---\nStatus: Draft\n---\n"[..]))
-        .collect();
-    let mut times: Vec<Duration> = (0..20)
-        .map(|_| {
-            let stub = Stub::new(|_| passes());
-            let start = Instant::now();
-            let report = f.judge(&asked, stub);
-            let took = start.elapsed();
-            assert_eq!(paths(&report).len(), 10);
-            took
-        })
-        .collect();
-    times.sort();
-    let p95 = times[times.len() * 95 / 100 - 1];
-    eprintln!(
-        "garita judge, 10 paths, urzua stubbed: p95 {p95:?}, max {:?}",
-        times[times.len() - 1]
-    );
-    assert!(p95 < Duration::from_secs(2), "{p95:?}");
 }
