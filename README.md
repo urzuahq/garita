@@ -36,7 +36,9 @@ Silicon.
   alone: it runs no check and writes nothing.
 - `garita policy` answers, per path, whether an agent may write there in session (`allow`) or not
   (`refuse`), from the policy on the target branch, pinned by full commit id; nothing in the
-  working tree or on HEAD changes its answer. `garita describe` lists its arguments.
+  working tree or on HEAD changes its answer. It reads agent-cli-kit RFC-7's query document on
+  stdin, or the same question as flags, and exits 1 when any path is not `allow`.
+  `garita describe` lists its arguments.
 
 To install the latest release, with its build provenance checked by `gh`:
 

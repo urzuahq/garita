@@ -10,10 +10,12 @@ pub mod glob;
 mod mutation;
 pub mod object_id;
 pub mod policy;
+pub mod query;
 pub mod receipt;
 pub mod regenerate;
 pub mod report;
 pub mod risk;
+pub mod verdict;
 pub mod weakening;
 
 pub use object_id::{ObjectId, ObjectIdError};

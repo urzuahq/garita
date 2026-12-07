@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use garita_core::policy::{Mode, PathAnswer, PathSource, Reason};
-use garita_core::report::{Report, RunStatus};
-use garita_io::engine::{self, POLICY_TIMEOUT, PolicyRequest};
+use garita_core::policy::{PathAnswer, PathSource, Reason};
+use garita_core::report::{ErrorKind, Report, RunStatus};
+use garita_core::verdict::Kind;
+use garita_io::engine::{self, FlagPins, POLICY_TIMEOUT, PolicyRequest};
 
 const POLICY: &str = "schema_version: 1
 risk:
@@ -99,6 +100,7 @@ impl Fixture {
             work_tree: self.root(),
             root_id: format!("{}:{}", meta.dev(), meta.ino()),
             base: self.main(),
+            person: None,
             paths: paths.iter().map(|p| (*p).to_string()).collect(),
             timeout: POLICY_TIMEOUT,
         }
@@ -131,37 +133,52 @@ impl Fixture {
     }
 }
 
+/// The entries, after checking the report blocks and exits 1 exactly when one is not `allow`.
 fn answers(report: &Report) -> Vec<PathAnswer> {
-    assert_eq!(report.status, RunStatus::Pass, "{report:?}");
-    report.policy.clone().expect("a policy answer").paths
+    let paths = report.policy.clone().expect("a policy answer").paths;
+    let blocks = paths.iter().any(|p| p.kind != Kind::Allow);
+    let status = if blocks {
+        RunStatus::Fail
+    } else {
+        RunStatus::Pass
+    };
+    assert_eq!(
+        (report.status, report.blocking, report.exit_code()),
+        (status, blocks, u8::from(blocks)),
+        "{report:?}"
+    );
+    assert_eq!(report.examined.get("paths"), Some(&(paths.len() as u64)));
+    paths
 }
 
-fn decided(answers: &[PathAnswer]) -> Vec<(&str, Mode, Reason)> {
+fn decided(answers: &[PathAnswer]) -> Vec<(&str, Kind, Reason)> {
     answers
         .iter()
-        .map(|a| (a.path.as_str(), a.mode, a.reason))
+        .map(|a| (a.path.as_str(), a.kind, a.reason))
         .collect()
 }
 
-fn one(fixture: &Fixture, path: &str) -> (Mode, Reason) {
+fn one(fixture: &Fixture, path: &str) -> (Kind, Reason) {
     let a = fixture.ask(&[path]);
     assert_eq!(a.len(), 1);
-    (a[0].mode, a[0].reason)
+    (a[0].kind, a[0].reason)
 }
 
-const ALLOW: (Mode, Reason) = (Mode::Allow, Reason::NoPersonNeeded);
-const NOT_CANONICAL: (Mode, Reason) = (Mode::Refuse, Reason::NotCanonical);
-const GIT_DIR: (Mode, Reason) = (Mode::Refuse, Reason::GitDir);
-const UNREADABLE: (Mode, Reason) = (Mode::Refuse, Reason::Unreadable);
-const BUILT_IN: (Mode, Reason) = (Mode::Refuse, Reason::BuiltInProtected);
-const NEEDS_PERSON: (Mode, Reason) = (Mode::Refuse, Reason::NeedsPerson);
+const ALLOW: (Kind, Reason) = (Kind::Allow, Reason::NoPersonNeeded);
+const NOT_CANONICAL: (Kind, Reason) = (Kind::Refuse, Reason::NotCanonical);
+const GIT_DIR: (Kind, Reason) = (Kind::Refuse, Reason::GitDir);
+const UNREADABLE: (Kind, Reason) = (Kind::Refuse, Reason::Unreadable);
+const BUILT_IN: (Kind, Reason) = (Kind::Refuse, Reason::BuiltInProtected);
+const NEEDS_PERSON: (Kind, Reason) = (Kind::Refuse, Reason::NeedsPerson);
 
 #[test]
 fn the_answer_names_the_tip_and_merge_base_and_each_path_in_order() {
     let f = Fixture::new(POLICY);
     let report = engine::policy(&f.request(&["src/a.rs", "docs/a.md"]));
     let policy = report.policy.clone().unwrap();
-    assert_eq!(policy.tip, f.main());
+    assert_eq!(policy.schema, 1);
+    assert_eq!(policy.base, f.main());
+    assert_eq!(policy.person, None);
     assert_eq!(policy.merge_base.as_deref(), Some(f.main().as_str()));
     let a = answers(&report);
     assert_eq!(
@@ -206,7 +223,7 @@ fn pins_the_tip_is_read_as_well_as_the_merge_base_and_the_stricter_holds() {
     f.commit("guard docs on main");
     f.git(&["switch", "-q", "feature"]);
     let a = f.ask(&["docs/a.md"]);
-    assert_eq!((a[0].mode, a[0].reason), NEEDS_PERSON);
+    assert_eq!((a[0].kind, a[0].reason), NEEDS_PERSON);
 }
 
 #[test]
@@ -234,7 +251,7 @@ fn pins_a_base_naming_no_commit_is_unreadable() {
             ..f.request(&["docs/a.md"])
         };
         let a = answers(&engine::policy(&request));
-        assert_eq!((a[0].mode, a[0].reason), UNREADABLE);
+        assert_eq!((a[0].kind, a[0].reason), UNREADABLE);
     }
 }
 
@@ -260,7 +277,7 @@ fn pins_the_repository_config_is_not_read() {
     let request = f.request(&["docs/a.md"]);
     fs::write(f.root().join(".git/config"), "this is not a git config [").unwrap();
     let a = answers(&engine::policy(&request));
-    assert_eq!((a[0].mode, a[0].reason), ALLOW);
+    assert_eq!((a[0].kind, a[0].reason), ALLOW);
 }
 
 #[test]
@@ -273,7 +290,7 @@ fn row_1_a_path_spelled_other_than_canonically_is_refused() {
         "docs\\a.md",
     ]);
     assert!(
-        a.iter().all(|a| (a.mode, a.reason) == NOT_CANONICAL),
+        a.iter().all(|a| (a.kind, a.reason) == NOT_CANONICAL),
         "{a:?}"
     );
 }
@@ -296,7 +313,7 @@ fn row_1_a_file_with_more_links_than_paths_asked_is_refused() {
     assert_eq!(one(&f, "docs/b.md"), NOT_CANONICAL);
     let a = f.ask(&["docs/b.md", "docs/b.md"]);
     assert!(
-        a.iter().all(|a| (a.mode, a.reason) == NOT_CANONICAL),
+        a.iter().all(|a| (a.kind, a.reason) == NOT_CANONICAL),
         "{a:?}"
     );
 }
@@ -310,7 +327,7 @@ fn row_1_a_root_whose_identity_changed_refuses_every_path() {
     };
     let a = answers(&engine::policy(&request));
     assert!(
-        a.iter().all(|a| (a.mode, a.reason) == NOT_CANONICAL),
+        a.iter().all(|a| (a.kind, a.reason) == NOT_CANONICAL),
         "{a:?}"
     );
     let moved = f.base.join("moved");
@@ -319,7 +336,7 @@ fn row_1_a_root_whose_identity_changed_refuses_every_path() {
     fs::create_dir_all(f.root().join("docs")).unwrap();
     fs::rename(moved.join(".git"), f.root().join(".git")).unwrap();
     let a = answers(&engine::policy(&request));
-    assert_eq!((a[0].mode, a[0].reason), NOT_CANONICAL);
+    assert_eq!((a[0].kind, a[0].reason), NOT_CANONICAL);
 }
 
 #[test]
@@ -332,13 +349,13 @@ fn row_1_a_root_reached_through_a_symbolic_link_refuses_every_path() {
         ..f.request(&["docs/a.md"])
     };
     let a = answers(&engine::policy(&request));
-    assert_eq!((a[0].mode, a[0].reason), NOT_CANONICAL);
+    assert_eq!((a[0].kind, a[0].reason), NOT_CANONICAL);
     let request = PolicyRequest {
         work_tree: PathBuf::from("repo"),
         ..f.request(&["docs/a.md"])
     };
     let a = answers(&engine::policy(&request));
-    assert_eq!((a[0].mode, a[0].reason), NOT_CANONICAL);
+    assert_eq!((a[0].kind, a[0].reason), NOT_CANONICAL);
 }
 
 #[test]
@@ -372,7 +389,7 @@ fn row_2_a_segment_naming_the_git_dir_is_refused_in_every_spelling() {
         "docs/.git/x",
     ];
     let a = f.ask(&paths);
-    assert!(a.iter().all(|a| (a.mode, a.reason) == GIT_DIR), "{a:?}");
+    assert!(a.iter().all(|a| (a.kind, a.reason) == GIT_DIR), "{a:?}");
 }
 
 #[test]
@@ -399,7 +416,7 @@ fn row_3_an_unknown_key_in_a_class_makes_the_policy_unreadable() {
         "{ name: routine, approvals: 0, owner: x }",
     ));
     let a = f.ask(&["docs/a.md", "src/a.rs"]);
-    assert!(a.iter().all(|a| (a.mode, a.reason) == UNREADABLE), "{a:?}");
+    assert!(a.iter().all(|a| (a.kind, a.reason) == UNREADABLE), "{a:?}");
     assert_eq!(a[0].class, None);
     assert_eq!(a[0].source, PathSource::BaseUnreadable);
     assert!(a[0].needs_person);
@@ -478,7 +495,7 @@ fn row_3_no_merge_base_refuses_every_path() {
     let report = engine::policy(&f.request(&["docs/a.md"]));
     assert_eq!(report.policy.as_ref().unwrap().merge_base, None);
     let a = answers(&report);
-    assert_eq!((a[0].mode, a[0].reason), UNREADABLE);
+    assert_eq!((a[0].kind, a[0].reason), UNREADABLE);
 }
 
 #[test]
@@ -500,7 +517,7 @@ fn row_4_a_built_in_protected_path_is_refused_whatever_its_class() {
         ".github/workflows/ci.yml",
         "spec/Gate.tla",
     ]);
-    assert!(a.iter().all(|a| (a.mode, a.reason) == BUILT_IN), "{a:?}");
+    assert!(a.iter().all(|a| (a.kind, a.reason) == BUILT_IN), "{a:?}");
     assert!(a.iter().all(|a| !a.needs_person));
     assert_eq!(one(&f, "src/a.rs"), ALLOW);
 }
@@ -533,7 +550,7 @@ fn row_6_session_ask_is_not_honoured_so_a_path_that_needs_a_person_is_refused() 
     let f =
         Fixture::new(&POLICY.replace("- { name: guarded }", "- { name: guarded, session: ask }"));
     let a = f.ask(&["src/a.rs"]);
-    assert_eq!((a[0].mode, a[0].reason), NEEDS_PERSON);
+    assert_eq!((a[0].kind, a[0].reason), NEEDS_PERSON);
     assert_eq!(a[0].class.as_deref(), Some("guarded"));
 }
 
@@ -555,6 +572,129 @@ fn a_query_past_its_deadline_is_not_run() {
     assert_eq!(report.status, RunStatus::NotRun);
     assert!(report.policy.is_none());
     assert_eq!(POLICY_TIMEOUT, Duration::from_secs(10));
+}
+
+impl Fixture {
+    fn pins(&self) -> (String, String, String) {
+        let r = self.request(&[]);
+        (
+            r.git_dir.to_string_lossy().into_owned(),
+            r.work_tree.to_string_lossy().into_owned(),
+            r.root_id,
+        )
+    }
+
+    /// A policy query document with garita's pins in it.
+    fn document(&self, person: &str, paths: &str) -> String {
+        let (git_dir, work_tree, root_id) = self.pins();
+        format!(
+            r#"{{"schema":1,"query":"policy","base":"{}","person":{person},"paths":{paths},"git_dir":"{git_dir}","work_tree":"{work_tree}","root_id":"{root_id}"}}"#,
+            self.main()
+        )
+    }
+}
+
+fn from_stdin(text: &str, pins: FlagPins) -> Report {
+    engine::policy_document(std::io::Cursor::new(text.as_bytes().to_vec()), pins)
+}
+
+fn usage_error(report: &Report) {
+    assert_eq!(report.status, RunStatus::NotRun, "{report:?}");
+    assert_eq!(
+        report.error_kinds,
+        Some(vec![ErrorKind::Usage]),
+        "{report:?}"
+    );
+    assert!(!report.blocking && report.policy.is_none());
+    assert_eq!(report.next_action.as_deref(), Some("garita describe"));
+}
+
+#[test]
+fn rfc_7_s3_the_document_on_stdin_answers_as_the_flags_do_and_echoes_person() {
+    let f = Fixture::new(POLICY);
+    let doc = f.document(
+        r#""alice""#,
+        r#"[{"path":"src/a.rs"},{"path":"docs/a.md"}]"#,
+    );
+    let report = from_stdin(&doc, FlagPins::default());
+    let by_flags = engine::policy(&f.request(&["src/a.rs", "docs/a.md"]));
+    assert_eq!(answers(&report), answers(&by_flags));
+    let policy = report.policy.unwrap();
+    assert_eq!(policy.base, f.main());
+    assert_eq!(policy.person.as_deref(), Some("alice"));
+    let doc = f.document("null", r#"[{"path":"docs/a.md"}]"#);
+    assert_eq!(
+        from_stdin(&doc, FlagPins::default()).policy.unwrap().person,
+        None
+    );
+}
+
+#[test]
+fn rfc_7_s3_pins_may_come_from_flags_but_never_from_both_or_neither() {
+    let f = Fixture::new(POLICY);
+    let (git_dir, work_tree, root_id) = f.pins();
+    let bare = format!(
+        r#"{{"schema":1,"query":"policy","base":"{}","person":null,"paths":[{{"path":"docs/a.md"}}]}}"#,
+        f.main()
+    );
+    let flags = FlagPins {
+        git_dir: Some(git_dir.into()),
+        work_tree: Some(work_tree.into()),
+        root_id: Some(root_id),
+    };
+    assert_eq!(one_kind(&from_stdin(&bare, flags.clone())), Kind::Allow);
+    usage_error(&from_stdin(&bare, FlagPins::default()));
+    let doc = f.document("null", r#"[{"path":"docs/a.md"}]"#);
+    usage_error(&from_stdin(
+        &doc,
+        FlagPins {
+            git_dir: None,
+            work_tree: None,
+            ..flags
+        },
+    ));
+}
+
+fn one_kind(report: &Report) -> Kind {
+    let a = answers(report);
+    assert_eq!(a.len(), 1);
+    a[0].kind
+}
+
+#[test]
+fn rfc_7_s3_a_judge_query_content_a_repeated_path_or_an_unknown_key_is_not_run() {
+    let f = Fixture::new(POLICY);
+    let judge = f
+        .document("null", r#"[{"path":"docs/a.md","content":"YQ=="}]"#)
+        .replace(r#""query":"policy""#, r#""query":"judge""#);
+    let report = from_stdin(&judge, FlagPins::default());
+    usage_error(&report);
+    assert!(report.error.unwrap().contains("judge"));
+    for doc in [
+        f.document("null", r#"[{"path":"docs/a.md","content":"YQ=="}]"#),
+        f.document("null", r#"[{"path":"docs/a.md"},{"path":"docs/a.md"}]"#),
+        f.document("null", r#"[{"path":"docs/a.md"}],"extra":true"#),
+        f.document("null", "[]"),
+        f.document("null", r#"[{"path":"docs/a.md"}]"#)
+            .replace(&f.main(), "main"),
+        f.document("null", r#"[{"path":"docs/a.md"}]"#)
+            .replace(r#""person":null,"#, ""),
+        String::new(),
+        "not json".into(),
+    ] {
+        usage_error(&from_stdin(&doc, FlagPins::default()));
+    }
+}
+
+#[test]
+fn a_document_over_the_size_limit_is_not_run() {
+    let f = Fixture::new(POLICY);
+    let doc = f.document("null", r#"[{"path":"docs/a.md"}]"#);
+    let padded = format!(
+        "{doc}{}",
+        " ".repeat(garita_core::query::MAX_BYTES as usize)
+    );
+    usage_error(&from_stdin(&padded, FlagPins::default()));
 }
 
 /// `cargo test --release -p garita-io --test engine -- --ignored --nocapture policy_bench`

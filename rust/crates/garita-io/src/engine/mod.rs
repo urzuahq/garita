@@ -97,12 +97,18 @@ pub fn risk(dir: &std::path::Path, version: &str, base: Option<&str>) -> Report 
     risk::read(dir, version, base)
 }
 
-pub use policy::{POLICY_TIMEOUT, PolicyRequest};
+pub use policy::{FlagPins, POLICY_TIMEOUT, PolicyRequest};
 
 /// `garita policy`: per path, what a write needs before it lands (RFC-12 §1), read from the
 /// policies at the merge base and the pinned tip; nothing in the work tree's config is read.
 pub fn policy(request: &PolicyRequest) -> Report {
     policy::query(request)
+}
+
+/// `garita policy` asked by agent-cli-kit RFC-7 §3's query document on `input`, with any pins not
+/// in the document given as flags.
+pub fn policy_document(input: impl std::io::Read + Send + 'static, pins: FlagPins) -> Report {
+    policy::from_document(input, pins, POLICY_TIMEOUT)
 }
 
 /// The report as one line of compact JSON.

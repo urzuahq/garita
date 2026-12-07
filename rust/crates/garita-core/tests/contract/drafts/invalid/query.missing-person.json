@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "query": "policy",
+  "base": "5d41402abc4b2a76b9719d911017c592a3f0b2c1",
+  "paths": [
+    {
+      "path": ".agent/settings.json"
+    },
+    {
+      "path": "docs/guide.md"
+    }
+  ]
+}

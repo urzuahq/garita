@@ -4,18 +4,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::glob;
+use crate::report::{Finding, NextAction, Report, RunContext, RunStatus};
 use crate::risk::BUILTIN_PROTECTED;
+use crate::verdict::{Kind, SCHEMA, Whom};
 
-/// What the harness does before the write.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Mode {
-    Allow,
-    Ask,
-    Refuse,
-}
+/// The source an `ask` entry names in `whom`.
+pub const SOURCE: &str = "garita";
 
-/// The row of RFC-12's mode table that decided `mode`.
+/// The row of RFC-12's mode table that decided `kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Reason {
@@ -47,23 +43,68 @@ pub struct PolicyMatch {
     pub folded: bool,
 }
 
+/// One entry of agent-cli-kit RFC-7 §4's policy report; `class`, `source` and `matched_by` are
+/// garita's own keys.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PathAnswer {
     pub path: String,
+    pub kind: Kind,
+    pub needs_person: bool,
+    pub reason: Reason,
+    /// Set exactly when `kind` is `ask`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whom: Option<Vec<Whom>>,
     pub class: Option<String>,
     pub source: PathSource,
-    pub needs_person: bool,
-    pub mode: Mode,
-    pub reason: Reason,
     pub matched_by: Vec<PolicyMatch>,
 }
 
-/// The report's `policy` key.
+/// The report's `policy` key; `merge_base` is garita's own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyAnswer {
-    pub tip: String,
+    pub schema: u32,
+    pub base: String,
+    pub person: Option<String>,
     pub merge_base: Option<String>,
     pub paths: Vec<PathAnswer>,
+}
+
+impl PolicyAnswer {
+    pub fn new(
+        base: String,
+        person: Option<String>,
+        merge_base: Option<String>,
+        paths: Vec<PathAnswer>,
+    ) -> Self {
+        Self {
+            schema: SCHEMA,
+            base,
+            person,
+            merge_base,
+            paths,
+        }
+    }
+
+    /// Whether any entry is other than `allow`, which makes the report block (RFC-7 §4).
+    pub fn blocks(&self) -> bool {
+        self.paths.iter().any(|p| p.kind != Kind::Allow)
+    }
+
+    /// The gate report that carries this answer: `fail`, blocking and exit 1 exactly when an entry
+    /// is not `allow`.
+    pub fn into_report(self, findings: Vec<Finding>) -> Report {
+        let mut report = Report::from_run(RunContext::default(), Vec::new(), findings, None);
+        report.status = if self.blocks() {
+            RunStatus::Fail
+        } else {
+            RunStatus::Pass
+        };
+        report.blocking = report.status.blocking();
+        report.examined = [("paths".to_string(), self.paths.len() as u64)].into();
+        report.set_next(NextAction::NONE);
+        report.policy = Some(self);
+        report
+    }
 }
 
 /// A path's class under the two policies combined.
@@ -89,7 +130,8 @@ pub struct Facts {
 }
 
 /// The first row of the mode table that applies decides. `session: ask` is not honoured yet,
-/// so a path that needs a person is refused whatever its class's `session` says.
+/// so a path that needs a person is refused whatever its class's `session` says, and no entry
+/// carries `whom`.
 pub fn answer(path: &str, facts: Facts, judged: Judged) -> PathAnswer {
     let (class, source, needs_person, matched_by) = match judged {
         Judged::Unreadable => (None, PathSource::BaseUnreadable, true, Vec::new()),
@@ -114,17 +156,18 @@ pub fn answer(path: &str, facts: Facts, judged: Judged) -> PathAnswer {
     } else {
         Reason::NoPersonNeeded
     };
-    let mode = match reason {
-        Reason::NoPersonNeeded => Mode::Allow,
-        _ => Mode::Refuse,
+    let kind = match reason {
+        Reason::NoPersonNeeded => Kind::Allow,
+        _ => Kind::Refuse,
     };
     PathAnswer {
         path: path.to_string(),
+        kind,
+        needs_person,
+        reason,
+        whom: None,
         class,
         source,
-        needs_person,
-        mode,
-        reason,
         matched_by,
     }
 }
@@ -178,9 +221,9 @@ mod tests {
         }
     }
 
-    fn decided(path: &str, facts: Facts, judged: Judged) -> (Mode, Reason) {
+    fn decided(path: &str, facts: Facts, judged: Judged) -> (Kind, Reason) {
         let a = answer(path, facts, judged);
-        (a.mode, a.reason)
+        (a.kind, a.reason)
     }
 
     #[test]
@@ -231,32 +274,80 @@ mod tests {
         };
         assert_eq!(
             decided("docs/a", not_canonical, class(false)),
-            (Mode::Refuse, Reason::NotCanonical)
+            (Kind::Refuse, Reason::NotCanonical)
         );
         assert_eq!(
             decided("docs/a", git_dir, class(false)),
-            (Mode::Refuse, Reason::GitDir)
+            (Kind::Refuse, Reason::GitDir)
         );
         assert_eq!(
             decided(".garita/config.yaml", CANONICAL, Judged::Unreadable),
-            (Mode::Refuse, Reason::Unreadable)
+            (Kind::Refuse, Reason::Unreadable)
         );
         assert_eq!(
             decided(".garita/config.yaml", CANONICAL, Judged::NoPolicy),
-            (Mode::Refuse, Reason::BuiltInProtected)
+            (Kind::Refuse, Reason::BuiltInProtected)
         );
         assert_eq!(
             decided("src/a", CANONICAL, class(true)),
-            (Mode::Refuse, Reason::NeedsPerson)
+            (Kind::Refuse, Reason::NeedsPerson)
         );
         assert_eq!(
             decided("src/a", CANONICAL, class(false)),
-            (Mode::Allow, Reason::NoPersonNeeded)
+            (Kind::Allow, Reason::NoPersonNeeded)
         );
         assert_eq!(
             decided("src/a", CANONICAL, Judged::NoPolicy),
-            (Mode::Allow, Reason::NoPersonNeeded)
+            (Kind::Allow, Reason::NoPersonNeeded)
         );
+    }
+
+    #[test]
+    fn the_report_blocks_and_exits_1_exactly_when_an_entry_is_not_allow() {
+        let base = "5d41402abc4b2a76b9719d911017c592a3f0b2c1".to_string();
+        let allow = answer("src/a", CANONICAL, class(false));
+        let refuse = answer("src/b", CANONICAL, class(true));
+        let report = |paths: Vec<PathAnswer>| {
+            PolicyAnswer::new(base.clone(), Some("alice".into()), None, paths)
+                .into_report(Vec::new())
+        };
+        let all_allow = report(vec![allow.clone(), allow.clone()]);
+        assert_eq!(
+            (all_allow.status, all_allow.blocking, all_allow.exit_code()),
+            (RunStatus::Pass, false, 0)
+        );
+        assert_eq!(all_allow.examined.get("paths"), Some(&2));
+        let one_refuse = report(vec![allow.clone(), refuse]);
+        assert_eq!(
+            (
+                one_refuse.status,
+                one_refuse.blocking,
+                one_refuse.exit_code()
+            ),
+            (RunStatus::Fail, true, 1)
+        );
+        let ask = PathAnswer {
+            kind: Kind::Ask,
+            ..allow.clone()
+        };
+        assert!(report(vec![allow, ask]).blocking);
+        let policy = one_refuse.policy.unwrap();
+        assert_eq!(
+            (
+                policy.schema,
+                policy.base.as_str(),
+                policy.person.as_deref()
+            ),
+            (1, base.as_str(), Some("alice"))
+        );
+        assert_eq!(one_refuse.next_action, None);
+    }
+
+    #[test]
+    fn an_entry_names_kind_and_no_mode() {
+        let json = serde_json::to_value(answer("src/a", CANONICAL, class(true))).unwrap();
+        assert_eq!(json["kind"], "refuse");
+        assert!(json.get("mode").is_none() && json.get("whom").is_none());
     }
 
     #[test]

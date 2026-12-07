@@ -3,16 +3,18 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use garita_core::ObjectId;
 use garita_core::config::Config;
 use garita_core::policy::{
-    self, Facts, Judged, Mode, PathAnswer, PathSource, PolicyAnswer, PolicyMatch,
-    lexically_canonical, names_git_dir,
+    self, Facts, Judged, PathAnswer, PathSource, PolicyAnswer, PolicyMatch, lexically_canonical,
+    names_git_dir,
 };
+use garita_core::query::{self, MAX_BYTES, QueryKind};
 use garita_core::report::{Report, RiskSource, RunContext, RunError, Severity};
 use garita_core::risk::Touched;
 
@@ -35,8 +37,122 @@ pub struct PolicyRequest {
     pub root_id: String,
     /// The target branch's tip, as a full commit id.
     pub base: String,
+    /// The forge login of the person attached to the session, echoed in the answer.
+    pub person: Option<String>,
     pub paths: Vec<String>,
     pub timeout: Duration,
+}
+
+/// The pins given as flags beside a query document on stdin.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FlagPins {
+    pub git_dir: Option<PathBuf>,
+    pub work_tree: Option<PathBuf>,
+    pub root_id: Option<String>,
+}
+
+/// Answers the query document read from `input` (agent-cli-kit RFC-7 §3).
+pub(crate) fn from_document(
+    input: impl io::Read + Send + 'static,
+    pins: FlagPins,
+    timeout: Duration,
+) -> Report {
+    let started = Instant::now();
+    let request = read_within(input, timeout).and_then(|bytes| {
+        request_from_document(bytes, pins, timeout.saturating_sub(started.elapsed()))
+    });
+    match request {
+        Ok(request) => query(&request),
+        Err(error) => Report::not_run(RunContext::default(), error),
+    }
+}
+
+/// Reads at most one byte past `MAX_BYTES`, giving up when `timeout` passes first.
+fn read_within(
+    input: impl io::Read + Send + 'static,
+    timeout: Duration,
+) -> Result<Vec<u8>, RunError> {
+    let (sender, receiver) = mpsc::channel();
+    // The reader is left blocked on a stdin that never closes; the process exits around it.
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = input
+            .take(MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map(|_| bytes);
+        let _ = sender.send(read);
+    });
+    match receiver.recv_timeout(timeout) {
+        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Err(e)) => Err(RunError::environment(format!(
+            "stdin could not be read: {e}"
+        ))),
+        Err(_) => Err(RunError::environment(format!(
+            "stdin did not close within {} s",
+            timeout.as_secs()
+        ))),
+    }
+}
+
+fn request_from_document(
+    bytes: Vec<u8>,
+    pins: FlagPins,
+    timeout: Duration,
+) -> Result<PolicyRequest, RunError> {
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(RunError::usage(format!(
+            "the query document is over {MAX_BYTES} bytes"
+        )));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| RunError::usage("stdin is not a query document: it is not UTF-8"))?;
+    let document = query::parse(&text)?;
+    if document.query != QueryKind::Policy {
+        return Err(RunError::usage(format!(
+            "`garita policy` answers the policy query, not the {} query",
+            document.query.as_str()
+        )));
+    }
+    if let Some(p) = document.paths.iter().find(|p| p.content.is_some()) {
+        return Err(RunError::usage(format!(
+            "a policy query carries no content, and `{}` does",
+            p.path
+        )));
+    }
+    let git_dir = one_pin(
+        "git_dir",
+        document.pins.git_dir.map(PathBuf::from),
+        pins.git_dir,
+    )?;
+    let work_tree = one_pin(
+        "work_tree",
+        document.pins.work_tree.map(PathBuf::from),
+        pins.work_tree,
+    )?;
+    let root_id = one_pin("root_id", document.pins.root_id, pins.root_id)?;
+    Ok(PolicyRequest {
+        git_dir,
+        work_tree,
+        root_id,
+        base: document.base.as_str().to_string(),
+        person: document.person,
+        paths: document.paths.into_iter().map(|p| p.path).collect(),
+        timeout,
+    })
+}
+
+/// A pin given exactly once, in the document or as a flag.
+fn one_pin<T>(key: &str, document: Option<T>, flag: Option<T>) -> Result<T, RunError> {
+    let flag_name = key.replace('_', "-");
+    match (document, flag) {
+        (Some(_), Some(_)) => Err(RunError::usage(format!(
+            "{key} is given both in the document and as --{flag_name}"
+        ))),
+        (Some(pin), None) | (None, Some(pin)) => Ok(pin),
+        (None, None) => Err(RunError::usage(format!(
+            "the query pins no {key}; give it in the document or as --{flag_name}"
+        ))),
+    }
 }
 
 pub(crate) fn query(request: &PolicyRequest) -> Report {
@@ -50,9 +166,7 @@ pub(crate) fn query(request: &PolicyRequest) -> Report {
                 })
                 .into_iter()
                 .collect();
-            let mut report = Report::from_run(RunContext::default(), Vec::new(), findings, None);
-            report.policy = Some(answer);
-            report
+            answer.into_report(findings)
         }
         Err(error) => Report::not_run(RunContext::default(), error),
     }
@@ -107,11 +221,12 @@ fn answer(
         .map(|(path, found)| policy::answer(path, found.facts, read.judge(path)))
         .collect();
     strictest_per_link_group(&found, &mut paths);
-    let answer = PolicyAnswer {
-        tip: base.as_str().to_string(),
-        merge_base: read.merge_base.as_ref().map(|m| m.as_str().to_string()),
+    let answer = PolicyAnswer::new(
+        base.as_str().to_string(),
+        request.person.clone(),
+        read.merge_base.as_ref().map(|m| m.as_str().to_string()),
         paths,
-    };
+    );
     Ok((answer, read.unreadable))
 }
 
@@ -402,16 +517,11 @@ fn refuse_unasked_links(paths: &[String], found: &mut [Found]) {
 /// Gives every path naming one file the strictest answer among them, since a write through any
 /// of them lands in all.
 fn strictest_per_link_group(found: &[Found], paths: &mut [PathAnswer]) {
-    let rank = |mode: Mode| match mode {
-        Mode::Allow => 0,
-        Mode::Ask => 1,
-        Mode::Refuse => 2,
-    };
     let mut strictest: BTreeMap<(u64, u64), usize> = BTreeMap::new();
     for (i, found) in found.iter().enumerate() {
         if let Some((dev, ino, _)) = found.file {
             let held = strictest.entry((dev, ino)).or_insert(i);
-            if rank(paths[i].mode) > rank(paths[*held].mode) {
+            if paths[i].kind > paths[*held].kind {
                 *held = i;
             }
         }
@@ -420,10 +530,33 @@ fn strictest_per_link_group(found: &[Found], paths: &mut [PathAnswer]) {
         if let Some((dev, ino, _)) = found.file {
             let held = strictest[&(dev, ino)];
             if held != i {
-                paths[i].mode = paths[held].mode;
+                paths[i].kind = paths[held].kind;
                 paths[i].reason = paths[held].reason;
+                paths[i].whom = paths[held].whom.clone();
                 paths[i].needs_person |= paths[held].needs_person;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Open;
+
+    impl io::Read for Open {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_secs(60));
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn a_stdin_left_open_answers_not_run_at_the_deadline() {
+        let started = Instant::now();
+        let error = read_within(Open, Duration::from_millis(50)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(error.message.contains("did not close"), "{error:?}");
     }
 }

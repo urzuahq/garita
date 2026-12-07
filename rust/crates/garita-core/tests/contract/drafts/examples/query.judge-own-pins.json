@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "query": "judge",
+  "base": "5d41402abc4b2a76b9719d911017c592a3f0b2c1",
+  "person": "alice",
+  "paths": [
+    {
+      "path": "docs/adr/ADR-4-x.md",
+      "content": "LS0tClN0YXR1czogQWNjZXB0ZWQK"
+    }
+  ],
+  "git_dir": "/work/repo/.git",
+  "work_tree": "/work/repo",
+  "root_id": "64769:1234"
+}
