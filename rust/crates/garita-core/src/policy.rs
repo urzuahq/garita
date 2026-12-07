@@ -173,10 +173,11 @@ pub fn answer(path: &str, facts: Facts, judged: Judged) -> PathAnswer {
 }
 
 pub fn builtin_protected(path: &str) -> bool {
-    BUILTIN_PROTECTED.iter().any(|p| {
-        glob::Arm::BOTH
+    glob::Arm::BOTH.iter().any(|arm| {
+        let path = glob::prepare(*arm, path);
+        BUILTIN_PROTECTED
             .iter()
-            .any(|arm| glob::matches_by(*arm, p, path))
+            .any(|p| glob::matches_prepared(p, &path))
     })
 }
 

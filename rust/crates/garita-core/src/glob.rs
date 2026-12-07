@@ -49,11 +49,16 @@ pub struct Prepared {
 
 /// `path` prepared for matching under `arm`.
 pub fn prepare(arm: Arm, path: &str) -> Prepared {
-    let path = match arm {
+    let folded = match arm {
         Arm::Exact => Cow::Borrowed(path),
         Arm::Folded => Cow::Owned(fold(path)),
     };
-    let segments = segments(&path).iter().map(|s| text(arm, s)).collect();
+    let mut budget = MAX_PATH_NODES;
+    let segments = segments(path)
+        .into_iter()
+        .zip(segments(&folded))
+        .map(|(raw, segment)| text(arm, raw, segment, &mut budget))
+        .collect();
     Prepared { arm, segments }
 }
 
@@ -145,6 +150,7 @@ struct Lattice {
 const MAX_NON_STARTERS: usize = 30;
 const MAX_CLUSTER_NODES: usize = 4096;
 const MAX_SEGMENT_NODES: usize = 16_384;
+const MAX_PATH_NODES: usize = 32_768;
 
 /// One way to start a cluster: its first character, possibly with marks composed in, the
 /// leftovers up to the last starter in order, then the marks after it, grouped so only marks of
@@ -164,23 +170,41 @@ impl Variant {
     }
 }
 
-fn text(arm: Arm, segment: &str) -> Text {
+/// `segment` as its arm matches it; `raw` is its spelling before folding, and `budget` the
+/// lattice nodes the rest of the path may still use.
+fn text(arm: Arm, raw: &str, segment: &str, budget: &mut usize) -> Text {
     if arm == Arm::Exact || segment.is_ascii() {
         return Text::Chars(segment.chars().collect());
     }
+    if raw.chars().any(reorders_when_folded) {
+        return Text::Unbounded;
+    }
     let mut clusters = Vec::new();
     let mut total = 0usize;
+    let mut last: Option<char> = None;
     for cluster in clusters_of(segment) {
-        let Some(v) = variants(&cluster) else {
+        let decomposed: Vec<char> = cluster.iter().copied().nfd().collect();
+        let joins = |a: char, b: char| canonical_combining_class(b) == 0 && compose(a, b).is_some();
+        let across = last
+            .zip(decomposed.first())
+            .is_some_and(|(a, &b)| joins(a, b));
+        let within = decomposed
+            .windows(2)
+            .skip(1)
+            .any(|w| matches!(w, [a, b] if joins(*a, *b)));
+        last = decomposed.last().copied();
+        let Some(v) = variants(&cluster).filter(|_| !across && !within) else {
             return Text::Unbounded;
         };
         let nodes = v.iter().map(Variant::nodes).sum::<usize>();
         total = total.saturating_add(nodes);
-        if nodes > MAX_CLUSTER_NODES || total > MAX_SEGMENT_NODES {
+        if nodes > MAX_CLUSTER_NODES || total > MAX_SEGMENT_NODES || total > *budget {
+            *budget = 0;
             return Text::Unbounded;
         }
         clusters.push(v);
     }
+    *budget -= total;
     let single = |v: &[Variant]| v.len() == 1 && v.iter().all(|v| v.groups.len() <= 1);
     if clusters.iter().all(|v| single(v)) {
         return Text::Chars(
@@ -260,6 +284,16 @@ fn spell(edges: &mut Vec<Vec<(char, usize)>>, i: usize, variant: &Variant) {
             queue.push((next, to));
         }
     }
+}
+
+/// U+0345 folds to a starter, and a composition-excluded character never recomposes, so the
+/// lattice would miss spellings of either.
+fn reorders_when_folded(c: char) -> bool {
+    if c.is_ascii() {
+        return false;
+    }
+    c == '\u{345}'
+        || (std::iter::once(c).nfd().nth(1).is_some() && !std::iter::once(c).nfc().eq([c]))
 }
 
 /// Each character with the non-starters after it.
@@ -951,6 +985,42 @@ mod tests {
             assert!(matches_prepared(&format!("p{i}/**"), &prepared));
         }
         assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn starters_that_join_past_the_head_fail_closed() {
+        for path in ["\u{16d6a}/y", "\u{113c5}\u{113b8}/y"] {
+            assert!(folded("zzz/**", path), "{path:?}");
+        }
+        assert!(folded("\u{16d63}\u{16d68}/**", "\u{16d6a}/y"));
+        assert!(!folded("zzz/**", "\u{ac01}/y"));
+    }
+
+    #[test]
+    fn a_segment_folding_into_another_order_fails_closed() {
+        assert!(folded("*\u{334}/**", "\u{334}\u{345}/y"));
+        for path in ["\u{f73}/y", "\u{1d15e}/y"] {
+            assert!(folded("?/**", path), "{path:?}");
+            assert!(folded("zzz/**", path), "{path:?}");
+        }
+        for pattern in ["?/**", "[\u{386}]/**", "[\u{3ac}]/**"] {
+            assert!(folded(pattern, "\u{386}/y"), "{pattern}");
+        }
+        assert!(!folded("zzz/**", "\u{386}/y"));
+    }
+
+    #[test]
+    fn a_long_path_of_dense_marks_stays_fast() {
+        let marks: String = (0x5b0..=0x5b9).filter_map(char::from_u32).collect();
+        let segment = format!("a{marks}").repeat(8);
+        let path = vec![segment; 25].join("/");
+        assert!(path.len() >= 4000);
+        let start = std::time::Instant::now();
+        let prepared = prepare(Arm::Folded, &path);
+        for i in 0..50 {
+            matches_prepared(&format!("**/?{i}*/**/x"), &prepared);
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
     }
 
     #[test]
