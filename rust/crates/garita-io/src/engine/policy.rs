@@ -58,7 +58,7 @@ pub(crate) fn from_document(
     timeout: Duration,
 ) -> Report {
     let started = Instant::now();
-    let request = read_within(input, timeout).and_then(|bytes| {
+    let request = read_within(input, timeout, MAX_BYTES).and_then(|bytes| {
         request_from_document(bytes, pins, timeout.saturating_sub(started.elapsed()))
     });
     match request {
@@ -67,29 +67,27 @@ pub(crate) fn from_document(
     }
 }
 
-/// Reads at most one byte past `MAX_BYTES`, giving up when `timeout` passes first.
-fn read_within(
+/// Reads at most one byte past `limit`, giving up when `timeout` passes first.
+pub(super) fn read_within(
     input: impl io::Read + Send + 'static,
     timeout: Duration,
+    limit: u64,
 ) -> Result<Vec<u8>, RunError> {
     let (sender, receiver) = mpsc::channel();
     // The reader is left blocked on a stdin that never closes; the process exits around it.
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
-        let read = input
-            .take(MAX_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map(|_| bytes);
+        let read = input.take(limit + 1).read_to_end(&mut bytes).map(|_| bytes);
         let _ = sender.send(read);
     });
     match receiver.recv_timeout(timeout) {
         Ok(Ok(bytes)) => Ok(bytes),
         Ok(Err(e)) => Err(RunError::environment(format!(
-            "stdin could not be read: {e}"
+            "the input could not be read: {e}"
         ))),
         Err(_) => Err(RunError::environment(format!(
-            "stdin did not close within {} s",
-            timeout.as_secs()
+            "the input did not close within {} ms",
+            timeout.as_millis()
         ))),
     }
 }
@@ -142,7 +140,7 @@ fn request_from_document(
 }
 
 /// A pin given exactly once, in the document or as a flag.
-fn one_pin<T>(key: &str, document: Option<T>, flag: Option<T>) -> Result<T, RunError> {
+pub(super) fn one_pin<T>(key: &str, document: Option<T>, flag: Option<T>) -> Result<T, RunError> {
     let flag_name = key.replace('_', "-");
     match (document, flag) {
         (Some(_), Some(_)) => Err(RunError::usage(format!(
@@ -158,7 +156,7 @@ fn one_pin<T>(key: &str, document: Option<T>, flag: Option<T>) -> Result<T, RunE
 pub(crate) fn query(request: &PolicyRequest) -> Report {
     let deadline = Instant::now() + request.timeout;
     match answer(request, deadline) {
-        Ok((answer, why)) => {
+        Ok((answer, why, _)) => {
             let findings = why
                 .map(|why| {
                     let message = format!("every path needs a person, since {why}");
@@ -172,7 +170,7 @@ pub(crate) fn query(request: &PolicyRequest) -> Report {
     }
 }
 
-fn timed_out() -> RunError {
+pub(super) fn timed_out() -> RunError {
     RunError::environment(format!(
         "the query ran past its {}s limit",
         POLICY_TIMEOUT.as_secs()
@@ -187,11 +185,11 @@ fn in_time(deadline: Instant) -> Result<(), RunError> {
     }
 }
 
-/// The answer, and why the policy could not be read when it could not.
-fn answer(
+/// The answer, why the policy could not be read when it could not, and what was read.
+pub(super) fn answer(
     request: &PolicyRequest,
     deadline: Instant,
-) -> Result<(PolicyAnswer, Option<String>), RunError> {
+) -> Result<(PolicyAnswer, Option<String>, Read), RunError> {
     in_time(deadline)?;
     let root_id = parse_root_id(&request.root_id)
         .ok_or_else(|| RunError::usage("--root-id is the work tree root's `<st_dev>:<st_ino>`"))?;
@@ -227,7 +225,8 @@ fn answer(
         read.merge_base.as_ref().map(|m| m.as_str().to_string()),
         paths,
     );
-    Ok((answer, read.unreadable))
+    let why = read.unreadable.clone();
+    Ok((answer, why, read))
 }
 
 fn parse_root_id(text: &str) -> Option<(u64, u64)> {
@@ -254,12 +253,12 @@ fn git_recent_enough() -> Result<(), RunError> {
 }
 
 /// The policies at the merge base and the tip, and the object reader they came from.
-struct Read {
-    merge_base: Option<ObjectId>,
+pub(super) struct Read {
+    pub(super) merge_base: Option<ObjectId>,
     policies: Option<(Config, Option<Config>)>,
     /// Why the class is unreadable; set exactly when it is.
-    unreadable: Option<String>,
-    objects: Option<Objects>,
+    pub(super) unreadable: Option<String>,
+    pub(super) objects: Option<Objects>,
 }
 
 impl Read {
@@ -272,7 +271,20 @@ impl Read {
         }
     }
 
-    fn judge(&self, path: &str) -> Judged {
+    /// Whether a protected pattern covers every path under `dir` at either commit.
+    pub(super) fn protects_all_of(&self, dir: &str) -> bool {
+        let Some((base, tip)) = &self.policies else {
+            return false;
+        };
+        let whole = format!("{dir}/**");
+        [Some(base), tip.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c.risk.as_ref())
+            .any(|r| r.protected.iter().any(|p| *p == whole || p == "**"))
+    }
+
+    pub(super) fn judge(&self, path: &str) -> Judged {
         if self.unreadable.is_some() {
             return Judged::Unreadable;
         }
@@ -555,7 +567,7 @@ mod tests {
     #[test]
     fn a_stdin_left_open_answers_not_run_at_the_deadline() {
         let started = Instant::now();
-        let error = read_within(Open, Duration::from_millis(50)).unwrap_err();
+        let error = read_within(Open, Duration::from_millis(50), MAX_BYTES).unwrap_err();
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(error.message.contains("did not close"), "{error:?}");
     }

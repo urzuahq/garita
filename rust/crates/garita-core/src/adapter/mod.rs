@@ -122,6 +122,7 @@ impl ToolFinding {
             fix_argv: self.fix,
             repro_argv: None,
             fingerprint,
+            needs: None,
         }
     }
 }

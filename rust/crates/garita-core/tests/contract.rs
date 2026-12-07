@@ -2,8 +2,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
+use garita_core::ObjectId;
 use garita_core::config::Config;
 use garita_core::describe::{CONTRACT_VERSION, describe};
+use garita_core::judge::{Asked, JudgeAnswer, decide, into_report};
 use garita_core::policy::{
     Facts, Judged, PathAnswer, PathSource, PolicyAnswer, PolicyMatch, SOURCE, answer,
 };
@@ -14,7 +16,7 @@ use garita_core::report::{
     RunContext, RunError, Scope, ScopeKind, Severity, StageEntry, StageStatus, Trigger,
 };
 use garita_core::risk::{Escalated, Touched};
-use garita_core::verdict::{Kind, Whom};
+use garita_core::verdict::{Cause, Kind, Needs, Whom};
 use garita_core::weakening::{Change, examine, unavailable};
 
 const COMMIT: &str = "1b29de5ea3f04c7d9a6b2e8f5c1d0a7b3e9f4c62";
@@ -67,6 +69,7 @@ fn finding(check: &str, severity: Severity, file: Option<&str>, line: Option<u64
         fix_argv: None,
         repro_argv: None,
         fingerprint: Some("5d1c0e9a".into()),
+        needs: None,
     }
 }
 
@@ -319,6 +322,99 @@ fn policy_not_run_report() -> Report {
     )
 }
 
+/// What `garita judge` prints for `paths`, each with its content and RFC-12's answer, and `causes`.
+fn judge_report(paths: &[(&str, &[u8])], causes: Vec<Cause>, findings: Vec<Finding>) -> Report {
+    let base: ObjectId = COMMIT.parse().unwrap();
+    let asked: Vec<Asked> = paths
+        .iter()
+        .map(|(p, content)| Asked {
+            sha256: sha256_of(content),
+            policy: answer(p, CANONICAL, policy_judged(p)),
+        })
+        .collect();
+    let (verdict, judged) = decide(&base, None, &asked, causes);
+    let detail = JudgeAnswer {
+        tip: COMMIT.into(),
+        merge_base: Some(TREE.into()),
+        paths: judged,
+    };
+    let mut entry = CheckEntry::new("records", CheckKind::Records, CheckStatus::NotRun);
+    entry.duration_ms = 3000;
+    entry.examined = [("paths".to_string(), 1)].into();
+    into_report(verdict, detail, vec![entry], findings)
+}
+
+const NEW_SHA: &str = "7aa7a5359173d05b63cfd682e3c38487f3cb4f7f1d60659fe59fab1505977d4c";
+const X_SHA: &str = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881";
+
+/// The sha256 of each content a golden uses, so garita-core needs no hasher.
+fn sha256_of(content: &[u8]) -> String {
+    match content {
+        b"new\n" => NEW_SHA.into(),
+        _ => X_SHA.into(),
+    }
+}
+
+fn judge_allow_report() -> Report {
+    let mut report = judge_report(&[("docs/a.md", b"new\n")], Vec::new(), Vec::new());
+    report.checks.clear();
+    report
+}
+
+fn judge_refuse_report() -> Report {
+    let decider = Finding {
+        check: Some("records".into()),
+        severity: Severity::Warning,
+        rule: "urzua/diff.decider-required".into(),
+        file: Some("docs/adr/ADR-4-x.md".into()),
+        line: None,
+        column: None,
+        message: "ADR-4 Status Draft to Accepted needs deciders".into(),
+        fix: None,
+        fix_argv: None,
+        repro_argv: None,
+        fingerprint: None,
+        needs: Some(Box::new(Needs {
+            group: "deciders".into(),
+            logins: vec!["alice".into()],
+            resolved_at: COMMIT.into(),
+        })),
+    };
+    let causes = vec![
+        Cause {
+            rule: "garita/record-in-session".into(),
+            path: Some("docs/adr/ADR-4-x.md".into()),
+            message: "docs/adr/ADR-4-x.md is a record records judges, and until urzua reports the decider a change needs and reads its configuration at a commit, a record is not written in session".into(),
+        },
+        Cause {
+            rule: "urzua/diff.decider-required".into(),
+            path: Some("docs/adr/ADR-4-x.md".into()),
+            message: "ADR-4 Status Draft to Accepted needs deciders; it needs a person in urzua's group `deciders`, and in this version that is refused".into(),
+        },
+        Cause {
+            rule: "garita/check-timeout".into(),
+            path: Some("docs/adr/ADR-4-x.md".into()),
+            message: "records did not answer within 3 s and was killed".into(),
+        },
+    ];
+    judge_report(
+        &[
+            ("docs/adr/ADR-4-x.md", b"x"),
+            ("docs/a.md", b"new\n"),
+            ("src/app.ts", b"x"),
+        ],
+        causes,
+        vec![decider],
+    )
+}
+
+fn judge_not_run_report() -> Report {
+    Report::not_run(
+        RunContext::default(),
+        RunError::usage("base is the target branch's tip as a full commit id, never a ref name"),
+    )
+}
+
 fn risk_none_report() -> Report {
     let mut report = pass_report();
     report.risk = Some(None);
@@ -507,6 +603,7 @@ fn regenerated_report() -> Report {
             Some(file),
             "",
         )),
+        needs: None,
     }];
     Report::from_run(context(true), checks, findings, None)
 }
@@ -538,6 +635,7 @@ fn clean_tree_report() -> Report {
             &[],
         )),
         fingerprint: Some(garita_core::adapter::fingerprint(rule, Some(file), "")),
+        needs: None,
     }];
     Report::from_run(context(true), checks, findings, None)
 }
@@ -670,6 +768,9 @@ fn draft_cases() -> Vec<(&'static str, serde_json::Value)> {
         ("policy-report.all-allow", json(policy_all_allow_report())),
         ("policy-report.ask", json(policy_ask_report())),
         ("policy-report.not-run", json(policy_not_run_report())),
+        ("judge-report.allow", json(judge_allow_report())),
+        ("judge-report.refuse", json(judge_refuse_report())),
+        ("judge-report.not-run", json(judge_not_run_report())),
     ]
 }
 
@@ -865,10 +966,50 @@ fn rfc_7_s3_every_invalid_query_document_is_a_usage_error() {
     }
 }
 
+/// RFC-7 §2's reader rules a schema cannot hold, checked on every judge golden.
+#[test]
+fn rfc_7_s2_every_judge_report_reads_whole() {
+    for (name, value) in draft_cases()
+        .into_iter()
+        .filter(|(n, _)| n.starts_with("judge-"))
+    {
+        let report: Report = serde_json::from_value(value.clone()).unwrap();
+        let Some(verdict) = &report.verdict else {
+            assert_eq!(report.exit_code(), 2, "{name}");
+            assert!(!report.blocking, "{name}");
+            continue;
+        };
+        assert!(verdict.well_formed(), "{name}");
+        let blocks = verdict.kind != Kind::Allow;
+        assert_eq!(report.blocking, blocks, "{name}");
+        assert_eq!(report.exit_code(), u8::from(blocks), "{name}");
+        let judged = &report.judge.as_ref().unwrap().paths;
+        let mut seen = BTreeSet::new();
+        for (bound, path) in verdict.bound.iter().zip(judged) {
+            assert!(seen.insert(&bound.path), "{name}: {} twice", bound.path);
+            assert_eq!(
+                (&bound.path, &bound.sha256),
+                (&path.path, &path.sha256),
+                "{name}"
+            );
+            assert!(
+                path.verdict <= verdict.kind,
+                "{name}: a path stricter than the call"
+            );
+            assert!(value["judge"]["paths"][0].get("mode").is_none());
+        }
+        assert_eq!(verdict.bound.len(), judged.len(), "{name}");
+        assert_eq!(report.examined.get("paths"), Some(&(judged.len() as u64)));
+    }
+}
+
 /// RFC-7 §2's reader rules a schema cannot hold, checked on every policy golden.
 #[test]
 fn rfc_7_s2_every_policy_report_reads_whole() {
-    for (name, value) in draft_cases() {
+    for (name, value) in draft_cases()
+        .into_iter()
+        .filter(|(n, _)| n.starts_with("policy-"))
+    {
         let report: Report = serde_json::from_value(value).unwrap();
         let Some(policy) = &report.policy else {
             assert_eq!(report.exit_code(), 2, "{name}");

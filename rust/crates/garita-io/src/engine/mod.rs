@@ -5,6 +5,7 @@ mod checks;
 mod exec;
 pub(crate) mod finding;
 mod judge;
+mod judge_query;
 pub(crate) mod native;
 mod plan;
 mod policy;
@@ -110,6 +111,49 @@ pub fn policy(request: &PolicyRequest) -> Report {
 /// in the document given as flags.
 pub fn policy_document(input: impl std::io::Read + Send + 'static, pins: FlagPins) -> Report {
     policy::from_document(input, pins, POLICY_TIMEOUT)
+}
+
+pub use judge_query::{JudgeRequest, NoNativeRunner, SessionJob, SessionRunner};
+
+/// `garita judge`: one verdict for proposed content (RFC-13 Phase 1), with the runner this build
+/// has for session checks.
+pub fn judge(request: &JudgeRequest) -> Report {
+    judge_query::judge(request, std::sync::Arc::new(NoNativeRunner))
+}
+
+/// `garita judge` with session checks run by `runner`.
+pub fn judge_with(request: &JudgeRequest, runner: std::sync::Arc<dyn SessionRunner>) -> Report {
+    judge_query::judge(request, runner)
+}
+
+/// Reads each `--content` given beside its `--path`, `-` from `stdin`.
+pub fn read_contents(
+    pairs: Vec<(String, String)>,
+    stdin: impl std::io::Read + Send + 'static,
+) -> Result<Vec<(String, Vec<u8>)>, RunError> {
+    judge_query::read_contents(pairs, stdin, garita_core::judge::CALL_TIMEOUT)
+}
+
+/// [`read_contents`], giving up when `timeout` passes first.
+pub fn read_contents_within(
+    pairs: Vec<(String, String)>,
+    stdin: impl std::io::Read + Send + 'static,
+    timeout: std::time::Duration,
+) -> Result<Vec<(String, Vec<u8>)>, RunError> {
+    judge_query::read_contents(pairs, stdin, timeout)
+}
+
+/// `garita judge` asked by agent-cli-kit RFC-7 §3's query document on `input`.
+pub fn judge_document(input: impl std::io::Read + Send + 'static, pins: FlagPins) -> Report {
+    judge_document_with(input, pins, std::sync::Arc::new(NoNativeRunner))
+}
+
+pub fn judge_document_with(
+    input: impl std::io::Read + Send + 'static,
+    pins: FlagPins,
+    runner: std::sync::Arc<dyn SessionRunner>,
+) -> Report {
+    judge_query::from_document(input, pins, garita_core::judge::CALL_TIMEOUT, runner)
 }
 
 /// The report as one line of compact JSON.

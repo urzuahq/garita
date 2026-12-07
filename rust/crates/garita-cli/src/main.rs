@@ -6,9 +6,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use garita_core::report::{Report, RunContext, RunError, Trigger};
-use garita_io::engine::{self, FlagPins, POLICY_TIMEOUT, PolicyRequest, Request, SystemClock};
+use garita_io::engine::{
+    self, FlagPins, JudgeRequest, POLICY_TIMEOUT, PolicyRequest, Request, SystemClock,
+};
 use garita_io::{doctor, hooks};
 
 #[derive(Parser)]
@@ -30,6 +32,8 @@ enum Command {
     },
     /// Answer, per path, whether a write needs a person, from the target branch's policy
     Policy(PolicyArgs),
+    /// Give one verdict, allow or refuse, for the proposed content of each path
+    Judge(JudgeArgs),
     /// Check the local setup
     Doctor,
     /// Print the commands this tool offers, as JSON
@@ -79,6 +83,29 @@ struct PolicyArgs {
     paths: Vec<String>,
 }
 
+/// With neither `--base` nor `--path`, the query is the JSON document on stdin.
+#[derive(Args)]
+struct JudgeArgs {
+    /// The repository's git dir, as pinned at the session's first query
+    #[arg(long)]
+    git_dir: Option<PathBuf>,
+    /// The work tree root, as pinned
+    #[arg(long)]
+    work_tree: Option<PathBuf>,
+    /// The work tree root's `<st_dev>:<st_ino>`, as pinned
+    #[arg(long)]
+    root_id: Option<String>,
+    /// The target branch's tip, as a full commit id
+    #[arg(long)]
+    base: Option<String>,
+    /// A repository-relative path to judge; each is followed by its --content
+    #[arg(long = "path")]
+    paths: Vec<String>,
+    /// The file holding the full content the write would leave, or `-` for stdin
+    #[arg(long = "content")]
+    contents: Vec<String>,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum TriggerArg {
     Commit,
@@ -114,7 +141,11 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() -> ExitCode {
     std::panic::set_hook(Box::new(|_| {}));
-    let cli = match Cli::try_parse() {
+    let matches = match Cli::command().try_get_matches() {
+        Ok(matches) => matches,
+        Err(e) => return usage_error(&e),
+    };
+    let cli = match Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
         Err(e) => return usage_error(&e),
     };
@@ -123,6 +154,12 @@ fn main() -> ExitCode {
         Command::Run(args) => run(args),
         Command::Risk { base } => guarded(|| engine::risk(&dir, VERSION, base.as_deref())),
         Command::Policy(args) => guarded(|| policy(args)),
+        Command::Judge(args) => {
+            let paired = matches
+                .subcommand_matches("judge")
+                .is_some_and(paired_in_order);
+            guarded(|| judge(args, paired))
+        }
         Command::Describe => describe(),
         Command::Doctor => guarded(|| {
             doctor::doctor(&doctor::Request {
@@ -217,6 +254,72 @@ fn policy(args: PolicyArgs) -> Report {
         paths: args.paths,
         timeout: POLICY_TIMEOUT,
     })
+}
+
+/// Whether each `--path` is followed by its `--content` before the next `--path`.
+fn paired_in_order(matches: &ArgMatches) -> bool {
+    let at = |id: &str| -> Vec<usize> {
+        matches
+            .indices_of(id)
+            .map(Iterator::collect)
+            .unwrap_or_default()
+    };
+    let (paths, contents) = (at("paths"), at("contents"));
+    paths.len() == contents.len()
+        && paths
+            .iter()
+            .zip(&contents)
+            .enumerate()
+            .all(|(i, (p, c))| p < c && paths.get(i + 1).is_none_or(|next| c < next))
+}
+
+fn judge(args: JudgeArgs, paired: bool) -> Report {
+    let pins = FlagPins {
+        git_dir: args.git_dir,
+        work_tree: args.work_tree,
+        root_id: args.root_id,
+    };
+    if args.base.is_none() && args.paths.is_empty() && args.contents.is_empty() {
+        let stdin = std::io::stdin();
+        if stdin.is_terminal() {
+            return Report::not_run(
+                RunContext::default(),
+                RunError::usage(
+                    "give the query document on stdin, or --base and --path with --content",
+                ),
+            );
+        }
+        return engine::judge_document(stdin, pins);
+    }
+    let usage = |message: &str| Report::not_run(RunContext::default(), RunError::usage(message));
+    if !paired {
+        return usage("each --path is followed by its own --content, before the next --path");
+    }
+    let (Some(git_dir), Some(work_tree), Some(root_id), Some(base), false) = (
+        pins.git_dir,
+        pins.work_tree,
+        pins.root_id,
+        args.base,
+        args.paths.is_empty(),
+    ) else {
+        return usage(
+            "without a query document, judge takes --git-dir, --work-tree, --root-id, --base and at least one --path with its --content",
+        );
+    };
+    let started = std::time::Instant::now();
+    let pairs = args.paths.into_iter().zip(args.contents).collect();
+    match engine::read_contents(pairs, std::io::stdin()) {
+        Ok(paths) => engine::judge(&JudgeRequest {
+            git_dir,
+            work_tree,
+            root_id,
+            base,
+            person: None,
+            paths,
+            timeout: garita_core::judge::CALL_TIMEOUT.saturating_sub(started.elapsed()),
+        }),
+        Err(error) => Report::not_run(RunContext::default(), error),
+    }
 }
 
 fn current_dir() -> PathBuf {

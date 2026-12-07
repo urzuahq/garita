@@ -6,6 +6,7 @@ pub mod clean_tree;
 pub mod config;
 pub mod describe;
 pub mod glob;
+pub mod judge;
 #[cfg(test)]
 mod mutation;
 pub mod native;
