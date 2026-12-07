@@ -71,10 +71,19 @@ impl SessionRunner for NativeRunner {
             return Raw::Failed(Failure::NotRun, why);
         }
         let config = match description.config.as_slice() {
+            [] => None,
             [one] if gate.takes(CONFIG_OPTION) => {
                 Some(job.work_tree.join(one).to_string_lossy().into_owned())
             }
-            _ => None,
+            _ => {
+                return Raw::Failed(
+                    Failure::NotRun,
+                    format!(
+                        "{}'s configuration cannot be pinned as one {CONFIG_OPTION}, and it is not left to discover it",
+                        description.name
+                    ),
+                );
+            }
         };
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -84,6 +93,13 @@ impl SessionRunner for NativeRunner {
         let mut invocation = Invocation::new(argv, &job.work_tree, left, Path::new(NULL_DEVICE));
         invocation.root = Some(job.work_tree.clone());
         invocation.stdin = Some(Arc::clone(&job.content));
+        invocation.clear_env = true;
+        invocation.env = std::env::vars_os()
+            .filter(|(name, _)| {
+                let name = name.to_string_lossy();
+                !name.starts_with("GIT_") && !name.starts_with("URZUA_")
+            })
+            .collect();
         match process::run(&invocation) {
             Err(e) => Raw::Failed(Failure::NotRun, e.to_string()),
             Ok(Outcome::CouldNotStart { reason }) => Raw::Failed(Failure::Missing, reason),

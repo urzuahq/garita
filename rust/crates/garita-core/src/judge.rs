@@ -462,14 +462,13 @@ fn read_report(check: &SessionCheck, given: u64, code: i32, stdout: &str) -> Run
         }
     }
     let errors = read.findings.iter().any(|f| f.severity == Severity::Error);
-    if code == 1 && !errors {
-        return unreadable("it exited 1 and reported no error");
+    if (code == 1) != blocking {
+        return unreadable("its exit code and blocking disagree");
     }
     if blocking && !errors {
         return unreadable("it blocks and reported no error");
     }
-    let silent_outside_records = check.is_urzua() && check.globs.is_none();
-    if total < given && !(silent_outside_records && read.findings.is_empty()) {
+    if total < given {
         return fail(
             Failure::Quiet,
             format!(

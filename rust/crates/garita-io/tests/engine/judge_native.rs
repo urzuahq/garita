@@ -267,6 +267,29 @@ fn rfc_13_amends_a_tool_whose_gate_takes_no_stdin_path_is_not_run() {
 }
 
 #[test]
+fn rfc_13_s2_a_configuration_that_cannot_be_passed_as_one_config_is_not_run() {
+    let f = fixture();
+    let fake = Fake::new(&f);
+    fake.describe(
+        &describe("1.0", true).replace(r#"{"name":"--config","kind":"option","type":"path"},"#, ""),
+    );
+    let report = f.judge_by(&[("docs/adr/ADR-1.md", b"x")], fake.runner());
+    assert!(
+        fake.calls().is_empty(),
+        "urzua never discovers its configuration"
+    );
+    assert!(rules(&report).contains(&("garita/check-not-run", Some("docs/adr/ADR-1.md"))));
+    fake.describe(&describe("1.0", true).replace(
+        r#""config":[{"path":".urzua/config.yaml","format":"yaml"}]"#,
+        r#""config":[{"path":".urzua/config.yaml"},{"path":".urzua/authority.yaml"}]"#,
+    ));
+    let fresh = fake.runner();
+    let report = f.judge_by(&[("docs/adr/ADR-1.md", b"x")], fresh);
+    assert!(fake.calls().is_empty());
+    assert!(rules(&report).contains(&("garita/check-not-run", Some("docs/adr/ADR-1.md"))));
+}
+
+#[test]
 fn rfc_13_s5_each_failure_of_the_real_runner_refuses() {
     let cases = [
         ("garita/check-missing", "missing"),
