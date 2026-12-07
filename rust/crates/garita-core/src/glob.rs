@@ -126,9 +126,11 @@ impl Compiled {
     }
 
     fn matches_prepared(&self, path: &Prepared) -> bool {
+        let work = Work::new(self.arm);
         self.alternatives
             .iter()
-            .any(|segments| match_segments(self.arm, segments, &path.segments))
+            .any(|segments| match_segments(self.arm, segments, &path.segments, &work))
+            || work.spent()
     }
 }
 
@@ -176,7 +178,7 @@ fn text(arm: Arm, raw: &str, segment: &str, budget: &mut usize) -> Text {
     if arm == Arm::Exact || segment.is_ascii() {
         return Text::Chars(segment.chars().collect());
     }
-    if raw.chars().any(reorders_when_folded) {
+    if reorders_when_folded(raw) || reorders_when_folded(segment) {
         return Text::Unbounded;
     }
     let mut clusters = Vec::new();
@@ -286,14 +288,38 @@ fn spell(edges: &mut Vec<Vec<(char, usize)>>, i: usize, variant: &Variant) {
     }
 }
 
-/// U+0345 folds to a starter, and a composition-excluded character never recomposes, so the
-/// lattice would miss spellings of either.
-fn reorders_when_folded(c: char) -> bool {
-    if c.is_ascii() {
+/// Whether `text`'s decomposition holds U+0345, which folds to a starter, or the decomposition of
+/// a composition-excluded character, which never recomposes; the lattice would miss spellings.
+fn reorders_when_folded(text: &str) -> bool {
+    if text.is_ascii() {
         return false;
     }
-    c == '\u{345}'
-        || (std::iter::once(c).nfd().nth(1).is_some() && !std::iter::once(c).nfc().eq([c]))
+    static EXCLUDED: OnceLock<HashMap<char, Vec<Vec<char>>>> = OnceLock::new();
+    let excluded = EXCLUDED.get_or_init(|| {
+        let mut out: HashMap<char, Vec<Vec<char>>> = HashMap::new();
+        for c in (0x80..=u32::from(char::MAX)).filter_map(char::from_u32) {
+            if undecomposed(c) {
+                continue;
+            }
+            let decomposed: Vec<char> = std::iter::once(c).nfd().collect();
+            if let Some(&first) = decomposed.first().filter(|_| decomposed.len() > 1) {
+                if decomposed.iter().copied().nfc().nth(1).is_some() {
+                    out.entry(first).or_default().push(decomposed);
+                }
+            }
+        }
+        out
+    });
+    let decomposed: Vec<char> = text.nfd().collect();
+    (0..decomposed.len()).any(|i| {
+        let rest = decomposed.get(i..).unwrap_or_default();
+        rest.first().is_some_and(|c| {
+            *c == '\u{345}'
+                || excluded
+                    .get(c)
+                    .is_some_and(|all| all.iter().any(|d| rest.starts_with(d)))
+        })
+    })
 }
 
 /// Each character with the non-starters after it.
@@ -451,14 +477,14 @@ fn segments(text: &str) -> Vec<&str> {
 
 /// Whether `pattern` matches all of `path`. With one globstar the recursion compares each pair
 /// of segments at most once; with more, a table over the pairs keeps that bound.
-fn match_segments(arm: Arm, pattern: &[Segment], path: &[Text]) -> bool {
+fn match_segments(arm: Arm, pattern: &[Segment], path: &[Text], work: &Work) -> bool {
     if pattern
         .iter()
         .filter(|s| matches!(s, Segment::Globstar))
         .count()
         <= 1
     {
-        return match_recursive(arm, pattern, path);
+        return match_recursive(arm, pattern, path, work);
     }
     let n = path.len();
     let mut next: Vec<bool> = (0..=n).map(|j| j == n).collect();
@@ -482,7 +508,7 @@ fn match_segments(arm: Arm, pattern: &[Segment], path: &[Text]) -> bool {
                     next.get(j + 1) == Some(&true)
                         && path
                             .get(j)
-                            .is_some_and(|text| match_text(arm, tokens, text))
+                            .is_some_and(|text| match_text(arm, tokens, text, work))
                 })
                 .collect(),
         };
@@ -490,35 +516,73 @@ fn match_segments(arm: Arm, pattern: &[Segment], path: &[Text]) -> bool {
     next.first() == Some(&true)
 }
 
-fn match_recursive(arm: Arm, pattern: &[Segment], path: &[Text]) -> bool {
+fn match_recursive(arm: Arm, pattern: &[Segment], path: &[Text], work: &Work) -> bool {
     match pattern.split_first() {
         None => path.is_empty(),
-        Some((Segment::Globstar, rest)) => {
-            (0..=path.len()).any(|i| path.get(i..).is_some_and(|p| match_recursive(arm, rest, p)))
-        }
+        Some((Segment::Globstar, rest)) => (0..=path.len()).any(|i| {
+            path.get(i..)
+                .is_some_and(|p| match_recursive(arm, rest, p, work))
+        }),
         Some((Segment::Tokens(tokens), rest)) => path.split_first().is_some_and(|(first, tail)| {
-            match_text(arm, tokens, first) && match_recursive(arm, rest, tail)
+            match_text(arm, tokens, first, work) && match_recursive(arm, rest, tail, work)
         }),
     }
 }
 
-fn match_text(arm: Arm, tokens: &[Token], text: &Text) -> bool {
+/// Steps of matching one pattern may take; past it the folded arm fails closed and matches.
+const MAX_WORK: usize = 2_000_000;
+
+struct Work(std::cell::Cell<usize>);
+
+impl Work {
+    fn new(arm: Arm) -> Self {
+        Self(std::cell::Cell::new(match arm {
+            Arm::Exact => usize::MAX,
+            Arm::Folded => MAX_WORK,
+        }))
+    }
+
+    /// Takes `steps` from the budget; `false` once it is spent.
+    fn take(&self, steps: usize) -> bool {
+        let left = self.0.get();
+        self.0.set(left.saturating_sub(steps));
+        left >= steps
+    }
+
+    fn spent(&self) -> bool {
+        self.0.get() == 0
+    }
+}
+
+fn match_text(arm: Arm, tokens: &[Token], text: &Text, work: &Work) -> bool {
+    if work.spent() {
+        return true;
+    }
     match text {
-        Text::Chars(chars) => match_segment(arm, tokens, chars),
-        Text::Spellings(lattice) => match_lattice(arm, tokens, lattice),
+        Text::Chars(chars) => {
+            work.take(tokens.len().saturating_mul(chars.len()).max(1));
+            match_segment(arm, tokens, chars)
+        }
+        Text::Spellings(lattice) => match_lattice(arm, tokens, lattice, work),
         Text::Unbounded => true,
     }
 }
 
 /// Whether some path through `lattice` matches `pattern`, each token stepping one edge.
-fn match_lattice(arm: Arm, pattern: &[Token], lattice: &Lattice) -> bool {
+fn match_lattice(arm: Arm, pattern: &[Token], lattice: &Lattice, work: &Work) -> bool {
     let width = pattern.len() + 1;
+    if !work.take(width.saturating_mul(lattice.edges.len())) {
+        return true;
+    }
     let mut seen = vec![false; width * lattice.edges.len()];
     let mut stack = vec![(0, 0)];
     while let Some((p, node)) = stack.pop() {
         match seen.get_mut(node * width + p) {
             Some(slot) if !*slot => *slot = true,
             _ => continue,
+        }
+        if !work.take(1 + lattice.edges.get(node).map_or(0, Vec::len)) {
+            return true;
         }
         let token = pattern.get(p);
         if token == Some(&Token::AnyRun) {
@@ -1021,6 +1085,33 @@ mod tests {
             matches_prepared(&format!("**/?{i}*/**/x"), &prepared);
         }
         assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_decomposed_composition_exclusion_fails_closed() {
+        for path in [
+            "secrets/\u{915}\u{93c}",
+            "secrets/\u{f71}\u{f72}",
+            "secrets/\u{308}\u{301}",
+            "secrets/\u{5d9}\u{5b4}",
+            "secrets/\u{958}",
+        ] {
+            assert!(folded("secrets/?", path), "{path:?}");
+            assert!(folded("secrets/zzz", path), "{path:?}");
+        }
+        assert!(!folded("secrets/zzz", "secrets/\u{915}"));
+    }
+
+    #[test]
+    fn matching_past_the_work_budget_fails_closed() {
+        let stars = "*?".repeat(40);
+        let pattern = format!("{}{stars}/**/{stars}/**/x", "{a,b,c,d}".repeat(5));
+        let marks: String = (0x5b0..=0x5b9).filter_map(char::from_u32).collect();
+        let segment = format!("a{marks}").repeat(5);
+        let path = format!("{segment}/{segment}/x");
+        let start = std::time::Instant::now();
+        assert!(folded(&pattern, &path));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]
