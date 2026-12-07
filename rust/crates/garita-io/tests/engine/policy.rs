@@ -197,6 +197,30 @@ fn the_answer_names_the_tip_and_merge_base_and_each_path_in_order() {
 }
 
 #[test]
+fn folding_a_case_variant_of_a_protected_path_is_refused_and_marked_folded() {
+    let f = Fixture::new(&LENIENT.replace(
+        "default: routine\n",
+        "default: routine\n  protected: [\".agent/**\"]\n",
+    ));
+    let a = f.ask(&[".Agent/x", ".agent/x", ".GARITA/config.yaml", "Docs/A.md"]);
+    assert_eq!(
+        decided(&a),
+        [
+            (".Agent/x", NEEDS_PERSON.0, NEEDS_PERSON.1),
+            (".agent/x", NEEDS_PERSON.0, NEEDS_PERSON.1),
+            (".GARITA/config.yaml", BUILT_IN.0, BUILT_IN.1),
+            ("Docs/A.md", ALLOW.0, ALLOW.1),
+        ]
+    );
+    assert_eq!(a[0].class.as_deref(), Some("guarded"));
+    assert_eq!(a[0].matched_by[0].pattern, ".agent/**");
+    assert!(a[0].matched_by[0].folded);
+    assert!(!a[1].matched_by[0].folded);
+    assert_eq!(a[2].matched_by[0].pattern, ".garita/**");
+    assert!(a[2].matched_by[0].folded);
+}
+
+#[test]
 fn pins_a_config_changed_in_the_work_tree_or_on_head_changes_no_answer() {
     let f = Fixture::new(POLICY);
     let stricter = POLICY.replace("approvals: 0", "approvals: 1");

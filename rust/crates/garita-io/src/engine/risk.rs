@@ -327,14 +327,7 @@ pub(crate) fn stricter(order: &RiskPolicy, tip: Risk, base: Risk) -> Result<Risk
     } else {
         (base, tip)
     };
-    out.needs_person |= other.needs_person;
-    out.approvals = out.approvals.max(other.approvals);
-    out.requires = out.requires.max(other.requires);
-    out.author_counts = out
-        .author_counts
-        .zip(other.author_counts)
-        .map(|(a, b)| a && b);
-    out.enforced = out.enforced.zip(other.enforced).map(|(a, b)| a || b);
+    out.tighten(&other);
     Ok(out)
 }
 

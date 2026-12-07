@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::config::EvidenceAccept;
-use crate::glob;
+use crate::glob::{self, Arm};
 #[cfg(test)]
 use crate::mutation::Mutation;
 use crate::report::{MatchedBy, Risk, RiskSource};
@@ -108,12 +108,14 @@ impl Touched {
     }
 }
 
+/// The exact match, and the folded match it combines with per field (RFC-12 §3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Matched {
     /// An index into [`RiskPolicy::classes`].
     pub class: usize,
     pub source: RiskSource,
     pub matched_by: Vec<MatchedBy>,
+    pub folded: Option<Box<Matched>>,
 }
 
 impl RiskPolicy {
@@ -132,6 +134,7 @@ impl RiskPolicy {
     /// The class `path` matches and the pattern that set it; `None` when nothing matches.
     fn match_path(
         &self,
+        arm: Arm,
         builtin: &[&str],
         path: &str,
         #[cfg(test)] mutation: Mutation,
@@ -140,7 +143,7 @@ impl RiskPolicy {
             .iter()
             .map(|p| (*p).to_string())
             .chain(self.protected.iter().cloned())
-            .find(|p| glob::matches(p, path));
+            .find(|p| glob::matches_by(arm, p, path));
         #[cfg(test)]
         let protected = protected.filter(|_| mutation != Mutation::SkipProtected);
         if let Some(pattern) = protected {
@@ -155,7 +158,7 @@ impl RiskPolicy {
             if best.as_ref().is_some_and(|(class, _)| *class >= rule.class) {
                 continue;
             }
-            if let Some(pattern) = rule.paths.iter().find(|p| glob::matches(p, path)) {
+            if let Some(pattern) = rule.paths.iter().find(|p| glob::matches_by(arm, p, path)) {
                 best = Some((rule.class, pattern.clone()));
             }
         }
@@ -163,7 +166,7 @@ impl RiskPolicy {
     }
 
     /// The change's class: the highest any touched path matches, a renamed path counting by
-    /// its old name as well as its new one.
+    /// its old name as well as its new one. Matched exactly and folded; `report` combines the two.
     pub fn match_change(&self, touched: &[Touched]) -> Matched {
         self.match_change_in(
             &BUILTIN_PROTECTED,
@@ -179,6 +182,32 @@ impl RiskPolicy {
         touched: &[Touched],
         #[cfg(test)] mutation: Mutation,
     ) -> Matched {
+        let [exact, folded] = Arm::BOTH.map(|arm| {
+            self.match_arm(
+                arm,
+                builtin,
+                touched,
+                #[cfg(test)]
+                mutation,
+            )
+        });
+        #[cfg(test)]
+        if mutation == Mutation::FoldedOnly {
+            return folded;
+        }
+        Matched {
+            folded: Some(Box::new(folded)),
+            ..exact
+        }
+    }
+
+    fn match_arm(
+        &self,
+        arm: Arm,
+        builtin: &[&str],
+        touched: &[Touched],
+        #[cfg(test)] mutation: Mutation,
+    ) -> Matched {
         let default = self.default_class();
         let mut hits: Vec<(String, usize, String)> = Vec::new();
         let mut unmatched = false;
@@ -190,6 +219,7 @@ impl RiskPolicy {
                 continue;
             }
             match self.match_path(
+                arm,
                 builtin,
                 path,
                 #[cfg(test)]
@@ -217,19 +247,32 @@ impl RiskPolicy {
                     class: top,
                     source: RiskSource::Matched,
                     matched_by,
+                    folded: None,
                 }
             }
             _ => Matched {
                 class: default,
                 source: RiskSource::Default,
                 matched_by: Vec::new(),
+                folded: None,
             },
         }
     }
 
     /// The class `matched` raised to the highest class an escalating finding names: a floor, so
-    /// never lowered. The findings that set it join `matched_by`.
-    pub fn escalate(&self, matched: Matched, found: &[Escalated]) -> Matched {
+    /// never lowered. The findings that set it join `matched_by`. Each arm is raised alone.
+    pub fn escalate(&self, mut matched: Matched, found: &[Escalated]) -> Matched {
+        let folded = matched
+            .folded
+            .take()
+            .map(|f| Box::new(self.escalate(*f, found)));
+        Matched {
+            folded,
+            ..self.escalate_arm(matched, found)
+        }
+    }
+
+    fn escalate_arm(&self, matched: Matched, found: &[Escalated]) -> Matched {
         let hits: Vec<(&Escalation, &Weakening)> = found
             .iter()
             .filter_map(|f| Some((self.escalate.get(f.entry)?, &f.weakening)))
@@ -246,6 +289,7 @@ impl RiskPolicy {
                 class: top,
                 source: RiskSource::Escalated,
                 matched_by: Vec::new(),
+                folded: None,
             }
         } else {
             matched
@@ -266,8 +310,69 @@ impl RiskPolicy {
         out
     }
 
-    /// The report's `risk` for a match, with no required checks yet.
-    pub fn report(&self, matched: Matched) -> Risk {
+    /// The report's `risk` for a match, with no required checks yet: the class the order ranks
+    /// higher of the two arms, the exact one on a tie, with each property at its stricter value.
+    pub fn report(&self, mut matched: Matched) -> Risk {
+        let Some(folded) = matched.folded.take() else {
+            return self.report_arm(matched);
+        };
+        let (exact_class, folded_class) = (matched.class, folded.class);
+        let (exact, folded) = (self.report_arm(matched), self.report_arm(*folded));
+        if folded_class > exact_class {
+            let mut out = folded;
+            out.tighten(&exact);
+            return out;
+        }
+        let mut out = exact;
+        out.tighten(&folded);
+        if folded_class == exact_class {
+            if out.source == RiskSource::Default {
+                out.source = folded.source;
+            }
+            for entry in folded.matched_by {
+                if !out.matched_by.contains(&entry) {
+                    out.matched_by.push(entry);
+                }
+            }
+        }
+        out
+    }
+
+    /// The indices of the classes `matched`'s arms set.
+    fn arm_classes<'a>(&self, matched: &'a Matched) -> impl Iterator<Item = usize> + 'a {
+        std::iter::once(matched.class).chain(matched.folded.iter().map(|f| f.class))
+    }
+
+    /// `refuse` when either arm's class says so (RFC-12 §3).
+    pub fn session(&self, matched: &Matched) -> Session {
+        let refuses = self.arm_classes(matched).any(|c| {
+            self.classes
+                .get(c)
+                .is_none_or(|c| c.session == Session::Refuse)
+        });
+        if refuses {
+            Session::Refuse
+        } else {
+            Session::Ask
+        }
+    }
+
+    /// The evidence both arms' classes accept, a class without its own taking `default`;
+    /// empty when they share none.
+    pub fn evidence(&self, matched: &Matched, default: EvidenceAccept) -> Vec<EvidenceAccept> {
+        let accepts = |class: usize, kind: EvidenceAccept| {
+            self.classes.get(class).is_some_and(|c| {
+                let accept = c.evidence.unwrap_or(default);
+                accept == EvidenceAccept::Any || accept == kind
+            })
+        };
+        [EvidenceAccept::Ci, EvidenceAccept::Local]
+            .into_iter()
+            .filter(|kind| self.arm_classes(matched).all(|c| accepts(c, *kind)))
+            .collect()
+    }
+
+    fn report_arm(&self, matched: Matched) -> Risk {
         let class = &self.classes[matched.class];
         Risk {
             class: Some(class.name.clone()),
@@ -521,6 +626,98 @@ mod tests {
         let m = p.match_change(&paths(&["a", ".garita/x"]));
         assert_eq!((m.class, m.source), (0, RiskSource::Matched));
         assert_eq!(m.matched_by, [by(".garita/x", ".garita/**", "only")]);
+    }
+
+    #[test]
+    fn a_case_variant_of_a_protected_pattern_takes_the_highest_class() {
+        let mut p = policy(Some(0));
+        p.protected.push(".agent/**".to_string());
+        for path in [
+            ".Agent/x",
+            ".AGENT/x",
+            ".GARITA/config.yaml",
+            ".GitHub/Workflows/a.yml",
+        ] {
+            let risk = p.report(p.match_change(&paths(&[path])));
+            assert_eq!(risk.class.as_deref(), Some("guarded"), "{path}");
+            assert_eq!(risk.source, RiskSource::Matched, "{path}");
+        }
+        let risk = p.report(p.match_change(&paths(&[".Agent/x"])));
+        assert_eq!(risk.matched_by, [by(".Agent/x", ".agent/**", "guarded")]);
+    }
+
+    fn two_class(default: Option<usize>, rules: Vec<MatchRule>) -> RiskPolicy {
+        RiskPolicy {
+            classes: vec![
+                RiskClass {
+                    requires: 2,
+                    evidence: Some(EvidenceAccept::Ci),
+                    ..class("core")
+                },
+                RiskClass {
+                    approvals: 0,
+                    author_counts: true,
+                    evidence: Some(EvidenceAccept::Any),
+                    session: Session::Ask,
+                    ..class("bulk")
+                },
+            ],
+            default,
+            protected: Vec::new(),
+            enforce: true,
+            escalate: Vec::new(),
+            rules,
+        }
+    }
+
+    #[test]
+    fn a_higher_folded_class_keeps_each_stricter_property_of_the_exact_one() {
+        let p = two_class(Some(1), vec![rule(&["Docs/**"], 0), rule(&["docs/**"], 1)]);
+        let m = p.match_change(&paths(&["Docs/a.md"]));
+        assert_eq!((m.class, m.folded.as_ref().map(|f| f.class)), (0, Some(1)));
+        assert_eq!(p.session(&m), Session::Refuse);
+        assert_eq!(p.evidence(&m, EvidenceAccept::Any), [EvidenceAccept::Ci]);
+        let risk = p.report(m);
+        assert_eq!(risk.class.as_deref(), Some("bulk"));
+        assert_eq!((risk.approvals, risk.requires), (Some(1), Some(2)));
+        assert_eq!(risk.author_counts, Some(false));
+        assert!(risk.needs_person);
+        assert_eq!(risk.matched_by, [by("Docs/a.md", "docs/**", "bulk")]);
+    }
+
+    #[test]
+    fn a_folded_match_below_the_default_never_lowers_it() {
+        let p = two_class(Some(1), vec![rule(&["docs/**"], 0)]);
+        let risk = p.report(p.match_change(&paths(&["DOCS/a.md"])));
+        assert_eq!(
+            (risk.class.as_deref(), risk.source),
+            (Some("bulk"), RiskSource::Default)
+        );
+        assert_eq!((risk.approvals, risk.requires), (Some(1), Some(2)));
+        assert!(risk.needs_person);
+        assert!(risk.matched_by.is_empty());
+    }
+
+    #[test]
+    fn arms_that_agree_report_as_the_exact_match_alone() {
+        let p = policy(Some(0));
+        let touched = paths(&["crates/core/a.rs", "docs/a.md"]);
+        let m = p.match_change(&touched);
+        let alone = Matched {
+            folded: None,
+            ..m.clone()
+        };
+        assert_eq!(p.report(m), p.report(alone));
+    }
+
+    #[test]
+    fn evidence_the_arms_share_none_of_is_empty() {
+        let mut p = two_class(Some(1), vec![rule(&["Docs/**"], 0), rule(&["docs/**"], 1)]);
+        p.classes[1].evidence = Some(EvidenceAccept::Local);
+        let m = p.match_change(&paths(&["Docs/a.md"]));
+        assert!(p.evidence(&m, EvidenceAccept::Any).is_empty());
+        p.classes[0].session = Session::Ask;
+        assert_eq!(p.session(&m), Session::Ask);
     }
 
     fn escalation(rule: &str, class: usize) -> Escalation {

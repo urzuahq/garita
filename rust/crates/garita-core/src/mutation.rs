@@ -7,6 +7,8 @@ pub(crate) enum Mutation {
     FirstRule,
     /// `match_path` skips the protected lookup.
     SkipProtected,
+    /// `match_change` keeps the folded match alone, dropping the exact one.
+    FoldedOnly,
     /// A class left unclosed at the end of the pattern indexes past it.
     UnclosedClass,
     /// `combine` intersects the two sides' globs instead of joining them.

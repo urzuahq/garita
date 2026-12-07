@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use garita_core::ObjectId;
 use garita_core::config::Config;
+use garita_core::glob;
 use garita_core::policy::{
     self, Facts, Judged, PathAnswer, PathSource, PolicyAnswer, PolicyMatch, lexically_canonical,
     names_git_dir,
@@ -324,9 +325,9 @@ impl Read {
                 .matched_by
                 .into_iter()
                 .map(|m| PolicyMatch {
+                    folded: !glob::matches(&m.pattern, path),
                     pattern: m.pattern,
                     class: m.class,
-                    folded: false,
                 })
                 .collect(),
         }
