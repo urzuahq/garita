@@ -645,12 +645,14 @@ fn policy_answers_a_judge_query_not_run_with_usage() {
 }
 
 #[test]
-fn policy_without_its_pins_or_a_path_is_not_run() {
+fn policy_without_its_pins_or_a_path_or_with_a_path_twice_is_not_run() {
     let t = Temp::new();
     risk_repo(&t, RISK_POLICY);
     let pinned = policy_args(&t, &[]);
     let pinned: Vec<&str> = pinned.iter().map(String::as_str).collect();
-    for args in [&["policy", "--path", "a.txt"][..], &pinned] {
+    let twice = policy_args(&t, &["a.txt", "a.txt"]);
+    let twice: Vec<&str> = twice.iter().map(String::as_str).collect();
+    for args in [&["policy", "--path", "a.txt"][..], &pinned, &twice] {
         let out = garita(&t.repo(), args);
         let report = report_of(&out);
         assert_eq!(report.status, RunStatus::NotRun, "{args:?}");

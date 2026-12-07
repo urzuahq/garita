@@ -107,7 +107,7 @@ pub fn policy(request: &PolicyRequest) -> Report {
 
 /// `garita policy` asked by agent-cli-kit RFC-7 §3's query document on `input`, with any pins not
 /// in the document given as flags.
-pub fn policy_document(input: impl std::io::Read, pins: FlagPins) -> Report {
+pub fn policy_document(input: impl std::io::Read + Send + 'static, pins: FlagPins) -> Report {
     policy::from_document(input, pins, POLICY_TIMEOUT)
 }
 

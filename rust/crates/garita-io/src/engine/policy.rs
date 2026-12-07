@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use garita_core::ObjectId;
@@ -51,23 +52,53 @@ pub struct FlagPins {
 }
 
 /// Answers the query document read from `input` (agent-cli-kit RFC-7 §3).
-pub(crate) fn from_document(input: impl io::Read, pins: FlagPins, timeout: Duration) -> Report {
-    match request_from_document(input, pins, timeout) {
+pub(crate) fn from_document(
+    input: impl io::Read + Send + 'static,
+    pins: FlagPins,
+    timeout: Duration,
+) -> Report {
+    let started = Instant::now();
+    let request = read_within(input, timeout).and_then(|bytes| {
+        request_from_document(bytes, pins, timeout.saturating_sub(started.elapsed()))
+    });
+    match request {
         Ok(request) => query(&request),
         Err(error) => Report::not_run(RunContext::default(), error),
     }
 }
 
+/// Reads at most one byte past `MAX_BYTES`, giving up when `timeout` passes first.
+fn read_within(
+    input: impl io::Read + Send + 'static,
+    timeout: Duration,
+) -> Result<Vec<u8>, RunError> {
+    let (sender, receiver) = mpsc::channel();
+    // The reader is left blocked on a stdin that never closes; the process exits around it.
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = input
+            .take(MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map(|_| bytes);
+        let _ = sender.send(read);
+    });
+    match receiver.recv_timeout(timeout) {
+        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Err(e)) => Err(RunError::environment(format!(
+            "stdin could not be read: {e}"
+        ))),
+        Err(_) => Err(RunError::environment(format!(
+            "stdin did not close within {} s",
+            timeout.as_secs()
+        ))),
+    }
+}
+
 fn request_from_document(
-    input: impl io::Read,
+    bytes: Vec<u8>,
     pins: FlagPins,
     timeout: Duration,
 ) -> Result<PolicyRequest, RunError> {
-    let mut bytes = Vec::new();
-    input
-        .take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| RunError::environment(format!("stdin could not be read: {e}")))?;
     if bytes.len() as u64 > MAX_BYTES {
         return Err(RunError::usage(format!(
             "the query document is over {MAX_BYTES} bytes"
@@ -505,5 +536,27 @@ fn strictest_per_link_group(found: &[Found], paths: &mut [PathAnswer]) {
                 paths[i].needs_person |= paths[held].needs_person;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Open;
+
+    impl io::Read for Open {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_secs(60));
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn a_stdin_left_open_answers_not_run_at_the_deadline() {
+        let started = Instant::now();
+        let error = read_within(Open, Duration::from_millis(50)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(error.message.contains("did not close"), "{error:?}");
     }
 }

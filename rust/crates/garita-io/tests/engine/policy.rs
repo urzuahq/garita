@@ -595,7 +595,7 @@ impl Fixture {
 }
 
 fn from_stdin(text: &str, pins: FlagPins) -> Report {
-    engine::policy_document(text.as_bytes(), pins)
+    engine::policy_document(std::io::Cursor::new(text.as_bytes().to_vec()), pins)
 }
 
 fn usage_error(report: &Report) {

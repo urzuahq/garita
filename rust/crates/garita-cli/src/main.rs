@@ -185,7 +185,7 @@ fn policy(args: PolicyArgs) -> Report {
             work_tree: args.work_tree,
             root_id: args.root_id,
         };
-        return engine::policy_document(stdin.lock(), pins);
+        return engine::policy_document(stdin, pins);
     }
     let (Some(git_dir), Some(work_tree), Some(root_id), Some(base), false) = (
         args.git_dir,
@@ -201,6 +201,13 @@ fn policy(args: PolicyArgs) -> Report {
             ),
         );
     };
+    let mut seen = std::collections::BTreeSet::new();
+    if let Some(twice) = args.paths.iter().find(|p| !seen.insert(p.as_str())) {
+        return Report::not_run(
+            RunContext::default(),
+            RunError::usage(format!("`{twice}` is asked twice")),
+        );
+    }
     engine::policy(&PolicyRequest {
         git_dir,
         work_tree,
