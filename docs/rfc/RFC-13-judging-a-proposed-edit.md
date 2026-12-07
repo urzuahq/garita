@@ -78,8 +78,8 @@ garita judge --git-dir <dir> --work-tree <dir> --root-id <dev>:<ino> --base <oid
   `--content`, garita's own usage error; a harness reads `not-run` as `refuse`. Content over 1 MiB for a path or
   10 MiB in all is `refuse` for every path (`bad-input`).
 - **The query document.** The same request may come as agent-cli-kit RFC-7 §3's `judge` query
-  document on stdin. Each pin comes once, as a document key or as a flag; given both ways, or
-  `--path` beside a document, the call is `not-run`.
+  document on stdin. Each pin comes once, as a document key or as a flag; given both ways, the
+  call is `not-run`.
 - **`--person`** is the forge login of the person attached to the session, from the harness's own
   configuration, read at session start and never from the repository. Without it, `ask` is
   `refuse` (RFC-12 open question 9). garita does not authenticate it: the harness's configuration
@@ -90,7 +90,7 @@ garita judge --git-dir <dir> --work-tree <dir> --root-id <dev>:<ino> --base <oid
 
 **The verdict is the strictest of every source,** ordered `refuse` > `ask` > `allow`:
 
-- each path's RFC-12 `mode`, from the policy at the merge base and the tip (RFC-12 §1);
+- each path's RFC-12 answer (`kind`), from the policy at the merge base and the tip (RFC-12 §1);
 - each session check (§2): a decider finding decides as §4 says, whatever its severity; any other
   finding at `error` is `refuse`; otherwise `allow`. Findings at `warning` and `info` are reported
   and decide nothing.
@@ -106,7 +106,7 @@ a file outside the call, counts against every path.
 ```json
 {
   "schema_version": 1,
-  "status": "pass",
+  "status": "fail",
   "judge": {
     "tip": "<commit>", "merge_base": "<commit>",
     "verdict": "ask",
@@ -115,7 +115,7 @@ a file outside the call, counts against every path.
                "rule": "diff.decider-required" } ],
     "reasons": [],
     "bound": [ { "path": "docs/adr/ADR-4-x.md", "sha256": "<hex>" } ],
-    "paths": [ { "path": "docs/adr/ADR-4-x.md", "sha256": "<hex>", "mode": "allow",
+    "paths": [ { "path": "docs/adr/ADR-4-x.md", "sha256": "<hex>", "kind": "allow",
                  "reason": "no-person-needed", "verdict": "ask" } ],
     "checks": [ { "name": "records", "status": "pass", "duration_ms": 1900,
                   "findings": [ { "rule": "diff.decider-required", "severity": "error",
@@ -127,12 +127,13 @@ a file outside the call, counts against every path.
 }
 ```
 
-- `status` is `pass` when the call ran to `allow`, `fail` when it ran to `refuse` (as
-  `garita policy` does; agent-cli-kit RFC-7 §5 leaves the word to the tool), and `not-run` when it
-  could not: bad pins, no repository, or the 10 s ceiling (§3).
-- `verdict` is `allow`, `ask` or `refuse`. `whom` and `why` are empty unless it is `ask`;
-  `reasons` is empty unless it is `refuse`. A path's own `mode` and `reason` are RFC-12's; its
-  `verdict` is the strictest of its mode and its findings.
+- `status` is `pass` with exit 0 when the call ran to `allow`, `fail` with exit 1 when it ran to
+  `ask` or `refuse` (as `garita policy` does; agent-cli-kit RFC-7 §5 leaves the word to the tool),
+  and `not-run` with exit 2 when it could not: bad pins, no repository, or the 10 s ceiling (§3).
+  The example shows garita's `judge` key; RFC-7's top-level `verdict` sits beside it (§6).
+- The call's word is `allow`, `ask` or `refuse`. `whom` and `why` are empty unless it is `ask`;
+  `reasons` is empty unless it is `refuse`. A path's own `kind` and `reason` are RFC-12's; its
+  `verdict` is the strictest of its `kind` and its findings.
 - A path-mode `ask` (RFC-12 row 6) adds `{ "group": null, "source": "policy" }`: any person attached
   to the session.
 - **`bound`** is what an answer covers. The harness binds an `allow` or a person's answer to each
@@ -142,8 +143,9 @@ a file outside the call, counts against every path.
   judges them: `garita policy` before, and `garita judge` after, where anything but `allow` stops
   the session. The harness copies the file from disk to a file outside the work tree, after RFC-12
   §4's link and hard-link checks on the path, and passes the copy as `--content`.
-- **Anything else is `refuse`**, for every path: a `status` other than `pass`, a `verdict` the
-  client does not know, a path missing from `paths`, or no answer within its ceiling.
+- **Anything else is `refuse`**, for every path: a `not-run`, a word the client does not know, a
+  path missing from `paths`, or no answer within its ceiling. A harness acts on the call's word,
+  not on `status`.
 
 ### 2. Which checks run in session
 
@@ -287,8 +289,8 @@ The adapter input (a path, its proposed bytes and a commit), the verdict (`allow
 native tool can take proposed content and a harness can read any judge's answer. The kit owns them; garita
 implements them. agent-cli-kit RFC-7 fixes the request and verdict shapes, and where §1's example
 differs, RFC-7 wins: the verdict sits under a top-level `verdict` key, and the call's word is
-`verdict.kind`; a path's strictest word is its `kind`, never stricter than the call's, and its
-RFC-12 policy answer is garita's `judge.paths[].kind` in place of `mode`; and each reason carries
+`verdict.kind`; in garita's `judge.paths`, a path's RFC-12 answer is its `kind` in place of
+`mode`, and its strictest word is its `verdict`, never stricter than the call's; and each reason carries
 `rule`, `path` and `message`. garita's own keys beside them are its extended
 contract (RFC-1 §5).
 
