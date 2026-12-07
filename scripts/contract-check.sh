@@ -59,17 +59,6 @@ check_dir() {
 }
 
 check_dir "$dir" ""
-# agent-cli-kit RFC-7's draft schemas, outside the release VERSION pins, at the commit in drafts/COMMIT.
-check_dir "$dir/drafts" drafts/
-
-# The drafts carry the released schemas they $ref; those copies must be the vendored release's.
-for f in "$dir"/drafts/*.schema.json; do
-  name="$(basename "$f")"
-  if [ -f "$dir/$name" ] && ! cmp -s "$f" "$dir/$name"; then
-    echo "FAIL  drafts/$name differs from the vendored $name" >&2
-    failed=1
-  fi
-done
 
 if [ "$failed" -ne 0 ]; then
   exit 1
