@@ -43,8 +43,11 @@ pub struct Command {
     pub scopes: Vec<&'static str>,
     pub metrics: Vec<&'static str>,
     pub args: Vec<Arg>,
-    /// Always null: no command reads standard input.
+    /// Null unless the command reads a document on standard input.
     pub stdin: Option<Stdin>,
+    /// The agent-cli-kit RFC-7 queries the command answers, under the name RFC-7 §9 reserves.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub queries: Vec<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -173,40 +176,44 @@ fn run_args() -> Vec<Arg> {
 }
 
 fn policy_args() -> Vec<Arg> {
-    let required = |name, value_type, means| Arg {
-        required: true,
-        ..valued(ArgKind::Option, name, value_type, means)
-    };
+    let option = |name, value_type, means| valued(ArgKind::Option, name, value_type, means);
     vec![
-        required(
+        option(
             "--git-dir",
             ArgType::Path,
-            "The repository's git dir, pinned at the session's first query in it.",
+            "The repository's git dir, pinned at the session's first query in it; required unless the stdin document gives git_dir.",
         ),
-        required(
+        option(
             "--work-tree",
             ArgType::Path,
-            "The work tree root, absolute, pinned with the git dir.",
+            "The work tree root, absolute, pinned with the git dir; required unless the stdin document gives work_tree.",
         ),
-        required(
+        option(
             "--root-id",
             ArgType::String,
-            "The work tree root's `<st_dev>:<st_ino>`; every path is refused when the root's differs.",
+            "The work tree root's `<st_dev>:<st_ino>`; every path is refused when the root's differs. Required unless the stdin document gives root_id.",
         ),
-        required(
+        option(
             "--base",
             ArgType::String,
-            "The target branch's tip as a full commit id; a ref name is refused.",
+            "The target branch's tip as a full commit id; a ref name is refused. With --path, in place of the stdin document.",
         ),
         Arg {
             repeatable: true,
-            ..required(
+            ..option(
                 "--path",
                 ArgType::Path,
-                "A repository-relative path to judge; give it once per path.",
+                "A repository-relative path to judge, once per path. With --base, in place of the stdin document.",
             )
         },
     ]
+}
+
+fn policy_stdin() -> Stdin {
+    Stdin {
+        format: "json",
+        means: "The agent-cli-kit RFC-7 query document, read when neither --base nor --path is given. garita answers query policy; judge is not-run. It also takes its own keys git_dir, work_tree and root_id, each given once, there or as a flag.",
+    }
 }
 
 fn base() -> Arg {
@@ -232,6 +239,7 @@ fn command(name: &'static str, safe: bool, scopes: &[&'static str], args: Vec<Ar
         metrics: metrics.to_vec(),
         args,
         stdin: None,
+        queries: Vec::new(),
     }
 }
 
@@ -259,7 +267,11 @@ pub fn describe(version: &str) -> Describe {
         commands: vec![
             command("run", false, &["base-ref"], run_args()),
             command("risk", true, &["base-ref"], vec![base()]),
-            command("policy", true, &[], policy_args()),
+            Command {
+                stdin: Some(policy_stdin()),
+                queries: vec!["policy"],
+                ..command("policy", true, &[], policy_args())
+            },
             command("doctor", true, &[], Vec::new()),
             command("hooks install", false, &[], vec![replace]),
             command("hooks uninstall", false, &[], Vec::new()),

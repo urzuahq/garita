@@ -1,6 +1,6 @@
 //! The `garita` command line.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use clap::error::ErrorKind;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use garita_core::report::{Report, RunContext, RunError, Trigger};
-use garita_io::engine::{self, POLICY_TIMEOUT, PolicyRequest, Request, SystemClock};
+use garita_io::engine::{self, FlagPins, POLICY_TIMEOUT, PolicyRequest, Request, SystemClock};
 use garita_io::{doctor, hooks};
 
 #[derive(Parser)]
@@ -59,22 +59,23 @@ struct RunArgs {
     rest: Vec<String>,
 }
 
+/// With neither `--base` nor `--path`, the query is the JSON document on stdin.
 #[derive(Args)]
 struct PolicyArgs {
     /// The repository's git dir, as pinned at the session's first query
     #[arg(long)]
-    git_dir: PathBuf,
+    git_dir: Option<PathBuf>,
     /// The work tree root, as pinned
     #[arg(long)]
-    work_tree: PathBuf,
+    work_tree: Option<PathBuf>,
     /// The work tree root's `<st_dev>:<st_ino>`, as pinned
     #[arg(long)]
-    root_id: String,
+    root_id: Option<String>,
     /// The target branch's tip, as a full commit id
     #[arg(long)]
-    base: String,
+    base: Option<String>,
     /// A repository-relative path to judge; repeat it for several
-    #[arg(long = "path", required = true)]
+    #[arg(long = "path")]
     paths: Vec<String>,
 }
 
@@ -121,16 +122,7 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Run(args) => run(args),
         Command::Risk { base } => guarded(|| engine::risk(&dir, VERSION, base.as_deref())),
-        Command::Policy(args) => guarded(|| {
-            engine::policy(&PolicyRequest {
-                git_dir: args.git_dir,
-                work_tree: args.work_tree,
-                root_id: args.root_id,
-                base: args.base,
-                paths: args.paths,
-                timeout: POLICY_TIMEOUT,
-            })
-        }),
+        Command::Policy(args) => guarded(|| policy(args)),
         Command::Describe => describe(),
         Command::Doctor => guarded(|| {
             doctor::doctor(&doctor::Request {
@@ -177,6 +169,47 @@ fn describe() -> ExitCode {
         return ExitCode::from(2);
     }
     ExitCode::SUCCESS
+}
+
+fn policy(args: PolicyArgs) -> Report {
+    if args.base.is_none() && args.paths.is_empty() {
+        let stdin = std::io::stdin();
+        if stdin.is_terminal() {
+            return Report::not_run(
+                RunContext::default(),
+                RunError::usage("give the query document on stdin, or --base and --path"),
+            );
+        }
+        let pins = FlagPins {
+            git_dir: args.git_dir,
+            work_tree: args.work_tree,
+            root_id: args.root_id,
+        };
+        return engine::policy_document(stdin.lock(), pins);
+    }
+    let (Some(git_dir), Some(work_tree), Some(root_id), Some(base), false) = (
+        args.git_dir,
+        args.work_tree,
+        args.root_id,
+        args.base,
+        args.paths.is_empty(),
+    ) else {
+        return Report::not_run(
+            RunContext::default(),
+            RunError::usage(
+                "without a query document, policy takes --git-dir, --work-tree, --root-id, --base and at least one --path",
+            ),
+        );
+    };
+    engine::policy(&PolicyRequest {
+        git_dir,
+        work_tree,
+        root_id,
+        base,
+        person: None,
+        paths: args.paths,
+        timeout: POLICY_TIMEOUT,
+    })
 }
 
 fn current_dir() -> PathBuf {

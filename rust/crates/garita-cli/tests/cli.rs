@@ -539,22 +539,109 @@ fn policy_args(t: &Temp, paths: &[&str]) -> Vec<String> {
 
 #[test]
 fn policy_prints_one_answer_per_path_and_nothing_on_stderr() {
-    use garita_core::policy::Mode;
+    use garita_core::verdict::Kind;
     let t = Temp::new();
     risk_repo(&t, RISK_POLICY);
     let args = policy_args(&t, &["crates/core/a.rs", "a.txt", ".git/config"]);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = garita(&t.0, &args);
+    assert!(out.stderr.is_empty());
     let report = report_of(&out);
-    assert_eq!(report.status, RunStatus::Pass);
-    let modes: Vec<Mode> = report
+    assert_eq!(
+        (report.status, out.status.code()),
+        (RunStatus::Fail, Some(1))
+    );
+    let kinds: Vec<Kind> = report
         .policy
         .unwrap()
         .paths
         .iter()
-        .map(|p| p.mode)
+        .map(|p| p.kind)
         .collect();
-    assert_eq!(modes, [Mode::Refuse, Mode::Allow, Mode::Refuse]);
+    assert_eq!(kinds, [Kind::Refuse, Kind::Allow, Kind::Refuse]);
+    let args = policy_args(&t, &["a.txt"]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = garita(&t.0, &args);
+    assert_eq!(
+        (report_of(&out).blocking, out.status.code()),
+        (false, Some(0))
+    );
+}
+
+fn garita_with_stdin(dir: &Path, args: &[&str], stdin: &str) -> Output {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_garita"))
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// The query document for `paths`, with garita's pins from `policy_args`.
+fn policy_document(t: &Temp, query: &str, paths: &str) -> String {
+    let args = policy_args(t, &[]);
+    let flag = |name: &str| {
+        let at = args.iter().position(|a| a == name).unwrap();
+        args[at + 1].clone()
+    };
+    format!(
+        r#"{{"schema":1,"query":"{query}","base":"{}","person":"alice","paths":{paths},"git_dir":"{}","work_tree":"{}","root_id":"{}"}}"#,
+        flag("--base"),
+        flag("--git-dir"),
+        flag("--work-tree"),
+        flag("--root-id"),
+    )
+}
+
+#[test]
+fn policy_reads_the_rfc_7_query_document_on_stdin() {
+    let t = Temp::new();
+    risk_repo(&t, RISK_POLICY);
+    let doc = policy_document(
+        &t,
+        "policy",
+        r#"[{"path":"crates/core/a.rs"},{"path":"a.txt"}]"#,
+    );
+    let out = garita_with_stdin(&t.0, &["policy"], &doc);
+    assert!(out.stderr.is_empty());
+    let report = report_of(&out);
+    assert_eq!(out.status.code(), Some(1));
+    let policy = report.policy.unwrap();
+    assert_eq!(policy.person.as_deref(), Some("alice"));
+    assert_eq!(policy.paths.len(), 2);
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let entry = &value["policy"]["paths"][0];
+    assert_eq!(entry["kind"], "refuse");
+    assert!(entry.get("mode").is_none());
+    for key in ["class", "source", "matched_by"] {
+        assert!(entry.get(key).is_some(), "{key}");
+    }
+}
+
+#[test]
+fn policy_answers_a_judge_query_not_run_with_usage() {
+    let t = Temp::new();
+    risk_repo(&t, RISK_POLICY);
+    let doc = policy_document(&t, "judge", r#"[{"path":"a.txt","content":"YQ=="}]"#);
+    let out = garita_with_stdin(&t.0, &["policy"], &doc);
+    let report = report_of(&out);
+    assert_eq!(
+        (report.status, out.status.code()),
+        (RunStatus::NotRun, Some(2))
+    );
+    assert_eq!(report.error_kinds, Some(vec![ErrorKind::Usage]));
+    assert!(report.policy.is_none());
 }
 
 #[test]
@@ -573,9 +660,19 @@ fn policy_without_its_pins_or_a_path_is_not_run() {
 }
 
 #[test]
-fn describe_declares_policy_safe() {
+fn describe_declares_policy_safe_its_stdin_document_and_the_queries_it_answers() {
     let described = garita_core::describe::describe("0.0.0");
-    assert!(described.command("policy").unwrap().safe);
+    let policy = described.command("policy").unwrap();
+    assert!(policy.safe);
+    assert_eq!(policy.stdin.as_ref().map(|s| s.format), Some("json"));
+    assert_eq!(policy.queries, ["policy"]);
+    for other in described.commands.iter().filter(|c| c.name != "policy") {
+        assert!(
+            other.stdin.is_none() && other.queries.is_empty(),
+            "{}",
+            other.name
+        );
+    }
 }
 
 #[test]

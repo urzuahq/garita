@@ -4,13 +4,17 @@ use std::path::PathBuf;
 
 use garita_core::config::Config;
 use garita_core::describe::{CONTRACT_VERSION, describe};
-use garita_core::policy::{Facts, Judged, PathSource, PolicyAnswer, PolicyMatch, answer};
+use garita_core::policy::{
+    Facts, Judged, PathAnswer, PathSource, PolicyAnswer, PolicyMatch, SOURCE, answer,
+};
+use garita_core::query::{self, QueryKind};
 use garita_core::receipt::{RECEIPT_VERSION, Receipt, ReceiptCheck, ResultWord, Tool};
 use garita_core::report::{
     CheckEntry, CheckKind, CheckStatus, Finding, Report, RequiredCheck, Risk, RiskSource,
     RunContext, RunError, Scope, ScopeKind, Severity, StageEntry, StageStatus, Trigger,
 };
 use garita_core::risk::{Escalated, Touched};
+use garita_core::verdict::{Kind, Whom};
 use garita_core::weakening::{Change, examine, unavailable};
 
 const COMMIT: &str = "1b29de5ea3f04c7d9a6b2e8f5c1d0a7b3e9f4c62";
@@ -232,52 +236,87 @@ fn risk_read_report() -> Report {
     report
 }
 
-/// What `garita policy` prints: one answer per path asked.
-fn policy_report() -> Report {
+const CANONICAL: Facts = Facts {
+    canonical: true,
+    git_dir: false,
+};
+
+/// The answer for `path` under `RISK_POLICY`, with nothing on disk refusing it.
+fn policy_judged(path: &str) -> Judged {
     let policy = Config::parse(RISK_POLICY).unwrap().risk.unwrap();
-    let canonical = Facts {
-        canonical: true,
-        git_dir: false,
-    };
-    let judged = |path: &str| {
-        let risk = policy.report(policy.match_change(&[Touched::path(path)]));
-        Judged::Class {
-            class: risk.class.unwrap(),
-            source: match risk.source {
-                RiskSource::Default => PathSource::Default,
-                _ => PathSource::Matched,
-            },
-            needs_person: risk.needs_person,
-            matched_by: risk
-                .matched_by
-                .into_iter()
-                .map(|m| PolicyMatch {
-                    pattern: m.pattern,
-                    class: m.class,
-                    folded: false,
-                })
-                .collect(),
-        }
-    };
+    let risk = policy.report(policy.match_change(&[Touched::path(path)]));
+    Judged::Class {
+        class: risk.class.unwrap(),
+        source: match risk.source {
+            RiskSource::Default => PathSource::Default,
+            _ => PathSource::Matched,
+        },
+        needs_person: risk.needs_person,
+        matched_by: risk
+            .matched_by
+            .into_iter()
+            .map(|m| PolicyMatch {
+                pattern: m.pattern,
+                class: m.class,
+                folded: false,
+            })
+            .collect(),
+    }
+}
+
+fn policy_answers(paths: Vec<PathAnswer>, person: Option<&str>) -> Report {
+    PolicyAnswer::new(
+        COMMIT.into(),
+        person.map(String::from),
+        Some(TREE.into()),
+        paths,
+    )
+    .into_report(Vec::new())
+}
+
+/// What `garita policy` prints: one answer per path asked, blocking since one is refused.
+fn policy_report() -> Report {
     let paths = vec![
-        answer("src/app.ts", canonical, judged("src/app.ts")),
-        answer("docs/a.md", canonical, judged("docs/a.md")),
+        answer("src/app.ts", CANONICAL, policy_judged("src/app.ts")),
+        answer("docs/a.md", CANONICAL, policy_judged("docs/a.md")),
         answer(
             ".git/hooks/pre-commit",
             Facts {
                 git_dir: true,
-                ..canonical
+                ..CANONICAL
             },
-            judged(".git/hooks/pre-commit"),
+            policy_judged(".git/hooks/pre-commit"),
         ),
     ];
-    let mut report = Report::from_run(RunContext::default(), Vec::new(), Vec::new(), None);
-    report.policy = Some(PolicyAnswer {
-        tip: COMMIT.into(),
-        merge_base: Some(TREE.into()),
-        paths,
-    });
-    report
+    policy_answers(paths, None)
+}
+
+fn policy_all_allow_report() -> Report {
+    let paths = ["docs/a.md", "docs/b.md"]
+        .map(|p| answer(p, CANONICAL, policy_judged(p)))
+        .to_vec();
+    policy_answers(paths, Some("alice"))
+}
+
+/// The `ask` entry RFC-7 §4 defines, which garita does not give until `session: ask` is honoured.
+fn policy_ask_report() -> Report {
+    let ask = PathAnswer {
+        kind: Kind::Ask,
+        whom: Some(vec![Whom {
+            group: None,
+            source: SOURCE.into(),
+        }]),
+        ..answer("src/app.ts", CANONICAL, policy_judged("src/app.ts"))
+    };
+    let allow = answer("docs/a.md", CANONICAL, policy_judged("docs/a.md"));
+    policy_answers(vec![ask, allow], Some("alice"))
+}
+
+fn policy_not_run_report() -> Report {
+    Report::not_run(
+        RunContext::default(),
+        query::parse("{}").expect_err("an empty object is no query"),
+    )
 }
 
 fn risk_none_report() -> Report {
@@ -624,6 +663,23 @@ fn cases() -> Vec<(&'static str, serde_json::Value)> {
     ]
 }
 
+/// The goldens under `drafts/`, validated against agent-cli-kit RFC-7's draft schemas.
+fn draft_cases() -> Vec<(&'static str, serde_json::Value)> {
+    vec![
+        ("policy-report.refuse", json(policy_report())),
+        ("policy-report.all-allow", json(policy_all_allow_report())),
+        ("policy-report.ask", json(policy_ask_report())),
+        ("policy-report.not-run", json(policy_not_run_report())),
+    ]
+}
+
+/// Query documents under `drafts/examples`, written by hand: garita reads them, never prints them.
+const QUERIES: &[&str] = &[
+    "query.judge-own-pins.json",
+    "query.policy.json",
+    "query.policy-garita-pins.json",
+];
+
 /// Goldens that the garita-cli tests write and compare, from the real command output.
 const WRITTEN_BY_THE_CLI: &[&str] = &[
     "run-report.doctor-not-run.json",
@@ -636,14 +692,23 @@ const WRITTEN_BY_THE_CLI: &[&str] = &[
 
 #[test]
 fn examples_match_what_the_types_serialize() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/contract/examples");
+    goldens("tests/contract/examples", cases(), WRITTEN_BY_THE_CLI);
+}
+
+#[test]
+fn draft_examples_match_what_the_types_serialize() {
+    goldens("tests/contract/drafts/examples", draft_cases(), QUERIES);
+}
+
+fn goldens(dir: &str, cases: Vec<(&'static str, serde_json::Value)>, others: &[&str]) {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(dir);
     // GARITA_UPDATE_GOLDEN=1 rewrites the goldens instead of comparing, so a contract change is reviewed as a diff.
     let update = std::env::var("GARITA_UPDATE_GOLDEN").is_ok_and(|v| v == "1");
     if update {
         fs::create_dir_all(&dir).unwrap();
     }
     let mut produced = BTreeSet::new();
-    for (name, value) in cases() {
+    for (name, value) in cases {
         let file = format!("{name}.json");
         let text = format!("{}\n", serde_json::to_string_pretty(&value).unwrap());
         let path = dir.join(&file);
@@ -659,7 +724,7 @@ fn examples_match_what_the_types_serialize() {
     let on_disk: BTreeSet<String> = fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .filter(|name| !WRITTEN_BY_THE_CLI.contains(&name.as_str()))
+        .filter(|name| !others.contains(&name.as_str()))
         .collect();
     if update {
         for stale in on_disk.difference(&produced) {
@@ -754,6 +819,81 @@ fn no_golden_error_or_garita_message_has_a_newline() {
         }
     }
     assert!(seen > 0);
+}
+
+fn drafts(dir: &str) -> Vec<(String, String)> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/contract/drafts")
+        .join(dir);
+    let mut found: Vec<(String, String)> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| {
+            let path = e.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, fs::read_to_string(&path).unwrap())
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn rfc_7_s3_every_valid_query_document_parses() {
+    let queries: Vec<(String, String)> = drafts("examples")
+        .into_iter()
+        .filter(|(name, _)| name.starts_with("query."))
+        .collect();
+    assert_eq!(queries.len(), QUERIES.len());
+    for (name, text) in queries {
+        let q = query::parse(&text).unwrap_or_else(|e| panic!("{name}: {}", e.message));
+        let judge = name.contains("judge");
+        assert_eq!(q.query == QueryKind::Judge, judge, "{name}");
+        assert!(
+            q.paths.iter().all(|p| p.content.is_some() == judge),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn rfc_7_s3_every_invalid_query_document_is_a_usage_error() {
+    let invalid = drafts("invalid");
+    assert!(!invalid.is_empty());
+    for (name, text) in invalid {
+        let e = query::parse(&text).expect_err(&name);
+        assert!(e.is(garita_core::report::ErrorKind::Usage), "{name}");
+    }
+}
+
+/// RFC-7 §2's reader rules a schema cannot hold, checked on every policy golden.
+#[test]
+fn rfc_7_s2_every_policy_report_reads_whole() {
+    for (name, value) in draft_cases() {
+        let report: Report = serde_json::from_value(value).unwrap();
+        let Some(policy) = &report.policy else {
+            assert_eq!(report.exit_code(), 2, "{name}");
+            assert!(!report.blocking, "{name}");
+            continue;
+        };
+        let blocks = policy.paths.iter().any(|p| p.kind != Kind::Allow);
+        assert_eq!(report.blocking, blocks, "{name}");
+        assert_eq!(report.exit_code(), u8::from(blocks), "{name}");
+        assert_eq!(
+            report.examined.get("paths"),
+            Some(&(policy.paths.len() as u64))
+        );
+        let mut seen = BTreeSet::new();
+        for p in &policy.paths {
+            assert!(seen.insert(&p.path), "{name}: {} twice", p.path);
+            match p.kind {
+                Kind::Ask => assert!(
+                    p.whom.as_ref().is_some_and(|w| !w.is_empty()) && policy.person.is_some(),
+                    "{name}"
+                ),
+                _ => assert!(p.whom.is_none(), "{name}"),
+            }
+        }
+    }
 }
 
 #[test]

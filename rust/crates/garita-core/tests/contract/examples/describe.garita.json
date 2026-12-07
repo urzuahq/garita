@@ -87,51 +87,57 @@
       "args": [
         {
           "kind": "option",
-          "means": "The repository's git dir, pinned at the session's first query in it.",
+          "means": "The repository's git dir, pinned at the session's first query in it; required unless the stdin document gives git_dir.",
           "name": "--git-dir",
           "repeatable": false,
-          "required": true,
+          "required": false,
           "type": "path"
         },
         {
           "kind": "option",
-          "means": "The work tree root, absolute, pinned with the git dir.",
+          "means": "The work tree root, absolute, pinned with the git dir; required unless the stdin document gives work_tree.",
           "name": "--work-tree",
           "repeatable": false,
-          "required": true,
+          "required": false,
           "type": "path"
         },
         {
           "kind": "option",
-          "means": "The work tree root's `<st_dev>:<st_ino>`; every path is refused when the root's differs.",
+          "means": "The work tree root's `<st_dev>:<st_ino>`; every path is refused when the root's differs. Required unless the stdin document gives root_id.",
           "name": "--root-id",
           "repeatable": false,
-          "required": true,
+          "required": false,
           "type": "string"
         },
         {
           "kind": "option",
-          "means": "The target branch's tip as a full commit id; a ref name is refused.",
+          "means": "The target branch's tip as a full commit id; a ref name is refused. With --path, in place of the stdin document.",
           "name": "--base",
           "repeatable": false,
-          "required": true,
+          "required": false,
           "type": "string"
         },
         {
           "kind": "option",
-          "means": "A repository-relative path to judge; give it once per path.",
+          "means": "A repository-relative path to judge, once per path. With --base, in place of the stdin document.",
           "name": "--path",
           "repeatable": true,
-          "required": true,
+          "required": false,
           "type": "path"
         }
       ],
       "metrics": [],
       "name": "policy",
       "profile": "run",
+      "queries": [
+        "policy"
+      ],
       "safe": true,
       "scopes": [],
-      "stdin": null
+      "stdin": {
+        "format": "json",
+        "means": "The agent-cli-kit RFC-7 query document, read when neither --base nor --path is given. garita answers query policy; judge is not-run. It also takes its own keys git_dir, work_tree and root_id, each given once, there or as a flag."
+      }
     },
     {
       "args": [],

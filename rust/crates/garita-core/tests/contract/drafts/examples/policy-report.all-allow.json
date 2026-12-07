@@ -1,0 +1,57 @@
+{
+  "blocking": false,
+  "checks": [],
+  "commit": null,
+  "examined": {
+    "paths": 2
+  },
+  "findings": [],
+  "next_action": null,
+  "next_action_argv": null,
+  "next_action_inputs": [],
+  "next_action_reason": null,
+  "policy": {
+    "base": "1b29de5ea3f04c7d9a6b2e8f5c1d0a7b3e9f4c62",
+    "merge_base": "9c1e4f2ab07d5e3c8f1a6b4d2e0c9f7a5b3d1e80",
+    "paths": [
+      {
+        "class": "routine",
+        "kind": "allow",
+        "matched_by": [
+          {
+            "class": "routine",
+            "folded": false,
+            "pattern": "docs/**"
+          }
+        ],
+        "needs_person": false,
+        "path": "docs/a.md",
+        "reason": "no-person-needed",
+        "source": "matched"
+      },
+      {
+        "class": "routine",
+        "kind": "allow",
+        "matched_by": [
+          {
+            "class": "routine",
+            "folded": false,
+            "pattern": "docs/**"
+          }
+        ],
+        "needs_person": false,
+        "path": "docs/b.md",
+        "reason": "no-person-needed",
+        "source": "matched"
+      }
+    ],
+    "person": "alice",
+    "schema": 1
+  },
+  "receipt": null,
+  "schema_version": 1,
+  "scope": null,
+  "status": "pass",
+  "tree": null,
+  "trigger": null
+}

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "query": "judge",
+  "base": "origin/main",
+  "person": "alice",
+  "paths": [
+    {
+      "path": "docs/adr/ADR-4-x.md",
+      "content": "LS0tClN0YXR1czogQWNjZXB0ZWQK"
+    }
+  ]
+}
