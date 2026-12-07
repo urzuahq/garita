@@ -732,3 +732,48 @@ fn policy_bench_100_paths_under_100ms() {
     );
     assert!(median < Duration::from_millis(100), "{median:?}");
 }
+
+/// `cargo test --release -p garita-io --test engine -- --ignored --nocapture policy_bench_stale`
+#[test]
+#[ignore = "a benchmark; run with --release"]
+fn policy_bench_stale_branch_5000_commits_behind_base() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let f = Fixture::new(POLICY);
+    let mut stream = String::from(
+        "commit refs/heads/main\ncommitter t <t@example.com> 1 +0000\ndata 2\nc0\nfrom refs/heads/main^0\n\n",
+    );
+    for i in 1..5000 {
+        let msg = format!("c{i}");
+        stream.push_str(&format!(
+            "commit refs/heads/main\ncommitter t <t@example.com> {} +0000\ndata {}\n{msg}\n\n",
+            i + 1,
+            msg.len()
+        ));
+    }
+    let mut import = Command::new("git")
+        .arg("-C")
+        .arg(f.root())
+        .args(["fast-import", "--quiet"])
+        .env("GIT_CEILING_DIRECTORIES", &f.base)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    import
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    assert!(import.wait().unwrap().success());
+    assert_eq!(f.git(&["rev-list", "--count", "feature..main"]), "5000");
+    let request = f.request(&["docs/a.md"]);
+    let start = Instant::now();
+    let report = engine::policy(&request);
+    let took = start.elapsed();
+    eprintln!("garita policy, merge base 5000 commits behind --base: {took:?}");
+    assert_eq!(report.status, RunStatus::Pass);
+    assert_eq!(answers(&report).len(), 1);
+    assert!(took < Duration::from_secs(1), "{took:?}");
+}

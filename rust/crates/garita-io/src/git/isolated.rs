@@ -2,9 +2,13 @@
 //! against a tree: no config, attribute file, exclude file, index or hook of the repository's
 //! is read, so nothing written into its `.git` can change what git reports, and no filter runs.
 
+use std::collections::HashSet;
 use std::fs;
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread;
 use std::time::Instant;
 
 use garita_core::ObjectId;
@@ -281,24 +285,35 @@ impl Objects {
     }
 
     /// Errs unless `target` is `from` or an ancestor of it through hash-checked commits, since
-    /// `git merge-base` walks parents it never hashes.
+    /// `git merge-base` walks parents it never hashes. One `cat-file` process serves the walk,
+    /// asked for a whole generation of commits at a time.
     fn reachable(
         &self,
         from: &ObjectId,
         target: &ObjectId,
         deadline: Instant,
     ) -> Result<(), GitError> {
-        let mut queue = std::collections::VecDeque::from([from.as_str().to_string()]);
-        let mut seen = std::collections::HashSet::new();
-        while let Some(oid) = queue.pop_front() {
-            if oid == target.as_str() {
+        let mut batch: Option<Batch> = None;
+        let mut seen = HashSet::from([from.as_str().to_string()]);
+        let mut frontier = vec![from.as_str().to_string()];
+        while !frontier.is_empty() {
+            if frontier.iter().any(|oid| oid == target.as_str()) {
                 return Ok(());
             }
-            if !seen.insert(oid.clone()) {
-                continue;
+            let session = match batch.as_mut() {
+                Some(session) => session,
+                None => batch.insert(Batch::start(self.command(), &self.format, deadline)?),
+            };
+            let bodies = session.objects(&frontier, "commit", deadline)?;
+            let mut next = Vec::new();
+            for (oid, body) in frontier.iter().zip(&bodies) {
+                for parent in object::commit_parents(oid, body)? {
+                    if seen.insert(parent.clone()) {
+                        next.push(parent);
+                    }
+                }
             }
-            let body = self.object(&oid, "commit", deadline)?;
-            queue.extend(object::commit_parents(&oid, &body)?);
+            frontier = next;
         }
         Err(unexpected(
             "merge-base",
@@ -370,21 +385,128 @@ impl Objects {
         let mut cmd = self.command();
         cmd.args(["cat-file", "--batch"]);
         let out = run_until_fed(cmd, deadline, &[0], format!("{oid}\n").into_bytes())?;
-        let (found, body) = object::parse_batch(oid, &out)?;
-        if found != kind {
-            return Err(unexpected(
-                "cat-file",
-                format!("{oid} is a {found}, not a {kind}"),
-            ));
+        checked(&self.format, oid, kind, &out)
+    }
+}
+
+/// The body in one `cat-file --batch` reply, which must name `oid`, be of `kind` and hash to `oid`.
+fn checked(format: &str, oid: &str, kind: &str, reply: &[u8]) -> Result<Vec<u8>, GitError> {
+    let (found, body) = object::parse_batch(oid, reply)?;
+    if found != kind {
+        return Err(unexpected(
+            "cat-file",
+            format!("{oid} is a {found}, not a {kind}"),
+        ));
+    }
+    let hashed = object::hash(format, &found, &body)?;
+    if hashed != oid {
+        return Err(unexpected(
+            "cat-file",
+            format!("{oid} holds an object whose hash is {hashed}"),
+        ));
+    }
+    Ok(body)
+}
+
+/// One `git cat-file --batch` process asked for many objects, its replies read as they come.
+struct Batch {
+    child: Child,
+    desc: String,
+    format: String,
+    requests: Option<Sender<Vec<u8>>>,
+    replies: Receiver<Vec<u8>>,
+}
+
+impl Batch {
+    fn start(mut cmd: Command, format: &str, deadline: Instant) -> Result<Self, GitError> {
+        cmd.args(["cat-file", "--batch"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let desc = super::describe(&cmd);
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        if Instant::now() >= deadline {
+            return Err(GitError::TimedOut(desc));
         }
-        let hashed = object::hash(&self.format, &found, &body)?;
-        if hashed != oid {
-            return Err(unexpected(
-                "cat-file",
-                format!("{oid} holds an object whose hash is {hashed}"),
-            ));
+        let mut child = cmd.spawn().map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => GitError::GitMissing,
+            _ => GitError::Spawn(e),
+        })?;
+        let (requests, queued) = mpsc::channel::<Vec<u8>>();
+        let (sent, replies) = mpsc::channel();
+        if let Some(mut stdin) = child.stdin.take() {
+            thread::spawn(move || {
+                for request in queued {
+                    if stdin.write_all(&request).is_err() {
+                        break;
+                    }
+                }
+            });
         }
-        Ok(body)
+        if let Some(stdout) = child.stdout.take() {
+            thread::spawn(move || {
+                let mut stream = BufReader::new(stdout);
+                while let Ok(Some(frame)) = object::read_frame(&mut stream) {
+                    if sent.send(frame).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        Ok(Self {
+            child,
+            desc,
+            format: format.to_string(),
+            requests: Some(requests),
+            replies,
+        })
+    }
+
+    /// The body of each of `oids`, in order, each of `kind` and hashing to its id.
+    fn objects(
+        &mut self,
+        oids: &[String],
+        kind: &str,
+        deadline: Instant,
+    ) -> Result<Vec<Vec<u8>>, GitError> {
+        let request: Vec<u8> = oids
+            .iter()
+            .flat_map(|oid| oid.bytes().chain([b'\n']))
+            .collect();
+        let sent = self.requests.as_ref().map(|tx| tx.send(request));
+        if !matches!(sent, Some(Ok(()))) {
+            return Err(self.ended());
+        }
+        let mut bodies = Vec::with_capacity(oids.len());
+        for oid in oids {
+            let wait = deadline.saturating_duration_since(Instant::now());
+            let reply = match self.replies.recv_timeout(wait) {
+                Ok(reply) => reply,
+                Err(RecvTimeoutError::Timeout) => {
+                    return Err(GitError::TimedOut(self.desc.clone()));
+                }
+                Err(RecvTimeoutError::Disconnected) => return Err(self.ended()),
+            };
+            bodies.push(checked(&self.format, oid, kind, &reply)?);
+        }
+        Ok(bodies)
+    }
+
+    fn ended(&self) -> GitError {
+        unexpected(
+            "cat-file --batch",
+            "the process ended before it answered every object".to_string(),
+        )
+    }
+}
+
+impl Drop for Batch {
+    fn drop(&mut self) {
+        self.requests = None;
+        crate::process::kill_group(self.child.id());
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
