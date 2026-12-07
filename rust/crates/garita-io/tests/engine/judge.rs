@@ -663,10 +663,10 @@ fn ascii_case_urzuas_configuration_in_another_case_is_refused() {
         Stub::new(|_| passes()),
     );
     assert_eq!(verdict(&report).kind, Kind::Refuse);
-    assert!(
-        rules(&report).contains(&("garita/urzua-config-writable", Some(".URZUA/config.yaml"))),
-        "{:?}",
-        rules(&report)
+    assert_eq!(
+        rules(&report),
+        [("garita/needs-person", Some(".URZUA/config.yaml"))],
+        "the folded policy protects it, so the policy refuses it before urzua's own rule"
     );
     let upper = CONFIG.replace("[\".urzua/**\"]", "[\".URZUA/**\"]");
     let f = Fixture::new(&upper);
