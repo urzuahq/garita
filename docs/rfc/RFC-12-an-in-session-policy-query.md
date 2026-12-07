@@ -35,20 +35,20 @@ A follow-up record, "Judging a proposed edit", extends this query to content and
 ## Amends
 
 - **RFC-3 §3, "Matching is deterministic".** Paths and patterns are matched exactly and after NFC
-  normalisation and Unicode case folding, and the two results combine per field (§3). Guarded: the
-  maintainer's to accept. **Pending as of 2026-12-02.**
+  normalisation and Unicode case folding, and the two results combine per field (§3). Amended
+  2026-12-07 (decision 1058).
 - **RFC-3 §3, a class's fields.** A class gains `session: refuse | ask`, `refuse` when omitted
   (§1).
 - **RFC-10 §2 and §3.** The reference function matches as §3 says, and the inputs gain an
-  upper-case letter, a precomposed and decomposed pair, and non-ASCII folds (§3). Guarded: the
-  maintainer's to accept. **Pending as of 2026-12-02.**
+  upper-case letter, and the glob tests gain a precomposed and decomposed pair and non-ASCII folds
+  (§3). Amended
+  2026-12-07 (decision 1058).
 - **RFC-1 §7, "Agent hook".** The surface gains a `PreToolUse` hook on the agent's file-writing
   tools that runs `garita policy` (§1).
 
-The maintainer has not yet accepted the two guarded amendments, to RFC-3 §3 and RFC-10 §2 and §3.
-Only the folding part of Phase 1 (§3), with its case and NFD fixtures, waits on that acceptance,
-and so does the folding bullet of MILE-9, the `garita policy` milestone. Until then the matcher
-stays exact; the rest of Phase 1 does not wait.
+The maintainer decided on 2026-12-02 (decision 1058) to amend RFC-3 §3 and RFC-10 §2 and §3 for
+case folding, and both are amended 2026-12-07. The folding part of Phase 1 (§3), with its case and
+NFD fixtures, and the folding bullet of MILE-9, the `garita policy` milestone, build on them.
 
 ## Motivation
 
@@ -244,8 +244,8 @@ full-case-folded.
 - **The two results combine per field,** as #92 combines two policies: the class the policy's order
   ranks higher, `needs_person` if either says so, the larger `approvals` and `requires`,
   `author_counts` only if both allow it, `refuse` over `ask`, and for `evidence` the intersection
-  of what both accept. RFC-3's two-policy combination should intersect `evidence` the same way, in
-  a follow-up amendment; the engine does not use per-class `evidence` yet. Taking the higher class
+  of what both accept. RFC-3's two-policy combination intersects `evidence` the same way (amended
+  2026-12-07); the engine does not use per-class `evidence` yet. Taking the higher class
   alone is not enough: classes are ordered by their place in the list, not by `approvals`, so in
   `[core {approvals: 1}, bulk {approvals: 0}]` the higher class needs no person. Per field, the
   result never asks for less than the exact match does. Folding alone could: a path that matched
@@ -338,8 +338,7 @@ that blocks no phase has no phase building on its default.
    leaves the repository. Default: it does. Blocks: no phase of this record builds it; it changes
    `garita risk`.
 3. **Full or simple case folding.** Full folding (`ß` to `ss`) matches more than simple folding and
-   no filesystem folds the same way. Default: full, which matches more. Blocks: Phase 1 (§3), which
-   waits on the guarded amendments too.
+   no filesystem folds the same way. Default: full, which matches more. Blocks: Phase 1 (§3).
 4. **A target that moves.** The tip is pinned at a repository's first query, and the target
    branch may move during a long session. Whether the harness re-reads it. Default: the pin holds
    for the session; a policy tightened since is enforced in CI, which reads the tip at its own
