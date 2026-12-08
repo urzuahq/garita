@@ -378,3 +378,20 @@ fn an_actors_file_in_the_work_tree_spelled_in_another_case_is_refused() {
     refused_as_usage(&out);
     assert!(calls(&repo, "urzua").is_empty());
 }
+
+#[test]
+fn a_hard_linked_actors_file_is_refused() {
+    let repo = Repo::new();
+    feature(&repo, "");
+    takes_actors(&repo, "urzua");
+    let actors = actors_file(&repo);
+    fs::hard_link(&actors, repo.base().join("linked.json")).unwrap();
+    let mut request = repo.request(Trigger::Push);
+    request.base = Some("main".into());
+    request.actors = Some(actors);
+    let out = repo.run_request(&request);
+    assert_eq!(out.report.status, RunStatus::NotRun, "{:#?}", out.report);
+    let error = out.report.error.as_deref().unwrap();
+    assert!(error.contains("other hard links"), "{error}");
+    assert!(calls(&repo, "urzua").is_empty());
+}

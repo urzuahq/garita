@@ -163,7 +163,7 @@ pub fn actors_file(dir: &Path, root: &Path, given: &Path) -> Result<String, RunE
     let (resolved, links) = resolve(&start).map_err(unreadable)?;
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     // On macOS canonicalize returns the volume's stored spelling, so another case or
-    // normalization of the root compares equal; `same_directory` covers every other alias.
+    // normalization of the root compares equal; `directory_id` covers every other alias on unix.
     let on_disk = |p: &PathBuf| match (p.parent().map(std::fs::canonicalize), p.file_name()) {
         (Some(Ok(parent)), Some(name)) => parent.join(name),
         _ => p.clone(),
@@ -175,41 +175,61 @@ pub fn actors_file(dir: &Path, root: &Path, given: &Path) -> Result<String, RunE
         .chain(std::fs::canonicalize(&resolved).ok())
         .collect();
     let inside = spellings.iter().find_map(|p| p.strip_prefix(&root).ok());
-    let inside = inside.map(|p| p.display().to_string()).or_else(|| {
-        let dirs = links
+    let inside = inside.map(Path::to_path_buf).or_else(|| {
+        let root = directory_id(&root)?;
+        links
             .iter()
-            .filter_map(|l| l.parent())
-            .chain(std::iter::once(resolved.as_path()));
-        dirs.flat_map(Path::ancestors)
-            .any(|a| same_directory(a, &root))
-            .then(|| shown.to_string())
+            .filter_map(|l| l.parent().map(|d| (d, l.as_path())))
+            .chain(std::iter::once((resolved.as_path(), resolved.as_path())))
+            .find_map(|(dir, p)| {
+                dir.ancestors()
+                    .find(|a| directory_id(a) == Some(root))
+                    .and_then(|a| p.strip_prefix(a).ok().map(Path::to_path_buf))
+            })
     });
+    let inside = inside.map(|p| p.display().to_string());
     if let Some(inside) = inside {
         return Err(RunError::usage(format!(
             "the --actors file `{inside}` lies inside the work tree, where a change under review \
              could have committed it; write it outside the repository"
         )));
     }
-    if !std::fs::metadata(&resolved).map_err(unreadable)?.is_file() {
+    let metadata = std::fs::metadata(&resolved).map_err(unreadable)?;
+    if !metadata.is_file() {
         return Err(RunError::usage(format!(
             "the --actors file `{shown}` is not a regular file"
+        )));
+    }
+    if hard_linked(&metadata) {
+        return Err(RunError::usage(format!(
+            "the --actors file `{shown}` has other hard links, which could reach a file in the \
+             work tree; write a fresh file"
         )));
     }
     Ok(resolved.to_string_lossy().into_owned())
 }
 
-/// Whether `a` is the directory `b` by identity, whatever spelling, case or mount reached it.
+/// A directory's identity, the same whatever spelling, case or mount reached it.
 #[cfg(unix)]
-fn same_directory(a: &Path, b: &Path) -> bool {
+fn directory_id(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
-    match (std::fs::metadata(a), std::fs::metadata(b)) {
-        (Ok(a), Ok(b)) => a.is_dir() && a.dev() == b.dev() && a.ino() == b.ino(),
-        _ => false,
-    }
+    let m = std::fs::metadata(path).ok()?;
+    m.is_dir().then(|| (m.dev(), m.ino()))
 }
 
 #[cfg(not(unix))]
-fn same_directory(_: &Path, _: &Path) -> bool {
+fn directory_id(_: &Path) -> Option<(u64, u64)> {
+    None
+}
+
+#[cfg(unix)]
+fn hard_linked(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    metadata.nlink() > 1
+}
+
+#[cfg(not(unix))]
+fn hard_linked(_: &std::fs::Metadata) -> bool {
     false
 }
 
@@ -384,4 +404,19 @@ fn within(cwd: &str, files: &[String]) -> (Vec<String>, usize) {
 /// The directory a check runs in.
 pub fn check_dir(root: &Path, check: &Check) -> PathBuf {
     root.join(check.cwd.as_deref().unwrap_or_default())
+}
+
+#[cfg(all(test, unix))]
+mod identity_tests {
+    use super::directory_id;
+    use std::path::Path;
+
+    #[test]
+    fn a_directory_has_one_identity_whatever_spelling_reaches_it() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(directory_id(dir).is_some());
+        assert_eq!(directory_id(dir), directory_id(&dir.join("src/..")));
+        assert_ne!(directory_id(dir), directory_id(&dir.join("src")));
+        assert_eq!(directory_id(&dir.join("Cargo.toml")), None);
+    }
 }
