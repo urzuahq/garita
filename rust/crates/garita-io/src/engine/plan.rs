@@ -169,11 +169,15 @@ fn try_plan<'a>(
         required,
         turbo,
         env,
-        root: std::fs::canonicalize(root)
-            .unwrap_or_else(|_| root.to_path_buf())
-            .to_string_lossy()
-            .into_owned(),
+        root: tool_root(root),
     }))
+}
+
+/// `root` with symlinks resolved, and without the `\\?\` prefix Windows adds to a canonical path.
+fn tool_root(root: &Path) -> String {
+    let path = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let path = path.to_string_lossy();
+    path.strip_prefix(r"\\?\").unwrap_or(&path).to_string()
 }
 
 /// The files in `scope` that `check`'s globs select and its excludes leave.

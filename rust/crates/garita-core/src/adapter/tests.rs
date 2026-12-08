@@ -916,3 +916,127 @@ fn cargo_without_json_is_a_crash_and_a_failure_without_findings_blocks() {
         Some("cargo/failed")
     );
 }
+
+fn cargo_messages(stdout: &str) -> Vec<String> {
+    let parsed = cargo_at(stdout, "", "/r", 101);
+    parsed.findings.into_iter().map(|f| f.message).collect()
+}
+
+#[test]
+fn cargo_quiet_test_output_keeps_the_failed_names_and_details() {
+    let stdout = "\
+running 3 tests\n\
+.F.\n\
+failures:\n\
+\n\
+---- b stdout ----\n\
+thread 'b' panicked at src/lib.rs:2:5:\n\
+bad\n\
+\n\
+failures:\n\
+\x20\x20\x20\x20b\n\
+\x20\x20\x20\x20c\n\
+\n\
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+    assert_eq!(
+        cargo_messages(stdout),
+        ["test `b` failed: bad", "test `c` failed"]
+    );
+    let parsed = cargo_at(stdout, "", "/r", 101);
+    assert_eq!(parsed.examined.get(TESTS), Some(&3));
+}
+
+#[test]
+fn cargo_counts_failures_a_result_line_reports_but_the_output_did_not_name() {
+    let stdout = "\
+test a ... FAILED\n\
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out\n\
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    let messages = cargo_messages(stdout);
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert_eq!(messages[0], "test `a` failed");
+    assert!(
+        messages[1].starts_with("2 more failed test(s)"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[2].starts_with("1 more failed test(s)"),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn cargo_status_lines_count_inside_a_section_a_test_printed() {
+    let stdout = "\
+running 3 tests\n\
+---- fake stdout ----\n\
+test y ... FAILED\n\
+test z ... FAILED\n\
+failures:\n\
+\x20\x20\x20\x20y\n\
+\x20\x20\x20\x20z\n\
+\n\
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    let messages = cargo_messages(stdout);
+    for name in ["y", "z"] {
+        assert!(
+            messages.contains(&format!("test `{name}` failed")),
+            "{messages:?}"
+        );
+    }
+    assert_eq!(messages.len(), 3, "{messages:?}");
+}
+
+#[test]
+fn cargo_a_fake_result_line_in_a_tests_output_changes_nothing() {
+    let stdout = "\
+running 1 test\n\
+test a ... FAILED\n\
+\n\
+failures:\n\
+\n\
+---- a stdout ----\n\
+test result: ok. 999 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n\
+thread 'a' panicked at src/lib.rs:1:1:\n\
+boom\n\
+\n\
+failures:\n\
+\x20\x20\x20\x20a\n\
+\n\
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    assert_eq!(cargo_messages(stdout), ["test `a` failed: boom"]);
+    let parsed = cargo_at(stdout, "", "/r", 101);
+    assert_eq!(parsed.examined.get(TESTS), Some(&1));
+}
+
+#[test]
+fn cargo_a_fake_diagnostic_from_a_test_adds_a_finding_and_hides_nothing() {
+    let fake = cargo_message("/r/Cargo.toml", "warning", Some("dead_code"), "src/lib.rs");
+    let stdout = format!(
+        "\
+test a ... FAILED\n\
+\n\
+failures:\n\
+\n\
+---- a stdout ----\n\
+{fake}\n\
+thread 'a' panicked at src/lib.rs:1:1:\n\
+boom\n\
+\n\
+failures:\n\
+\x20\x20\x20\x20a\n\
+\n\
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n"
+    );
+    let parsed = cargo_at(&stdout, "", "/r", 101);
+    let rules: Vec<_> = parsed.findings.iter().map(|f| f.rule.as_str()).collect();
+    assert_eq!(rules, ["rustc/dead_code", "cargo/test-failed"]);
+    assert_eq!(parsed.findings[1].message, "test `a` failed: boom");
+}
+
+#[test]
+fn cargo_finds_packages_from_older_package_ids() {
+    let stdout = r#"{"reason":"compiler-artifact","package_id":"app 0.1.0 (path+file:///r/app)"}"#;
+    let parsed = cargo_at(stdout, "", "/r", 0);
+    assert_eq!(parsed.examined.get(PACKAGES), Some(&1));
+}

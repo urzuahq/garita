@@ -14,19 +14,23 @@ fn insert(argv: &mut Vec<String>, flags: &[&str]) {
     }
 }
 
-/// The value of an option given as `--name=value` or `--name value` among `args`, up to any `--`.
-fn option_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+/// Every value of an option given as `--name=value` or `--name value` among `args`, up to any `--`.
+fn option_values<'a>(args: &'a [String], name: &str) -> Vec<&'a str> {
     let prefix = format!("{name}=");
+    let mut values = Vec::new();
     let mut args = args.iter().take_while(|a| *a != "--");
     while let Some(arg) = args.next() {
         if let Some(value) = arg.strip_prefix(&prefix) {
-            return Some(value);
-        }
-        if arg == name {
-            return Some(args.next().map_or("", String::as_str));
+            values.push(value);
+        } else if arg == name {
+            values.push(args.next().map_or("", String::as_str));
         }
     }
-    None
+    values
+}
+
+fn option_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    option_values(args, name).into_iter().next()
 }
 
 /// oxlint's output format, given as `--format` or `-f`.
@@ -38,11 +42,15 @@ fn has_flag(argv: &[String], name: &str) -> bool {
     option_value(argv.get(1..).unwrap_or_default(), name).is_some()
 }
 
-/// A `--message-format` that prints diagnostics as JSON. `json-render-diagnostics` does not:
-/// cargo renders them as text on stderr instead.
-fn cargo_json(format: &str) -> bool {
-    let items: Vec<&str> = format.split(',').map(str::trim).collect();
-    items.iter().any(|i| i.starts_with("json")) && !items.contains(&"json-render-diagnostics")
+/// Whether the `--message-format` values, which cargo combines, print diagnostics as JSON.
+/// `json-render-diagnostics` does not: cargo renders them as text on stderr instead.
+fn cargo_json(formats: &[&str]) -> bool {
+    let items: Vec<&str> = formats
+        .iter()
+        .flat_map(|f| f.split(','))
+        .map(str::trim)
+        .collect();
+    items.iter().all(|i| i.starts_with("json")) && !items.contains(&"json-render-diagnostics")
 }
 
 impl Adapter {
@@ -74,14 +82,14 @@ impl Adapter {
                 insert(argv, &["--pretty", "false"]);
             }
             Adapter::Cargo => {
-                match option_value(argv.get(1..).unwrap_or_default(), "--message-format") {
-                    None => insert(argv, &["--message-format=json"]),
-                    Some(format) if cargo_json(format) => {}
-                    Some(other) => {
-                        return Err(format!(
-                            "the cargo parser reads `--message-format=json`, but the command passes `--message-format {other}`"
-                        ));
-                    }
+                let formats = option_values(argv.get(1..).unwrap_or_default(), "--message-format");
+                if formats.is_empty() {
+                    insert(argv, &["--message-format=json"]);
+                } else if !cargo_json(&formats) {
+                    return Err(format!(
+                        "the cargo parser reads `--message-format=json`, but the command passes `--message-format {}`",
+                        formats.join(" --message-format ")
+                    ));
                 }
             }
             Adapter::Tsc | Adapter::Oxfmt | Adapter::ExitCode => {}
@@ -213,6 +221,65 @@ mod tests {
             let err = completed(Adapter::Cargo, &words, false).unwrap_err();
             assert!(err.contains(format), "{err}");
         }
+        for words in [
+            &[
+                "cargo",
+                "check",
+                "--message-format",
+                "json",
+                "--message-format",
+                "json-render-diagnostics",
+            ][..],
+            &[
+                "cargo",
+                "check",
+                "--message-format=json",
+                "--message-format=short",
+            ],
+            &[
+                "cargo",
+                "check",
+                "--message-format",
+                "json",
+                "--message-format=json,json-render-diagnostics",
+            ],
+        ] {
+            let err = completed(Adapter::Cargo, words, false).unwrap_err();
+            assert!(err.contains("--message-format"), "{err}");
+        }
+        assert_eq!(
+            completed(
+                Adapter::Cargo,
+                &[
+                    "cargo",
+                    "check",
+                    "--message-format=json",
+                    "--message-format=json-diagnostic-short"
+                ],
+                false
+            ),
+            Ok(argv(&[
+                "cargo",
+                "check",
+                "--message-format=json",
+                "--message-format=json-diagnostic-short"
+            ]))
+        );
+        assert_eq!(
+            completed(
+                Adapter::Cargo,
+                &["cargo", "test", "--", "--message-format", "short"],
+                false
+            ),
+            Ok(argv(&[
+                "cargo",
+                "test",
+                "--message-format=json",
+                "--",
+                "--message-format",
+                "short"
+            ]))
+        );
         assert_eq!(
             completed(Adapter::Cargo, &["turbo", "run", "clippy"], true),
             Ok(argv(&["turbo", "run", "clippy"]))

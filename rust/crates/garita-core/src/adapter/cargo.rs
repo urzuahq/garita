@@ -60,20 +60,12 @@ pub fn parse(output: &ToolOutput<'_>, context: &ParseContext<'_>) -> Parsed {
     let mut findings = read.diagnostics;
     findings.extend(read.failed.iter().map(|name| {
         let detail = read.details.get(name).filter(|d| !d.is_empty());
-        let message = match detail {
+        test_failed(match detail {
             Some(detail) => format!("test `{name}` failed: {detail}"),
             None => format!("test `{name}` failed"),
-        };
-        ToolFinding {
-            severity: Severity::Error,
-            rule: TEST_FAILED.to_string(),
-            file: None,
-            line: None,
-            column: None,
-            message,
-            fix: None,
-        }
+        })
     }));
+    findings.extend(read.unnamed);
     let mut examined = Examined::new();
     if read.messages > 0 {
         let packages = u64::try_from(read.packages.len()).unwrap_or(u64::MAX);
@@ -108,6 +100,18 @@ pub fn parse(output: &ToolOutput<'_>, context: &ParseContext<'_>) -> Parsed {
     }
 }
 
+fn test_failed(message: String) -> ToolFinding {
+    ToolFinding {
+        severity: Severity::Error,
+        rule: TEST_FAILED.to_string(),
+        file: None,
+        line: None,
+        column: None,
+        message,
+        fix: None,
+    }
+}
+
 type Key = (
     Severity,
     String,
@@ -126,8 +130,14 @@ struct Read {
     messages: usize,
     tests: Option<u64>,
     failed: Vec<String>,
+    /// The failed tests named so far in the current test binary, which a `test result:` line
+    /// closes.
+    named: BTreeSet<String>,
+    unnamed: Vec<ToolFinding>,
     details: BTreeMap<String, String>,
     section: Option<(String, Vec<String>)>,
+    /// Inside a `failures:` block, whose indented lines name failed tests.
+    listing: bool,
 }
 
 impl Read {
@@ -139,28 +149,54 @@ impl Read {
                 return;
             }
         }
+        // A test's own output can add findings but must never hide a real failure.
+        if let Some(name) = line
+            .strip_prefix("test ")
+            .and_then(|l| l.strip_suffix(" ... FAILED"))
+        {
+            self.name(name);
+            return;
+        }
         if let Some(name) = line
             .strip_prefix("---- ")
             .and_then(|l| l.strip_suffix(" stdout ----"))
         {
             self.close_section();
+            self.listing = false;
+            self.name(name);
             self.section = Some((name.to_string(), Vec::new()));
             return;
         }
-        if line == "failures:" || line.starts_with("test result: ") {
+        let closing = self.section.is_none() || self.listing;
+        if line == "failures:" {
+            self.listing = true;
+        } else if self.listing {
+            match line.strip_prefix("    ") {
+                Some(name) if !name.trim().is_empty() => self.name(name.trim_end()),
+                _ if line.trim().is_empty() => {}
+                _ => self.listing = false,
+            }
+        }
+        if let Some((ran, failed)) = result_count(line).filter(|_| closing) {
             self.close_section();
-        }
-        if let Some((_, lines)) = &mut self.section {
-            lines.push(line.to_string());
-            return;
-        }
-        if let Some(name) = line
-            .strip_prefix("test ")
-            .and_then(|l| l.strip_suffix(" ... FAILED"))
-        {
-            self.failed.push(name.to_string());
-        } else if let Some(ran) = result_count(line) {
+            self.listing = false;
             self.tests = Some(self.tests.unwrap_or(0).saturating_add(ran));
+            let named = u64::try_from(self.named.len()).unwrap_or(u64::MAX);
+            if failed > named {
+                let more = failed - named;
+                self.unnamed.push(test_failed(format!(
+                    "{more} more failed test(s) in a test binary were not named in cargo's output"
+                )));
+            }
+            self.named.clear();
+        } else if let Some((_, lines)) = &mut self.section {
+            lines.push(line.to_string());
+        }
+    }
+
+    fn name(&mut self, name: &str) {
+        if self.named.insert(name.to_string()) {
+            self.failed.push(name.to_string());
         }
     }
 
@@ -168,7 +204,7 @@ impl Read {
         self.messages += 1;
         if let Some(id) = message
             .package_id
-            .filter(|id| id.starts_with("path+file://"))
+            .filter(|id| id.starts_with("path+file://") || id.contains("(path+file://"))
         {
             self.packages.insert(id);
         }
@@ -238,19 +274,25 @@ fn panic_detail(lines: &[String]) -> String {
     clip(detail.join("\n").trim()).to_string()
 }
 
-/// `test result: ok. 3 passed; 1 failed; ...` gives the tests that ran: passed and failed.
-fn result_count(line: &str) -> Option<u64> {
+/// `test result: ok. 3 passed; 1 failed; ...` gives the tests that ran, passed and failed, and
+/// how many failed.
+fn result_count(line: &str) -> Option<(u64, u64)> {
     let rest = line.strip_prefix("test result: ")?;
     let (_, counts) = rest.split_once(". ")?;
-    let mut ran = 0u64;
+    let (mut ran, mut failures) = (0u64, 0u64);
     for part in counts.split(';') {
         let mut words = part.split_whitespace();
         let n = words.next().and_then(|w| w.parse::<u64>().ok());
-        if let (Some(n), Some("passed" | "failed")) = (n, words.next()) {
-            ran = ran.saturating_add(n);
+        match (n, words.next()) {
+            (Some(n), Some("passed")) => ran = ran.saturating_add(n),
+            (Some(n), Some("failed")) => {
+                ran = ran.saturating_add(n);
+                failures = n;
+            }
+            _ => {}
         }
     }
-    Some(ran)
+    Some((ran, failures))
 }
 
 /// `clippy::needless_return` stays as it is; a compiler code becomes `rustc/E0308`.
@@ -303,7 +345,8 @@ fn locate(file: &str, manifest: Option<&str>, context: &ParseContext<'_>) -> Str
 }
 
 /// The farthest ancestor of `package` whose path down to `package` begins `file`, else
-/// `package` itself.
+/// `package` itself. A package-root crate whose file path starts with its own directory's name
+/// is ambiguous, and the ancestor wins.
 fn rustc_dir<'a>(package: &'a str, file: &str) -> &'a str {
     let mut at = 0;
     while let Some(slash) = package.get(at..).and_then(|rest| rest.find('/')) {
