@@ -16,23 +16,28 @@ decision-model checks garita can run, such as whether an agent's turn is really 
 
 ## Status
 
-In development: RFC-1 to RFC-4 are accepted. Releases are on the
-[releases page](https://github.com/urzuahq/garita/releases), for Linux x86_64 and macOS on Apple
-Silicon.
+In development. RFC-1 to RFC-4 and RFC-6 to RFC-10 are Accepted. RFC-11, RFC-12 and RFC-13 are
+Drafts, though Phase 1 of RFC-12 (`garita policy`) and of RFC-13 (`garita judge`) shipped in 0.4.0.
+Releases are on the [releases page](https://github.com/urzuahq/garita/releases), for Linux x86_64
+and macOS on Apple Silicon.
 
 - `garita run` works: it reads `.garita/config.yaml`, resolves the scope from git, runs the checks
   with no shell, applies budgets, writes a receipt and prints one JSON verdict. It exits 0 when
   nothing blocks, 1 when something does, and 2 when it could not run.
 - Built-in adapters read oxlint, oxfmt and tsc output, and any other command through its exit code.
   A task run through turbo is read from turbo's own run summary.
+- A check declared `native: <tool>` runs a tool that speaks agent-cli-kit's contract: garita reads
+  the tool's `describe`, checks its contract version, runs its gate command and reads its report
+  unchanged (RFC-2 §6). urzua is the first native tool.
 - `garita hooks install` writes the `pre-commit` and `pre-push` hooks into the directory git uses,
   and does not overwrite a hook it did not write unless you pass `--replace`. `garita doctor` says whether the gate will run on
   this machine.
 - A `risk` section in the config names the repository's own risk classes and the paths each covers.
   `garita run` matches the change against the policies on its merge base and on the tip of the base
   ref, and reports the stricter class, who must approve it, and whether the checks it requires
-  passed. The tip is the `--base` ref as given, or else the first base candidate found, so in CI
-  pass the pull request's target branch as `--base`. `garita risk [--base <ref>]` prints the class
+  passed. Each path is matched exactly and with case and Unicode normalisation folded, and the
+  stricter result holds. The tip is the `--base` ref as given, or else the first base candidate
+  found, so in CI pass the pull request's target branch as `--base`. `garita risk [--base <ref>]` prints the class
   alone: it runs no check and writes nothing.
 - `garita run --base <ref> --actors <file>` passes `--actors=<absolute path>` to each native
   check whose gate command takes `--actors`, such as urzua's, so a check can see the pull
@@ -65,6 +70,15 @@ curl -fsSL --proto '=https' --tlsv1.2 -o garita-install.sh "https://raw.githubus
 [`docs/reference/install.md`](docs/reference/install.md) has the other ways to install, what the
 script verifies, and how to build from source.
 
+## What a run can trust
+
+`garita run` takes its checks from the work tree's `.garita/config.yaml`, except that a check the
+target branch's policy requires runs with the target branch's definition. So a change can add a
+check, or code, that runs beside a native check and alters what that check reads: the records, the
+`--actors` file, or the tool binary the check names. Judge a security-relevant verdict, such as
+urzua's records and decider gate, in a CI job that runs no code from the change. garita's own CI
+does: its `records` job in `.github/workflows/ci.yml` runs urzua's gate action on its own.
+
 ## Design
 
 - [RFC-1](docs/rfc/RFC-1-garita-a-machine-native-gate-for-agent-authored-change.md): the gate, its
@@ -73,6 +87,17 @@ script verifies, and how to build from source.
 - [RFC-3](docs/rfc/RFC-3-systems-and-risk-classes.md): systems and risk classes; matching and
   reporting a class works, and the systems above 0 are a later phase.
 - [RFC-4](docs/rfc/RFC-4-ci-and-releases.md): CI, changesets and releases.
+- [RFC-6](docs/rfc/RFC-6-stages.md): stages.
+- [RFC-7](docs/rfc/RFC-7-a-check-that-refuses-weakened-tests.md): a check that refuses weakened
+  tests.
+- [RFC-8](docs/rfc/RFC-8-a-regenerate-and-diff-check.md): a regenerate-and-diff check.
+- [RFC-9](docs/rfc/RFC-9-protected-by-default-specs-locks-and-test-infrastructure.md): specs, locks
+  and test infrastructure protected by default.
+- [RFC-10](docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md): a bounded
+  model-checking pilot on garita-core.
+- [RFC-11](docs/rfc/RFC-11-approvals-belong-to-the-forge.md) (Draft): approvals belong to the forge.
+- [RFC-12](docs/rfc/RFC-12-an-in-session-policy-query.md) (Draft): an in-session policy query.
+- [RFC-13](docs/rfc/RFC-13-judging-a-proposed-edit.md) (Draft): judging a proposed edit.
 
 garita's output follows the contract in
 [agent-cli-kit](https://github.com/urzuahq/agent-cli-kit).
