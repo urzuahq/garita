@@ -518,7 +518,7 @@ fn a_test_weakening_check_with_no_merge_base_is_not_run() {
     repo.config(&config(&repo, "", &WEAKENING.replace("[push]", "[ci]")));
     repo.write("tests/a.rs", "#[test]\nfn adds() {}\n");
     repo.commit_all("base");
-    let out = repo.run_at(Trigger::Ci);
+    let out = repo.run_without_merge_base();
     assert_eq!(check(&out.report, "weakening").status, CheckStatus::NotRun);
     assert_eq!(out.exit_code(), 2);
 }

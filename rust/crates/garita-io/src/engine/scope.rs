@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use garita_core::ObjectId;
 use garita_core::adapter::rebase;
 use garita_core::config::Config;
-use garita_core::report::{Finding, RunError, Scope, ScopeKind, Severity};
+use garita_core::report::{Finding, RunError, Scope, ScopeKind, Severity, Trigger};
 
 use super::Request;
 use super::finding::{run_file_finding, run_finding};
@@ -16,6 +16,35 @@ const BASE_CANDIDATES: [&str; 5] = [
     "main",
     "master",
 ];
+
+/// The base refs a run may fall back on when no `--base` is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fallback {
+    Any,
+    /// Remote-tracking refs only, which the checkout fetched rather than whatever local branch the
+    /// job left behind.
+    Remote,
+}
+
+impl Fallback {
+    pub fn at(trigger: Trigger) -> Self {
+        if trigger == Trigger::Ci {
+            Self::Remote
+        } else {
+            Self::Any
+        }
+    }
+
+    fn candidates(self) -> impl Iterator<Item = &'static str> {
+        BASE_CANDIDATES
+            .into_iter()
+            .filter(move |c| self == Self::Any || is_remote(c))
+    }
+}
+
+fn is_remote(candidate: &str) -> bool {
+    candidate.contains('/')
+}
 
 /// The files a run covers, after any widening.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,8 +90,13 @@ pub fn resolve(root: &Path, config: &Config, request: &Request) -> Result<Resolv
             removed: Vec::new(),
             findings: Vec::new(),
         },
-        None => from_git(root, kind, request.base.as_deref())
-            .map_err(|e| scope_error(RunError::environment)(e.to_string()))?,
+        None => from_git(
+            root,
+            kind,
+            request.base.as_deref(),
+            Fallback::at(request.trigger),
+        )
+        .map_err(|e| scope_error(RunError::environment)(e.to_string()))?,
     };
     if resolved.kind == ScopeKind::Staged && !resolved.explicit {
         let partly = git::partly_staged(root)
@@ -94,7 +128,12 @@ fn explicit_files(files: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-fn from_git(root: &Path, kind: ScopeKind, base: Option<&str>) -> Result<Resolved, GitError> {
+fn from_git(
+    root: &Path,
+    kind: ScopeKind,
+    base: Option<&str>,
+    fallback: Fallback,
+) -> Result<Resolved, GitError> {
     let resolved = |kind, files: Vec<PathBuf>, base| {
         let (present, removed) = existing(root, files);
         Resolved {
@@ -118,7 +157,7 @@ fn from_git(root: &Path, kind: ScopeKind, base: Option<&str>) -> Result<Resolved
             Ok(r)
         }
         ScopeKind::All => Ok(resolved(kind, git::all_files(root)?, None)),
-        ScopeKind::Changed | ScopeKind::Affected => match changed(root, base)? {
+        ScopeKind::Changed | ScopeKind::Affected => match changed(root, base, fallback)? {
             Ok((files, deleted, base, note)) => {
                 let mut r = resolved(kind, files, Some(base));
                 r.removed.extend(
@@ -147,10 +186,14 @@ type Changed = (Vec<PathBuf>, Vec<PathBuf>, String, Option<Finding>);
 
 /// The changed and deleted files, the base they were measured against and any note about it, or why
 /// there are none.
-fn changed(root: &Path, base: Option<&str>) -> Result<Result<Changed, String>, GitError> {
+fn changed(
+    root: &Path,
+    base: Option<&str>,
+    fallback: Fallback,
+) -> Result<Result<Changed, String>, GitError> {
     let BaseRef {
         name, merge_base, ..
-    } = match merge_base(root, base)? {
+    } = match merge_base(root, base, fallback)? {
         Ok(found) => found,
         Err(why) => return Ok(Err(why)),
     };
@@ -172,27 +215,31 @@ pub(crate) struct BaseRef {
     pub name: String,
     pub tip: ObjectId,
     pub merge_base: ObjectId,
+    /// A local branch was fallen back on, with no `--base` given.
+    pub local: bool,
 }
 
 impl BaseRef {
-    fn new(name: &str, (tip, merge_base): (ObjectId, ObjectId)) -> Self {
+    fn new(name: &str, (tip, merge_base): (ObjectId, ObjectId), local: bool) -> Self {
         Self {
             name: name.to_string(),
             tip,
             merge_base,
+            local,
         }
     }
 }
 
 /// The base ref the `changed` scope measures against and its merge base with HEAD, or why
-/// there is none: `base` when given, else the first usable candidate.
+/// there is none: `base` when given, else the first usable candidate `fallback` allows.
 pub(crate) fn merge_base(
     root: &Path,
     base: Option<&str>,
+    fallback: Fallback,
 ) -> Result<Result<BaseRef, String>, GitError> {
     if let Some(base) = base {
         return match git::tip_and_merge_base(root, base) {
-            Ok(found) => Ok(Ok(BaseRef::new(base, found))),
+            Ok(found) => Ok(Ok(BaseRef::new(base, found, false))),
             Err(
                 e @ (GitError::RefNotFound(_) | GitError::Shallow(_) | GitError::NoMergeBase(_)),
             ) => Ok(Err(e.to_string())),
@@ -201,14 +248,14 @@ pub(crate) fn merge_base(
     }
     let current = git::current_branch(root)?;
     let mut passed_over = Vec::new();
-    for candidate in BASE_CANDIDATES {
-        let local = !candidate.contains('/');
+    for candidate in fallback.candidates() {
+        let local = !is_remote(candidate);
         if local && (current.as_deref() == Some(candidate) || equals_head(root, candidate)?) {
             passed_over.push(candidate);
             continue;
         }
         match git::tip_and_merge_base(root, candidate) {
-            Ok(found) => return Ok(Ok(BaseRef::new(candidate, found))),
+            Ok(found) => return Ok(Ok(BaseRef::new(candidate, found, local))),
             Err(GitError::RefNotFound(_)) => {}
             Err(e @ (GitError::Shallow(_) | GitError::NoMergeBase(_))) => {
                 return Ok(Err(e.to_string()));
@@ -224,15 +271,45 @@ pub(crate) fn merge_base(
             passed_over.join(", ")
         )
     };
+    let tried: Vec<&str> = fallback.candidates().collect();
     Ok(Err(format!(
         "no base ref was found; tried {}{skipped}; pass --base",
-        BASE_CANDIDATES.join(", ")
+        tried.join(", ")
     )))
 }
 
-/// Why no base ref can be found for the `changed` and `affected` scopes, when none can.
+/// Why no base ref can be found for the `changed` and `affected` scopes at the commit and push
+/// triggers, when none can.
 pub(crate) fn base_unresolved(root: &Path) -> Result<Option<String>, GitError> {
-    Ok(merge_base(root, None)?.err())
+    Ok(merge_base(root, None, Fallback::Any)?.err())
+}
+
+/// Why a `ci` run with no `--base` cannot go on, when it cannot: the repository has a commit but
+/// no remote-tracking candidate names one, and a local branch is whatever the job left behind.
+pub(crate) fn remote_base_missing(root: &Path) -> Result<Option<String>, GitError> {
+    if !git::has_commits(root)? {
+        return Ok(None);
+    }
+    for candidate in Fallback::Remote.candidates() {
+        if git::resolve_commit(root, candidate)?.is_some() {
+            return Ok(None);
+        }
+    }
+    let tried: Vec<&str> = Fallback::Remote.candidates().collect();
+    Ok(Some(format!(
+        "the ci trigger measures the change only against a ref fetched from the remote, and none \
+         of {} names a commit here; pass --base origin/<target branch>",
+        tried.join(", ")
+    )))
+}
+
+/// The finding that a run fell back on a local branch as its base.
+pub(crate) fn local_base(name: &str) -> Finding {
+    let message = format!(
+        "no --base was given and no remote-tracking ref names a commit, so the change is measured \
+         against the local branch `{name}`; pass --base to measure it against another ref"
+    );
+    run_finding(Severity::Info, "base-local", message)
 }
 
 fn equals_head(root: &Path, rev: &str) -> Result<bool, GitError> {

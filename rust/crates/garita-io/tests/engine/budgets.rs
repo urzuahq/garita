@@ -2,7 +2,7 @@ use std::fs;
 
 use garita_core::report::{CheckStatus, RunStatus, Severity, Trigger};
 
-use crate::support::{Repo, check, finding, rules};
+use crate::support::{Repo, check, finding, rules, run_rules};
 
 /// A check that sleeps for as long as the `delay` file says.
 fn sleeper(repo: &Repo, check_extra: &str, top_extra: &str) {
@@ -217,4 +217,147 @@ fn a_check_that_timed_out_is_not_demoted_and_runs_again() {
     assert_ne!(check(&second.report, "slow").status, CheckStatus::Skipped);
     assert!(rules(&second.report, "slow").contains(&"crash"));
     assert!(!rules(&second.report, "slow").contains(&"demoted"));
+}
+
+fn demoting(repo: &Repo, on: &str) {
+    sleeper(
+        repo,
+        &format!("    budget: {{ duration: 150ms }}\n    on: [{on}]\n    on_exceed: demote\n"),
+        "",
+    );
+}
+
+/// Rewrites one field of the receipt `report` names.
+fn forge(repo: &Repo, report: &garita_core::report::Report, field: &str, value: &str) {
+    let path = repo.root().join(report.receipt.as_deref().unwrap());
+    let mut json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    json[field] = serde_json::Value::String(value.to_string());
+    fs::write(&path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+}
+
+fn ignored(report: &garita_core::report::Report) -> &garita_core::report::Finding {
+    let f = finding(report, "receipt-ignored");
+    assert_eq!((f.severity, f.check.as_deref()), (Severity::Info, None));
+    assert!(f.message.contains("`slow`"), "{}", f.message);
+    f
+}
+
+#[test]
+fn ci_has_no_later_trigger_so_it_never_demotes() {
+    let repo = Repo::new();
+    demoting(&repo, "commit, ci");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("base");
+    let first = repo.run_at(Trigger::Ci);
+    assert_eq!(check(&first.report, "slow").status, CheckStatus::Warn);
+    set_delay(&repo, "0");
+    let second = repo.run_at(Trigger::Ci);
+    assert_eq!(check(&second.report, "slow").status, CheckStatus::Pass);
+    assert!(!rules(&second.report, "slow").contains(&"demoted"));
+}
+
+#[test]
+fn a_receipt_git_tracks_does_not_demote() {
+    let repo = Repo::new();
+    demoting(&repo, "commit, ci");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("base");
+    let first = repo.run();
+    assert_eq!(check(&first.report, "slow").status, CheckStatus::Warn);
+    let receipt = first.report.receipt.clone().unwrap();
+    repo.write(".gitignore", "");
+    repo.commit_all("commit the receipt");
+    assert!(!repo.git(&["ls-files", "--", &receipt]).is_empty());
+    set_delay(&repo, "0");
+    let second = repo.run();
+    assert_eq!(check(&second.report, "slow").status, CheckStatus::Pass);
+    let f = ignored(&second.report);
+    assert_eq!(f.file.as_deref(), Some(receipt.as_str()));
+    assert!(f.message.contains("git tracks it"), "{}", f.message);
+}
+
+#[test]
+fn a_commit_receipt_naming_a_tree_not_in_the_repository_does_not_demote() {
+    let repo = Repo::new();
+    demoting(&repo, "commit, ci");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("base");
+    let first = repo.run();
+    forge(&repo, &first.report, "tree", &"1".repeat(40));
+    set_delay(&repo, "0");
+    let second = repo.run();
+    assert_eq!(check(&second.report, "slow").status, CheckStatus::Pass);
+    assert!(
+        ignored(&second.report)
+            .message
+            .contains("not in this repository")
+    );
+}
+
+#[test]
+fn a_commit_receipt_naming_a_commit_id_as_its_tree_does_not_demote() {
+    let repo = Repo::new();
+    demoting(&repo, "commit, ci");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("base");
+    let first = repo.run();
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    forge(&repo, &first.report, "tree", head.trim());
+    set_delay(&repo, "0");
+    let second = repo.run();
+    assert_eq!(check(&second.report, "slow").status, CheckStatus::Pass);
+    ignored(&second.report);
+}
+
+#[test]
+fn a_push_receipt_from_an_earlier_commit_still_demotes() {
+    let repo = Repo::new();
+    demoting(&repo, "push, ci");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("base");
+    let first = repo.run_at(Trigger::Push);
+    assert_eq!(check(&first.report, "slow").status, CheckStatus::Warn);
+    repo.write("a.txt", "b\n");
+    repo.commit_all("next");
+    set_delay(&repo, "0");
+    let second = repo.run_at(Trigger::Push);
+    assert_eq!(check(&second.report, "slow").status, CheckStatus::Skipped);
+    assert!(!run_rules(&second.report).contains(&"receipt-ignored"));
+}
+
+#[test]
+fn a_push_receipt_naming_a_commit_off_heads_history_does_not_demote() {
+    let repo = Repo::new();
+    demoting(&repo, "push, ci");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("base");
+    let first = repo.run_at(Trigger::Push);
+    forge(&repo, &first.report, "commit", &repo.unrelated());
+    set_delay(&repo, "0");
+    let second = repo.run_at(Trigger::Push);
+    assert_eq!(check(&second.report, "slow").status, CheckStatus::Pass);
+    assert!(
+        ignored(&second.report)
+            .message
+            .contains("not HEAD or an ancestor")
+    );
+}
+
+#[test]
+fn a_push_receipt_naming_a_commit_not_in_the_repository_does_not_demote() {
+    let repo = Repo::new();
+    demoting(&repo, "push, ci");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("base");
+    let first = repo.run_at(Trigger::Push);
+    forge(&repo, &first.report, "commit", &"2".repeat(40));
+    set_delay(&repo, "0");
+    let second = repo.run_at(Trigger::Push);
+    assert_eq!(check(&second.report, "slow").status, CheckStatus::Pass);
+    assert!(
+        ignored(&second.report)
+            .message
+            .contains("not in this repository")
+    );
 }

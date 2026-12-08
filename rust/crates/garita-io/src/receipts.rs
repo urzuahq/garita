@@ -80,6 +80,53 @@ fn ran(receipt: &Receipt, check: &str, trigger: Trigger) -> bool {
             .any(|c| c.name == check && c.status != CheckStatus::Skipped)
 }
 
+impl Stored {
+    /// The receipt's path relative to the repository root.
+    pub fn relative(&self) -> String {
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        format!("{DIR}/{name}")
+    }
+}
+
+/// Why `stored` cannot speak for this repository's history, if it cannot: git tracks it, so a
+/// change could have committed it; or the commit it was written at is not HEAD or an ancestor of
+/// HEAD; or, written at the commit trigger, which records no commit, the tree it names is not in
+/// this repository. A git error counts against it.
+pub fn vouch(root: &Path, stored: &Stored) -> Result<(), String> {
+    let failed = |e: GitError| format!("git could not vet it: {e}");
+    if git::is_tracked(root, &stored.relative()).map_err(failed)? {
+        return Err("git tracks it, so a change could have committed it".into());
+    }
+    let receipt = &stored.receipt;
+    let Some(commit) = &receipt.commit else {
+        let headless = git::head_commit(root).map_err(failed)?.is_none();
+        if receipt.trigger != Trigger::Commit && !headless {
+            return Err("it names no commit, but HEAD has one".into());
+        }
+        let tree = &receipt.tree;
+        return match git::is_tree(root, tree.as_str()).map_err(failed)? {
+            true => Ok(()),
+            false => Err(format!(
+                "it names tree {tree}, which is not in this repository"
+            )),
+        };
+    };
+    if git::resolve_commit(root, commit.as_str())
+        .map_err(failed)?
+        .is_none()
+    {
+        return Err(format!(
+            "it names commit {commit}, which is not in this repository"
+        ));
+    }
+    match git::is_ancestor(root, commit.as_str(), "HEAD").map_err(failed)? {
+        true => Ok(()),
+        false => Err(format!(
+            "it names commit {commit}, which is not HEAD or an ancestor of HEAD"
+        )),
+    }
+}
+
 /// The store's directory, created if missing and checked to lie inside the repository.
 fn store(root: &Path, create: bool) -> Result<Option<PathBuf>, ReceiptsError> {
     let dir = root.join(DIR);

@@ -907,6 +907,7 @@ fn garita_run_passes_clean_tree_on_a_clean_tree_and_fails_it_on_a_dirty_one() {
             "base",
         ],
     );
+    git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
     let clean = garita(&repo, &["run", "--trigger", "ci"]);
     assert_eq!(clean.status.code(), Some(0), "{}", stderr(&clean));
     assert_eq!(report_of(&clean).status, RunStatus::Pass);
