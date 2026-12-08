@@ -53,7 +53,7 @@ struct RunArgs {
     /// The ref a change is measured against
     #[arg(long)]
     base: Option<String>,
-    /// A file outside the work tree, written by the CI host, passed as `--actors=<absolute path>` to native checks that take it on a `--base` run; garita never reads it
+    /// A file outside the work tree, written by the CI host, passed as `--actors=<absolute path>` to native checks that take it on a `--base` run, and ignored unchecked without `--base`; garita never reads it. It is only as trustworthy as the run, since a change can add checks that rewrite it: write it where the run's checks cannot, or judge the decider verdict in a job the change cannot influence
     #[arg(long)]
     actors: Option<PathBuf>,
     /// Repository-relative files that replace the trigger's scope; put files beginning with `-` after `--`

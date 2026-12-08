@@ -37,10 +37,13 @@ Silicon.
 - `garita run --base <ref> --actors <file>` passes `--actors=<absolute path>` to each native
   check whose gate command takes `--actors`, such as urzua's, so a check can see the pull
   request's author and approvers from a file the CI host wrote. garita only forwards the path: it
-  checks that the file is a regular file outside the work tree, since a change under review could
-  have committed one inside it, and never reads it. Runs on paths or the tool's default, and
-  checks that do not take the option, run unchanged; when no check is given the file, the run
-  reports an `actors-unused` info finding.
+  checks that the file is a regular file outside the work tree, and not reached through a symlink
+  inside it, since a change under review could have committed one there, and never reads it. A
+  run without `--base` ignores the flag without checking the file; such runs, and checks that do
+  not take the option, run unchanged, and when no check ran with the file, the run reports an
+  `actors-unused` info finding. The file is only as trustworthy as the run: a change can add
+  checks that run alongside the base's and rewrite it, so in CI write it where the run's checks
+  cannot, or judge the decider verdict in a job the change cannot influence.
 - `garita policy` answers, per path, whether an agent may write there in session (`allow`) or not
   (`refuse`), from the policy on the target branch, pinned by full commit id; nothing in the
   working tree or on HEAD changes its answer. It reads agent-cli-kit RFC-7's query document on

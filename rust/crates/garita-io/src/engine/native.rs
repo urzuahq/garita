@@ -1,7 +1,7 @@
 //! Native checks (RFC-2 §6): the tool's `describe`, read once per run and version-checked, and
 //! its gate command planned with the scope passed as agent-cli-kit RFC-3 §6 says.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -145,28 +145,17 @@ impl Describes {
 }
 
 /// The `--actors` file as the absolute path native checks are given: it must be a regular file
-/// outside the work tree, since a change under review could have committed one inside it. Its
-/// content is the tool's to read (RFC-11: garita reads no approvals file).
+/// that neither lies in the work tree nor is reached through a symlink there, since a change
+/// under review could have committed either. Its content is the tool's to read (RFC-11: garita
+/// reads no approvals file).
 pub fn actors_file(dir: &Path, root: &Path, given: &Path) -> Result<String, RunError> {
     let shown = given.display();
-    let absolute = dir.join(given);
-    let metadata = std::fs::metadata(&absolute)
-        .map_err(|e| RunError::usage(format!("the --actors file `{shown}` cannot be read: {e}")))?;
-    if !metadata.is_file() {
-        return Err(RunError::usage(format!(
-            "the --actors file `{shown}` is not a regular file"
-        )));
-    }
-    let resolved = std::fs::canonicalize(&absolute)
-        .map_err(|e| RunError::usage(format!("the --actors file `{shown}` cannot be read: {e}")))?;
-    // The link itself, not only its target, must lie outside: a committed symlink is the change's.
-    let unresolved_link = absolute
-        .parent()
-        .and_then(|p| std::fs::canonicalize(p).ok())
-        .zip(absolute.file_name())
-        .map(|(parent, name)| parent.join(name));
+    let unreadable = |e: std::io::Error| {
+        RunError::usage(format!("the --actors file `{shown}` cannot be read: {e}"))
+    };
+    let (resolved, links) = resolve(&dir.join(given)).map_err(unreadable)?;
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let inside = unresolved_link
+    let inside = links
         .iter()
         .chain(std::iter::once(&resolved))
         .find_map(|p| p.strip_prefix(&root).ok());
@@ -177,7 +166,55 @@ pub fn actors_file(dir: &Path, root: &Path, given: &Path) -> Result<String, RunE
             inside.display()
         )));
     }
+    if !std::fs::metadata(&resolved).map_err(unreadable)?.is_file() {
+        return Err(RunError::usage(format!(
+            "the --actors file `{shown}` is not a regular file"
+        )));
+    }
     Ok(resolved.to_string_lossy().into_owned())
+}
+
+/// The most symlinks [`resolve`] follows, as Linux's `MAXSYMLINKS`.
+const SYMLINK_HOPS: usize = 40;
+
+/// `path` with every symlink followed, component by component, and where each symlink followed
+/// lies, its own parent already resolved.
+fn resolve(path: &Path) -> std::io::Result<(PathBuf, Vec<PathBuf>)> {
+    use std::path::Component;
+    let parts = |p: &Path| -> VecDeque<PathBuf> {
+        p.components()
+            .map(|c| PathBuf::from(c.as_os_str()))
+            .collect()
+    };
+    let mut pending = parts(path);
+    let mut current = PathBuf::new();
+    let mut links = Vec::new();
+    while let Some(part) = pending.pop_front() {
+        match part.components().next() {
+            Some(Component::Prefix(_) | Component::RootDir) => current.push(&part),
+            Some(Component::CurDir) | None => {}
+            Some(Component::ParentDir) => {
+                current.pop();
+            }
+            Some(Component::Normal(_)) => {
+                let next = current.join(&part);
+                if !std::fs::symlink_metadata(&next)?.file_type().is_symlink() {
+                    current = next;
+                    continue;
+                }
+                if links.len() == SYMLINK_HOPS {
+                    return Err(std::io::Error::other(format!(
+                        "more than {SYMLINK_HOPS} symlinks to follow"
+                    )));
+                }
+                let mut target = parts(&std::fs::read_link(&next)?);
+                links.push(next);
+                target.append(&mut pending);
+                pending = target;
+            }
+        }
+    }
+    Ok((current, links))
 }
 
 /// One run of the tool's gate command: the run's base ref when the command takes one, else
@@ -256,6 +293,7 @@ pub fn plan<'a>(
                     files: u64::try_from(batch.len()).unwrap_or(u64::MAX),
                     argv: native::argv(program, command, &Input::Paths(batch), None),
                     cwd: cwd.clone(),
+                    actors: false,
                 })
                 .collect()
         }
@@ -263,6 +301,7 @@ pub fn plan<'a>(
             argv: native::argv(program, command, other, actors),
             cwd: cwd.clone(),
             files: 0,
+            actors: actors.is_some() && native::forwards_actors(command, other),
         }],
     };
     let given = match &input {

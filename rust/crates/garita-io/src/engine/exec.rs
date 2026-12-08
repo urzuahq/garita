@@ -94,6 +94,7 @@ fn lost() -> Executed {
                 argv: Vec::new(),
                 cwd: String::new(),
                 files: 0,
+                actors: false,
             },
             outcome: Err(RunError::internal(
                 "the worker running this check stopped without a result",
@@ -157,6 +158,7 @@ fn execute(root: &Path, run_id: &str, plan: &Plan<'_>) -> Executed {
                     argv: Vec::new(),
                     cwd: String::new(),
                     files: 0,
+                    actors: false,
                 },
                 outcome: Err(RunError::environment(reason)),
                 turbo: None,

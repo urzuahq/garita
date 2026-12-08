@@ -201,3 +201,124 @@ fn a_directory_given_as_actors_is_a_usage_error() {
             .contains("not a regular file")
     );
 }
+
+fn refused_as_usage(out: &garita_io::engine::Outcome) {
+    assert_eq!(out.report.status, RunStatus::NotRun, "{:#?}", out.report);
+    assert_eq!(
+        out.report.error_kinds.as_deref(),
+        Some(&[ErrorKind::Usage][..])
+    );
+    let error = out.report.error.as_deref().unwrap();
+    assert!(error.contains("lies inside the work tree"), "{error}");
+}
+
+#[test]
+fn an_actors_file_reached_through_a_symlinked_directory_in_the_work_tree_is_refused() {
+    let repo = Repo::new();
+    feature(&repo, "");
+    takes_actors(&repo, "urzua");
+    let outside = repo.base().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("a.json"), "{}").unwrap();
+    std::os::unix::fs::symlink(&outside, repo.root().join("dir")).unwrap();
+    let mut request = repo.request(Trigger::Push);
+    request.base = Some("main".into());
+    request.actors = Some(PathBuf::from("dir/a.json"));
+    let out = repo.run_request(&request);
+    refused_as_usage(&out);
+    assert!(calls(&repo, "urzua").is_empty());
+}
+
+#[test]
+fn a_symlink_chain_that_hops_through_the_work_tree_is_refused() {
+    let repo = Repo::new();
+    feature(&repo, "");
+    takes_actors(&repo, "urzua");
+    let actors = actors_file(&repo);
+    let hop = repo.root().join("hop");
+    std::os::unix::fs::symlink(&actors, &hop).unwrap();
+    let first = repo.base().join("first");
+    std::os::unix::fs::symlink(&hop, &first).unwrap();
+    let mut request = repo.request(Trigger::Push);
+    request.base = Some("main".into());
+    request.actors = Some(first);
+    let out = repo.run_request(&request);
+    refused_as_usage(&out);
+    assert!(calls(&repo, "urzua").is_empty());
+}
+
+#[test]
+fn a_relative_actors_path_resolves_against_a_request_dir_below_the_root() {
+    let repo = Repo::new();
+    feature(&repo, "");
+    takes_actors(&repo, "urzua");
+    let actors = actors_file(&repo);
+    let mut request = repo.request(Trigger::Push);
+    request.dir = repo.root().join("docs");
+    request.base = Some("main".into());
+    request.actors = Some(PathBuf::from("../../actors.json"));
+    let out = repo.run_request(&request);
+    assert_eq!(out.exit_code(), 0, "{:#?}", out.report);
+    let expected = format!("check --base main --actors={}", actors.display());
+    assert_eq!(calls(&repo, "urzua"), ["describe", expected.as_str()]);
+    assert!(!run_rules(&out.report).contains(&"actors-unused"));
+}
+
+#[test]
+fn a_check_its_stage_skips_before_it_runs_leaves_actors_unused() {
+    let repo = Repo::new();
+    let tool = fake(&repo, "urzua", "1.0", 0, &report(false, "", 1));
+    takes_actors(&repo, "urzua");
+    let fail = repo.tool("fail", "echo broken; exit 1");
+    repo.config(&format!(
+        "schema_version: 1\nstages: [static, test]\nchecks:\n  lint:\n    run: {fail}\n    \
+         stage: static\n  records:\n    native: {tool}\n    stage: test\n"
+    ));
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("change");
+    let mut request = repo.request(Trigger::Push);
+    request.base = Some("main".into());
+    request.actors = Some(actors_file(&repo));
+    let out = repo.run_request(&request);
+    assert_eq!(out.report.status, RunStatus::Fail, "{:#?}", out.report);
+    assert!(out.report.error.is_none(), "{:#?}", out.report);
+    assert!(!calls(&repo, "urzua").iter().any(|c| c.contains("--actors")));
+    assert!(run_rules(&out.report).contains(&"actors-unused"));
+}
+
+#[test]
+fn a_run_that_ends_in_an_error_reports_no_actors_unused() {
+    let repo = Repo::new();
+    feature(&repo, "");
+    let mut request = repo.request(Trigger::Push);
+    request.base = Some("main".into());
+    request.actors = Some(actors_file(&repo));
+    request.checks = vec!["records".into(), "absent".into()];
+    let out = repo.run_request(&request);
+    assert!(out.report.error.is_some(), "{:#?}", out.report);
+    assert!(!run_rules(&out.report).contains(&"actors-unused"));
+}
+
+#[test]
+fn a_run_without_a_base_ref_ignores_actors_unchecked_and_reports_them_unused() {
+    let repo = Repo::new();
+    let tool = fake(&repo, "urzua", "1.0", 0, &report(false, "", 1));
+    takes_actors(&repo, "urzua");
+    repo.config(&native_config(&tool, ""));
+    repo.write("ci/actors.json", "{}");
+    repo.commit_all("base");
+    for actors in [
+        repo.root().join("ci/actors.json"),
+        repo.base().join("absent.json"),
+    ] {
+        let mut request = repo.request(Trigger::Push);
+        request.actors = Some(actors);
+        let out = repo.run_request(&request);
+        assert_eq!(out.exit_code(), 0, "{:#?}", out.report);
+        assert!(out.report.error.is_none(), "{:#?}", out.report);
+        assert!(run_rules(&out.report).contains(&"actors-unused"));
+    }
+    assert!(!calls(&repo, "urzua").iter().any(|c| c.contains("--actors")));
+}

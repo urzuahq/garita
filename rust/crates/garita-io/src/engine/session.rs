@@ -38,7 +38,7 @@ pub fn run(request: &Request, clock: &dyn Clock) -> Outcome {
         Err(e) => return Outcome::not_run(trigger, None, RunError::environment(e.to_string())),
     };
     let tree = tree_of(&root, trigger).ok();
-    let actors = match request.actors.as_deref() {
+    let actors = match request.actors.as_deref().filter(|_| request.base.is_some()) {
         None => None,
         Some(given) => match native::actors_file(&request.dir, &root, given) {
             Ok(actors) => Some(actors),
@@ -100,7 +100,7 @@ struct Session<'a> {
     autocrlf: Result<Option<String>, String>,
     /// Each native tool's `describe`, read once per run (RFC-2 §6).
     describes: Describes,
-    /// The validated `--actors` path, and whether any native check was given it.
+    /// The validated `--actors` path on a base-ref run, and whether a unit carrying it ran.
     actors: Option<String>,
     actors_forwarded: AtomicBool,
 }
@@ -406,6 +406,12 @@ impl<'a> Session<'a> {
             }
         }
         let executed = exec::run_all(&self.root, &self.run_id, &plans);
+        let started = |run: &exec::UnitRun| {
+            run.unit.actors && matches!(run.outcome, Ok(crate::process::Outcome::Ran(_)))
+        };
+        if executed.iter().flat_map(|e| &e.runs).any(started) {
+            self.actors_forwarded.store(true, Ordering::Relaxed);
+        }
         for ((plan, done), slot) in plans.iter().zip(executed).zip(plan_slots) {
             if let Some(entry) = slots.get_mut(slot) {
                 *entry = Some(judge::judge(plan, done));
@@ -550,26 +556,17 @@ impl<'a> Session<'a> {
         let program = native::program(tool, &native::check_dir(&self.root, check));
         let timeout = owned.config.timeout(check, trigger);
         match self.describes.get(&program, &self.root, timeout) {
-            Ok(description) => {
-                let planned = native::plan(
-                    &self.root,
-                    owned.config,
-                    trigger,
-                    check,
-                    scope,
-                    required,
-                    &program,
-                    &description,
-                    self.actors.as_deref(),
-                );
-                let given = format!("{}=", garita_core::native::ACTORS_OPTION);
-                let forwarded = matches!(&planned, Planned::Run(plan)
-                    if plan.units.iter().any(|u| u.argv.iter().any(|a| a.starts_with(&given))));
-                if forwarded {
-                    self.actors_forwarded.store(true, Ordering::Relaxed);
-                }
-                Ok(planned)
-            }
+            Ok(description) => Ok(native::plan(
+                &self.root,
+                owned.config,
+                trigger,
+                check,
+                scope,
+                required,
+                &program,
+                &description,
+                self.actors.as_deref(),
+            )),
             Err(refusal) => {
                 let message = format!("checks.{}: {}", check.name, refusal.error.message);
                 let findings = if refusal.incompatible() {
@@ -654,12 +651,14 @@ impl<'a> Session<'a> {
         findings.extend(results.iter().flat_map(|r| r.findings.iter().cloned()));
         findings.extend(stage_budget);
         findings.extend(self.trigger_budget());
-        findings.extend(self.actors_unused());
         let reasons: Vec<&RunError> = error
             .iter()
             .chain(results.iter().filter_map(|r| r.not_run.as_ref()))
             .collect();
         let error = RunError::combine(&reasons);
+        if error.is_none() {
+            findings.extend(self.actors_unused());
+        }
         let trigger = self.request.trigger;
         let started_at = crate::clock::rfc3339(self.started);
         let receipt_path = file_name(&started_at, trigger, &self.run_id)
@@ -722,15 +721,16 @@ impl<'a> Session<'a> {
     }
 
     fn actors_unused(&self) -> Option<Finding> {
-        let actors = self.actors.as_ref()?;
-        if self.actors_forwarded.load(Ordering::Relaxed) {
+        if self.request.actors.is_none() || self.actors_forwarded.load(Ordering::Relaxed) {
             return None;
         }
-        let message = format!(
-            "--actors {actors} was given to no check: only a native check whose gate command \
-             takes --actors receives it, on a run with a base ref"
-        );
-        Some(run_finding(Severity::Info, "actors-unused", message))
+        let message = "the --actors file was given to no check: only a native check whose gate \
+                       command takes --actors receives it, on a run with a base ref";
+        Some(run_finding(
+            Severity::Info,
+            "actors-unused",
+            message.to_string(),
+        ))
     }
 
     fn prune(&self) -> Option<Finding> {
