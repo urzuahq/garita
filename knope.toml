@@ -39,25 +39,6 @@ command = "git add rust/Cargo.lock"
 type = "Command"
 command = "git commit -m \"chore: prepare release $version\""
 
-[[workflows.steps]]
-type = "Command"
-command = "git push --force --set-upstream origin release"
-
-[[workflows.steps]]
-type = "CreatePullRequest"
-base = "main"
-
-[workflows.steps.title]
-template = "chore: prepare release $version"
-
-[workflows.steps.body]
-template = "Opened by knope's prepare-release workflow. Merging this PR tags and publishes the release described below.\n\n$changelog"
-
-# The release PR consumes fragments rather than adding one.
-[[workflows.steps]]
-type = "Command"
-command = "gh pr edit release --add-label no-changeset"
-
 [[workflows]]
 name = "release"
 
