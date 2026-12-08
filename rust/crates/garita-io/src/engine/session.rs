@@ -546,7 +546,7 @@ impl<'a> Session<'a> {
             )),
             Err(refusal) => {
                 let message = format!("checks.{}: {}", check.name, refusal.error.message);
-                let findings = if refusal.incompatible {
+                let findings = if refusal.incompatible() {
                     let rule = "contract-version";
                     let message = refusal.error.message.clone();
                     vec![finding(&check.name, Severity::Error, rule, message)]

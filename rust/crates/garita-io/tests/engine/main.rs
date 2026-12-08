@@ -4,6 +4,7 @@ mod builtins;
 mod doctor;
 mod hooks;
 mod judge;
+mod judge_native;
 mod native;
 mod observed;
 mod outcomes;

@@ -1039,3 +1039,74 @@ fn judge_refuses_every_path_when_a_content_file_is_over_1_mib() {
     assert_eq!(verdict.reasons[0].rule, "garita/bad-input");
     assert_eq!(verdict.reasons[0].path, None);
 }
+
+#[test]
+fn judge_gives_urzua_garitas_environment_without_git_or_urzua_variables() {
+    let t = Temp::new();
+    let repo = t.repo();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    t.write(
+        ".garita/config.yaml",
+        "schema_version: 1\nrisk:\n  classes: [{ name: routine, approvals: 0 }]\n  default: routine\n  protected: [\".urzua/**\"]\nchecks:\n  records:\n    native: urzua\n    globs: [\"docs/**\"]\n",
+    );
+    t.write(".urzua/config.yaml", "schema_version: 2\n");
+    git(&repo, &["add", "-A"]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "base",
+        ],
+    );
+    let bin = t.0.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let seen = t.0.join("env");
+    fs::write(
+        bin.join("urzua"),
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = describe ]; then echo '{{\"name\":\"urzua\",\"version\":\"0.4.17\",\"contract_version\":\"1.0\",\"config\":[{{\"path\":\".urzua/config.yaml\"}}],\"commands\":[{{\"name\":\"check\",\"profile\":\"gate\",\"scopes\":[\"paths\"],\"args\":[{{\"name\":\"--config\",\"kind\":\"option\"}},{{\"name\":\"--stdin-path\",\"kind\":\"option\"}}]}}]}}'; exit 0; fi\n\
+             env > '{}'\n\
+             cat > /dev/null\n\
+             echo '{{\"status\":\"ok\",\"blocking\":false,\"findings\":[],\"examined\":{{\"files\":1}}}}'\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(bin.join("urzua"), fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let proposed = t.0.join("proposed.md");
+    fs::write(&proposed, "x\n").unwrap();
+    let args = judge_args(&t, &[("docs/a.md", proposed.to_str().unwrap())]);
+    let out = Command::new(env!("CARGO_BIN_EXE_garita"))
+        .args(&args)
+        .current_dir(&t.0)
+        .env("PATH", &path)
+        .env("HOME", &t.0)
+        .env("GIT_GARITA_PROBE", "1")
+        .env("URZUA_HOOK_OVERRIDE", "someone")
+        .env("GARITA_KEPT", "1")
+        .output()
+        .unwrap();
+    let env = fs::read_to_string(&seen).unwrap_or_else(|_| panic!("{}", stderr(&out)));
+    let names: Vec<&str> = env.lines().filter_map(|l| l.split('=').next()).collect();
+    assert!(names.contains(&"GARITA_KEPT"), "{env}");
+    assert!(env.contains(&format!("PATH={path}")), "{env}");
+    assert!(names.contains(&"HOME"), "{env}");
+    assert!(
+        !names
+            .iter()
+            .any(|n| n.starts_with("GIT_") || n.starts_with("URZUA_")),
+        "{env}"
+    );
+}

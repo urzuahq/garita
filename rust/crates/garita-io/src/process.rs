@@ -34,6 +34,8 @@ pub struct Invocation {
     pub root: Option<PathBuf>,
     /// The tool gets only `env`, not garita's environment.
     pub clear_env: bool,
+    /// The bytes the tool reads on stdin; `None` gives it the null device.
+    pub stdin: Option<Arc<[u8]>>,
 }
 
 impl Invocation {
@@ -47,6 +49,7 @@ impl Invocation {
             memory_limit: DEFAULT_MEMORY_LIMIT,
             root: None,
             clear_env: false,
+            stdin: None,
         }
     }
 
@@ -120,7 +123,11 @@ pub fn run(inv: &Invocation) -> Result<Outcome, ProcessError> {
         .args(inv.argv.iter().skip(1))
         .current_dir(&inv.cwd)
         .envs(inv.env.iter().map(|(k, v)| (k, v)))
-        .stdin(Stdio::null())
+        .stdin(if inv.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(unix)]
@@ -135,6 +142,12 @@ pub fn run(inv: &Invocation) -> Result<Outcome, ProcessError> {
             });
         }
     };
+    if let (Some(mut pipe), Some(bytes)) = (child.stdin.take(), inv.stdin.clone()) {
+        // A tool that exits or is killed before reading it all closes the pipe, which ends the write.
+        thread::spawn(move || {
+            let _ = pipe.write_all(&bytes);
+        });
+    }
     let readers = Readers::start(&mut child, &file, inv.memory_limit);
     let waited =
         wait_with_timeout(&mut child, inv.timeout).map_err(|source| ProcessError::Wait {

@@ -114,15 +114,48 @@ fn rfc_13_s2_nothing_is_quiet_in_session() {
 }
 
 #[test]
-fn rfc_13_s5_a_status_garita_does_not_know_is_check_unknown() {
+fn rfc_7_s5_the_status_word_is_the_tools_and_blocking_decides() {
     let with = |status: &str| report("", 1).replace("\"pass\"", &format!("\"{status}\""));
-    assert_eq!(failure(exited(0, &with("ok"))), Failure::Unknown);
-    assert_eq!(failure(exited(0, &with("skipped"))), Failure::Unknown);
-    assert!(read_run(&urzua("[\"docs/**\"]"), 1, exited(0, &with("warn"))).is_ok());
-    assert_eq!(failure(exited(0, &with("fail"))), Failure::Unreadable);
+    let check = urzua("[\"docs/**\"]");
+    for status in ["ok", "warn", "findings-present"] {
+        assert!(
+            read_run(&check, 1, exited(0, &with(status))).is_ok(),
+            "{status}"
+        );
+    }
+    let blocking = |code: i32, findings: &str| {
+        let text = report(findings, 1)
+            .replace("\"pass\"", "\"findings-present\"")
+            .replace("\"blocking\":false", "\"blocking\":true");
+        read_run(&check, 1, exited(code, &text))
+    };
     let error = r#"{"rule":"e","severity":"error","file":"docs/a.md","message":"m"}"#;
-    let failed = report(error, 1).replace("\"pass\"", "\"fail\"");
-    assert!(read_run(&urzua("[\"docs/**\"]"), 1, exited(1, &failed)).is_ok());
+    assert!(blocking(1, error).is_ok());
+    assert_eq!(blocking(1, "").unwrap_err().0, Failure::Unreadable);
+    assert_eq!(blocking(0, "").unwrap_err().0, Failure::Unreadable);
+    assert_eq!(
+        blocking(0, error).unwrap_err().0,
+        Failure::Unreadable,
+        "it blocks and exits 0"
+    );
+    assert_eq!(
+        failure(exited(1, &report(error, 1))),
+        Failure::Unreadable,
+        "it exits 1 and does not block"
+    );
+    assert_eq!(failure(exited(0, &with(""))), Failure::Unreadable);
+    let unsaid = report("", 1).replace("\"blocking\":false,", "");
+    assert_eq!(failure(exited(0, &unsaid)), Failure::Unreadable);
+}
+
+#[test]
+fn a_runner_that_failed_before_the_tool_answered_names_its_reason() {
+    for f in [Failure::Unreadable, Failure::Unknown, Failure::NotRun] {
+        let read = read_run(&urzua("[\"docs/**\"]"), 1, Raw::Failed(f, "why".into()));
+        let (failure, message) = read.unwrap_err();
+        assert_eq!(failure, f);
+        assert!(message.contains("why"), "{message}");
+    }
 }
 
 #[test]
@@ -169,10 +202,15 @@ fn a_unicode_fold_that_changes_the_length_never_loses_an_ascii_case_match() {
 }
 
 #[test]
-fn rfc_13_s2_urzuas_silence_outside_its_records_is_a_pass_when_it_has_no_globs() {
+fn rfc_13_s2_urzua_examining_nothing_is_quiet_even_without_globs() {
     let c = config("  records:\n    native: urzua\n");
     let check = combine(Some(&c), None).remove(0);
-    assert!(read_run(&check, 1, exited(0, &report("", 0))).is_ok());
+    assert_eq!(
+        read_run(&check, 1, exited(0, &report("", 0)))
+            .unwrap_err()
+            .0,
+        Failure::Quiet
+    );
 }
 
 #[test]
@@ -210,7 +248,8 @@ fn rfc_13_s1_warnings_decide_nothing_and_a_finding_outside_the_call_counts_again
     let read = read_run(&check, 1, exited(0, &report(warning, 1)));
     assert!(causes_of(&check, "docs/a.md", &read, &["docs/a.md"]).is_empty());
     let elsewhere = r#"{"rule":"e","severity":"error","file":"docs/other.md","message":"m"}"#;
-    let read = read_run(&check, 1, exited(1, &report(elsewhere, 1)));
+    let blocks = report(elsewhere, 1).replace("\"blocking\":false", "\"blocking\":true");
+    let read = read_run(&check, 1, exited(1, &blocks));
     let causes = causes_of(&check, "docs/a.md", &read, &["docs/a.md"]);
     assert_eq!(causes[0].path, None);
     assert_eq!(causes[0].rule, "urzua/e");

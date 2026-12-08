@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use garita_core::adapter::{Outcome as Parsed, ParseContext, Parser, ToolOutput};
 use garita_core::config::{Check, Config};
+use garita_core::judge::Failure;
 use garita_core::native::{self, Description, Input, Reader, SCOPE_BASE_REF, SCOPE_PATHS};
 use garita_core::report::{RunError, ScopeKind, Severity, Trigger};
 
@@ -21,16 +22,21 @@ use crate::process::{self, Invocation, Outcome};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     pub error: RunError,
-    /// The tool speaks a different major of the contract; `error` names both versions.
-    pub incompatible: bool,
+    /// How the tool failed, as RFC-13 §5 names it.
+    pub failure: Failure,
 }
 
 impl Refusal {
-    fn environment(message: String) -> Self {
+    fn environment(failure: Failure, message: String) -> Self {
         Self {
             error: RunError::environment(message),
-            incompatible: false,
+            failure,
         }
+    }
+
+    /// The tool speaks a different major of the contract; `error` names both versions.
+    pub fn incompatible(&self) -> bool {
+        self.failure == Failure::Unknown
     }
 }
 
@@ -52,22 +58,28 @@ pub fn describe(program: &str, root: &Path, timeout: Duration) -> Result<Descrip
     let mut invocation = Invocation::new(argv, root, timeout, Path::new(NULL_DEVICE));
     invocation.root = Some(root.to_path_buf());
     let finished = match process::run(&invocation) {
-        Err(e) => return Err(Refusal::environment(e.to_string())),
-        Ok(Outcome::CouldNotStart { reason }) => return Err(Refusal::environment(reason)),
+        Err(e) => return Err(Refusal::environment(Failure::Missing, e.to_string())),
+        Ok(Outcome::CouldNotStart { reason }) => {
+            return Err(Refusal::environment(Failure::Missing, reason));
+        }
         Ok(Outcome::Ran(finished)) => finished,
     };
     let shown = format!("`{program} describe`");
     let exit = match (finished.exit_code, finished.timed_out) {
         (_, true) => {
-            return Err(Refusal::environment(format!(
-                "{shown} did not finish within {}s and was killed",
-                timeout.as_secs_f64()
-            )));
+            return Err(Refusal::environment(
+                Failure::Timeout,
+                format!(
+                    "{shown} did not finish within {}s and was killed",
+                    timeout.as_secs_f64()
+                ),
+            ));
         }
         (None, false) => {
-            return Err(Refusal::environment(format!(
-                "{shown} was killed before it finished"
-            )));
+            return Err(Refusal::environment(
+                Failure::Crashed,
+                format!("{shown} was killed before it finished"),
+            ));
         }
         (Some(code), false) => code,
     };
@@ -84,15 +96,18 @@ pub fn describe(program: &str, root: &Path, timeout: Duration) -> Result<Descrip
         if let Parsed::NotRun { reason } = reader.parse(&output, &ParseContext::default()).outcome {
             return Err(Refusal {
                 error: reason,
-                incompatible: false,
+                failure: Failure::NotRun,
             });
         }
     }
     let unreadable = |why: String| {
-        Refusal::environment(format!(
-            "{shown} gave no describe garita can read (agent-cli-kit RFC-1 §3), as a tool \
+        Refusal::environment(
+            Failure::Unreadable,
+            format!(
+                "{shown} gave no describe garita can read (agent-cli-kit RFC-1 §3), as a tool \
              older than the agent CLI contract would not: {why}"
-        ))
+            ),
+        )
     };
     if exit != 0 {
         return Err(unreadable(format!("it exited with code {exit}")));
@@ -100,9 +115,11 @@ pub fn describe(program: &str, root: &Path, timeout: Duration) -> Result<Descrip
     let description = native::read_describe(&finished.stdout).map_err(unreadable)?;
     description.compatible().map_err(|message| Refusal {
         error: RunError::environment(message),
-        incompatible: true,
+        failure: Failure::Unknown,
     })?;
-    description.gate().map_err(Refusal::environment)?;
+    description
+        .gate()
+        .map_err(|e| Refusal::environment(Failure::NotRun, e))?;
     Ok(description)
 }
 

@@ -86,6 +86,7 @@ fn the_gate_command_is_check_else_the_only_gate() {
         profile: "gate".to_string(),
         scopes: Vec::new(),
         kind: None,
+        options: Vec::new(),
     });
     assert!(d.gate().unwrap_err().contains("`audit`, `lint`"));
     d.commands.retain(|c| c.profile != "gate");
@@ -112,6 +113,45 @@ fn scopes_are_passed_as_agent_cli_kit_rfc_3_says() {
             &Input::Paths(vec!["docs/a.md".into(), "-b.md".into()])
         ),
         ["/bin/urzua", "check", "docs/a.md", "./-b.md"]
+    );
+}
+
+const SESSION_DESCRIBE: &str = r#"{"name":"urzua","version":"0.4.17","contract_version":"1.0",
+"config":[{"path":".urzua/config.yaml","format":"yaml"}],"commands":[
+{"name":"check","profile":"gate","kind":"records","safe":true,"scopes":["paths","base-ref"],"metrics":["files"],
+"args":[{"name":"--base","kind":"option"},{"name":"--stdin-path","kind":"option","type":"path"},
+{"name":"paths","kind":"positional"},{"name":"--config","kind":"option","type":"path"}],
+"stdin":{"format":"text"}}]}"#;
+
+#[test]
+fn rfc_13_amends_a_native_tool_declares_its_input_and_configuration_in_describe() {
+    let d = read_describe(SESSION_DESCRIBE).unwrap();
+    assert_eq!(d.config, [".urzua/config.yaml"]);
+    let check = d.gate().unwrap();
+    assert!(check.takes(STDIN_PATH));
+    assert!(check.takes(CONFIG_OPTION));
+    assert!(!check.takes("paths"), "a positional is not an option");
+    let older = read_describe(DESCRIBE).unwrap();
+    assert!(older.config.is_empty());
+    assert!(!older.gate().unwrap().takes(STDIN_PATH));
+}
+
+#[test]
+fn rfc_13_s2_proposed_content_is_passed_as_one_stdin_path() {
+    let d = read_describe(SESSION_DESCRIBE).unwrap();
+    let check = d.gate().unwrap();
+    assert_eq!(
+        stdin_argv("urzua", check, None, "docs/a.md"),
+        ["urzua", "check", "--stdin-path=docs/a.md"]
+    );
+    assert_eq!(
+        stdin_argv("urzua", check, Some("/w/.urzua/config.yaml"), "-b.md"),
+        [
+            "urzua",
+            "check",
+            "--config=/w/.urzua/config.yaml",
+            "--stdin-path=-b.md"
+        ]
     );
 }
 
