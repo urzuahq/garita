@@ -32,7 +32,8 @@ first run, and no document walks through it. This RFC proposes:
 - **RFC-1, open question 4,** "Only new findings": answered by §2, with a committed baseline and
   not a comparison against a run at the base.
 - **RFC-3 §3, protected paths.** "`protected` adds paths to that set; nothing removes one" gains one
-  exception: a change to `.garita/baseline.json` that only shrinks it (§2.4). This is open question 1.
+  exception: a change to `.garita/baseline.json` that only shrinks it (§2.4). This is open
+  question 1.
 - **RFC-9, open question 2,** "whether `garita init` should write the template": yes, as §1.3 says.
 
 ## Motivation
@@ -75,7 +76,8 @@ only on the tree, so two runs on the same commit write the same config.
 | Always | `clean-tree`: `builtin: clean-tree` at push and ci |
 
 - **The narrowest trigger that fits each kind.** Lint and format run at commit, push and ci. Types
-  run at push and ci. Tests and builds run at ci only, so a first commit never waits on a test suite.
+  run at push and ci. Tests and builds run at ci only, so a first commit never waits on a test
+  suite.
   `merge` is left out, since RFC-1's merge gate is opt-in.
 - **No budgets.** `init` has no measurements to set budgets from. After a few runs, `garita budgets`
   reports each check's median, and the report's `next_action` names it.
@@ -229,7 +231,8 @@ run in step 5 must end in `pass`. Each step names the command, the `next_action`
 expect, and what to do on any other answer:
 
 1. **Install,** pointing to `install.md`'s two forms, with and without `gh`.
-2. **`garita init --dry-run`,** shown to a person, then `garita init`. Review the config and commit it.
+2. **`garita init --dry-run`,** shown to a person, then `garita init`. Review the config and
+   commit it.
 3. **`garita doctor`,** and fix each finding it reports, such as a missing tool or ignored receipts.
 4. **`garita hooks install`.**
 5. **The first run,** `garita run --trigger push`. If it fails on findings that already exist, run
