@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, SystemTime};
 
 use garita_core::ObjectId;
@@ -37,6 +38,13 @@ pub fn run(request: &Request, clock: &dyn Clock) -> Outcome {
         Err(e) => return Outcome::not_run(trigger, None, RunError::environment(e.to_string())),
     };
     let tree = tree_of(&root, trigger).ok();
+    let actors = match request.actors.as_deref().filter(|_| request.base.is_some()) {
+        None => None,
+        Some(given) => match native::actors_file(&request.dir, &root, given) {
+            Ok(actors) => Some(actors),
+            Err(e) => return Outcome::not_run(trigger, tree.map(|t| t.as_str().to_string()), e),
+        },
+    };
     let loaded = match config_file::load(&root) {
         Ok(loaded) => loaded,
         Err(e) => {
@@ -46,7 +54,10 @@ pub fn run(request: &Request, clock: &dyn Clock) -> Outcome {
     };
     let shown = tree.as_ref().map(|t| t.as_str().to_string());
     match Session::start(root, request, clock, loaded, tree) {
-        Ok(session) => session.run(),
+        Ok(mut session) => {
+            session.actors = actors;
+            session.run()
+        }
         Err(e) => Outcome::not_run(trigger, shown, RunError::environment(e)),
     }
 }
@@ -89,6 +100,9 @@ struct Session<'a> {
     autocrlf: Result<Option<String>, String>,
     /// Each native tool's `describe`, read once per run (RFC-2 §6).
     describes: Describes,
+    /// The validated `--actors` path on a base-ref run, and whether a unit carrying it ran.
+    actors: Option<String>,
+    actors_forwarded: AtomicBool,
 }
 
 impl<'a> Session<'a> {
@@ -131,6 +145,8 @@ impl<'a> Session<'a> {
             touched: Vec::new(),
             requires_none: false,
             describes: Describes::default(),
+            actors: None,
+            actors_forwarded: AtomicBool::new(false),
         })
     }
 
@@ -390,6 +406,12 @@ impl<'a> Session<'a> {
             }
         }
         let executed = exec::run_all(&self.root, &self.run_id, &plans);
+        let started = |run: &exec::UnitRun| {
+            run.unit.actors && matches!(run.outcome, Ok(crate::process::Outcome::Ran(_)))
+        };
+        if executed.iter().flat_map(|e| &e.runs).any(started) {
+            self.actors_forwarded.store(true, Ordering::Relaxed);
+        }
         for ((plan, done), slot) in plans.iter().zip(executed).zip(plan_slots) {
             if let Some(entry) = slots.get_mut(slot) {
                 *entry = Some(judge::judge(plan, done));
@@ -543,6 +565,7 @@ impl<'a> Session<'a> {
                 required,
                 &program,
                 &description,
+                self.actors.as_deref(),
             )),
             Err(refusal) => {
                 let message = format!("checks.{}: {}", check.name, refusal.error.message);
@@ -633,6 +656,9 @@ impl<'a> Session<'a> {
             .chain(results.iter().filter_map(|r| r.not_run.as_ref()))
             .collect();
         let error = RunError::combine(&reasons);
+        if error.is_none() {
+            findings.extend(self.actors_unused());
+        }
         let trigger = self.request.trigger;
         let started_at = crate::clock::rfc3339(self.started);
         let receipt_path = file_name(&started_at, trigger, &self.run_id)
@@ -692,6 +718,24 @@ impl<'a> Session<'a> {
             }
         }
         Outcome { report }
+    }
+
+    fn actors_unused(&self) -> Option<Finding> {
+        if self.request.actors.is_none() || self.actors_forwarded.load(Ordering::Relaxed) {
+            return None;
+        }
+        let message = if self.request.base.is_none() {
+            "the --actors file was ignored: this run has no --base, and only a run with a base \
+             ref forwards it"
+        } else {
+            "the --actors file was given to no check: only a native check whose gate command \
+             takes --actors receives it, and only when that check runs"
+        };
+        Some(run_finding(
+            Severity::Info,
+            "actors-unused",
+            message.to_string(),
+        ))
     }
 
     fn prune(&self) -> Option<Finding> {

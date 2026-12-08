@@ -101,16 +101,20 @@ fn the_gate_command_is_check_else_the_only_gate() {
 fn scopes_are_passed_as_agent_cli_kit_rfc_3_says() {
     let d = read_describe(DESCRIBE).unwrap();
     let check = d.gate().unwrap();
-    assert_eq!(argv("urzua", check, &Input::Default), ["urzua", "check"]);
     assert_eq!(
-        argv("urzua", check, &Input::Base("origin/main".into())),
+        argv("urzua", check, &Input::Default, None),
+        ["urzua", "check"]
+    );
+    assert_eq!(
+        argv("urzua", check, &Input::Base("origin/main".into()), None),
         ["urzua", "check", "--base", "origin/main"]
     );
     assert_eq!(
         argv(
             "/bin/urzua",
             check,
-            &Input::Paths(vec!["docs/a.md".into(), "-b.md".into()])
+            &Input::Paths(vec!["docs/a.md".into(), "-b.md".into()]),
+            None
         ),
         ["/bin/urzua", "check", "docs/a.md", "./-b.md"]
     );
@@ -134,6 +138,65 @@ fn rfc_13_amends_a_native_tool_declares_its_input_and_configuration_in_describe(
     let older = read_describe(DESCRIBE).unwrap();
     assert!(older.config.is_empty());
     assert!(!older.gate().unwrap().takes(STDIN_PATH));
+}
+
+const ACTORS_DESCRIBE: &str = r#"{"name":"urzua","version":"0.4.17","contract_version":"1.0",
+"commands":[{"name":"check","profile":"gate","kind":"records","safe":true,"scopes":["paths","base-ref"],
+"metrics":["files"],"args":[{"name":"--base","kind":"option"},{"name":"--actors","kind":"option","type":"path"},
+{"name":"paths","kind":"positional"}]}]}"#;
+
+#[test]
+fn actors_are_forwarded_joined_on_a_base_run_to_a_command_that_declares_them() {
+    let d = read_describe(ACTORS_DESCRIBE).unwrap();
+    let check = d.gate().unwrap();
+    let base = Input::Base("origin/main".into());
+    assert!(forwards_actors(check, &base));
+    assert_eq!(
+        argv("urzua", check, &base, Some("/ci/actors.json")),
+        [
+            "urzua",
+            "check",
+            "--base",
+            "origin/main",
+            "--actors=/ci/actors.json"
+        ]
+    );
+    assert_eq!(
+        argv("urzua", check, &base, None),
+        ["urzua", "check", "--base", "origin/main"]
+    );
+}
+
+#[test]
+fn actors_are_not_forwarded_on_paths_or_default_runs_or_to_a_command_without_the_option() {
+    let d = read_describe(ACTORS_DESCRIBE).unwrap();
+    let check = d.gate().unwrap();
+    let actors = Some("/ci/actors.json");
+    let paths = Input::Paths(vec!["docs/a.md".into()]);
+    assert!(!forwards_actors(check, &paths));
+    assert!(!forwards_actors(check, &Input::Default));
+    assert_eq!(
+        argv("urzua", check, &paths, actors),
+        ["urzua", "check", "docs/a.md"]
+    );
+    assert_eq!(
+        argv("urzua", check, &Input::Default, actors),
+        ["urzua", "check"]
+    );
+    let older = read_describe(DESCRIBE).unwrap();
+    let older = older.gate().unwrap();
+    let base = Input::Base("origin/main".into());
+    assert!(!forwards_actors(older, &base));
+    assert_eq!(
+        argv("urzua", older, &base, actors),
+        ["urzua", "check", "--base", "origin/main"]
+    );
+    let session = read_describe(SESSION_DESCRIBE).unwrap();
+    assert!(
+        !stdin_argv("urzua", session.gate().unwrap(), None, "a.md")
+            .iter()
+            .any(|a| a.starts_with(ACTORS_OPTION))
+    );
 }
 
 #[test]

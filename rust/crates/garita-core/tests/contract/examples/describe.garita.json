@@ -27,6 +27,14 @@
         },
         {
           "kind": "option",
+          "means": "A file outside the work tree, written by the CI host, given as --actors=<absolute path> to each native check whose gate command takes --actors, on a run with --base; without --base it is ignored unchecked. garita checks only that it is a regular file outside the work tree and never reads it. It is only as trustworthy as the run, since a change can add checks that rewrite it: write it where the run's checks cannot, or judge the decider verdict in a job the change cannot influence.",
+          "name": "--actors",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        },
+        {
+          "kind": "option",
           "means": "Repository-relative files that replace the trigger's scope; it takes several values.",
           "name": "--files",
           "repeatable": true,

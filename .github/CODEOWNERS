@@ -5,6 +5,15 @@
 /rust/Cargo.toml                                                             @beauwilliams
 /knope.toml                                                                  @beauwilliams
 /CHANGELOG.md                                                                @beauwilliams
+/rust/Cargo.lock                                                             @beauwilliams
+**/build.rs                                                                  @beauwilliams
+/.cargo/                                                                     @beauwilliams
+/rust/.cargo/                                                                @beauwilliams
+/Makefile                                                                    @beauwilliams
+/.gitattributes                                                              @beauwilliams
+/rust/rust-toolchain.toml                                                    @beauwilliams
+/rust/deny.toml                                                              @beauwilliams
+/rust/crates/garita-core/tests/contract/VERSION                              @beauwilliams
 /scripts/install.sh                                                          @beauwilliams
 /docs/rfc/RFC-1-garita-a-machine-native-gate-for-agent-authored-change.md    @beauwilliams
 /docs/rfc/RFC-2-adapters-and-native-tools.md                                 @beauwilliams

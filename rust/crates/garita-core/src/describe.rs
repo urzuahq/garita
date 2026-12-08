@@ -172,7 +172,13 @@ fn run_args() -> Vec<Arg> {
             "More files for --files, such as ones that begin with a dash.",
         )
     };
-    vec![trigger, base(), files, checks, after]
+    let actors = valued(
+        ArgKind::Option,
+        "--actors",
+        ArgType::Path,
+        "A file outside the work tree, written by the CI host, given as --actors=<absolute path> to each native check whose gate command takes --actors, on a run with --base; without --base it is ignored unchecked. garita checks only that it is a regular file outside the work tree and never reads it. It is only as trustworthy as the run, since a change can add checks that rewrite it: write it where the run's checks cannot, or judge the decider verdict in a job the change cannot influence.",
+    );
+    vec![trigger, base(), actors, files, checks, after]
 }
 
 fn policy_args() -> Vec<Arg> {
