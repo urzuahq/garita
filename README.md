@@ -53,6 +53,8 @@ Silicon.
   `garita policy`'s answer, then the checks marked `session` at the merge base and the tip, run
   on the proposed bytes. It reads agent-cli-kit RFC-7's judge query on stdin, or `--path` and
   `--content` pairs, writes nothing and exits 1 for `refuse`.
+- garita gates its own pull requests: CI runs `garita run --trigger ci` with a pinned release
+  binary, never the one the change builds. See [CI enforcement](docs/reference/ci-enforcement.md).
 
 To install the latest release, with its build provenance checked by `gh`:
 

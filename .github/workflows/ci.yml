@@ -135,13 +135,83 @@ jobs:
           persist-credentials: false
       - run: make install-script-test
 
+  # A released binary and the base's installer, so a change cannot loosen the gate that judges it.
+  garita:
+    name: garita run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      GARITA_PIN_VERSION: v0.4.0
+      GARITA_PIN_SHA256: ae48023d03ddc86084ab2433c15258aa7c6073d6f7b598e79c11225542ed8306
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: choose the base
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE_REF: ${{ github.base_ref }}
+          QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request) base="origin/$PR_BASE_REF"; installer_ref="origin/$PR_BASE_REF" ;;
+            merge_group) base="$QUEUE_BASE_SHA"; installer_ref="$QUEUE_BASE_SHA" ;;
+            push)
+              if [ -z "$PUSH_BEFORE" ] || [ -z "${PUSH_BEFORE//0/}" ]; then
+                echo "::notice::push has no previous commit to measure against; garita run skipped"
+                base=""
+              else
+                base="$PUSH_BEFORE"
+              fi
+              installer_ref="$base" ;;
+            *) echo "::error::no base rule for event $EVENT"; exit 1 ;;
+          esac
+          if [ -n "$base" ]; then git rev-parse --verify --quiet "$base^{commit}" >/dev/null \
+            || { echo "::error::base $base is not a commit in this checkout"; exit 1; }; fi
+          echo "base=$base" >>"$GITHUB_OUTPUT"
+          echo "installer_ref=$installer_ref" >>"$GITHUB_OUTPUT"
+      - name: install the pinned garita release
+        if: steps.base.outputs.base != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLER_REF: ${{ steps.base.outputs.installer_ref }}
+        run: |
+          git show "$INSTALLER_REF:scripts/install.sh" >"$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$GARITA_PIN_VERSION" --sha256 "$GARITA_PIN_SHA256" \
+            --dir "$RUNNER_TEMP/garita-bin"
+      - name: garita run --trigger ci
+        if: steps.base.outputs.base != ''
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+        run: |
+          set +e
+          "$RUNNER_TEMP/garita-bin/garita" run --trigger ci --base "$BASE" >"$RUNNER_TEMP/garita-report.json"
+          code=$?
+          set -e
+          jq -c '{status, blocking, risk: (.risk | {class, needs_person, met, enforced}), findings,
+            checks: [.checks[]? | {name, status}]}' "$RUNNER_TEMP/garita-report.json" || true
+          echo "garita run exited $code"
+          exit "$code"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() && steps.base.outputs.base != '' }}
+        with:
+          name: garita-report
+          path: ${{ runner.temp }}/garita-report.json
+          if-no-files-found: ignore
+
   # The one required check. A failure, a cancellation and a skip all fail it,
   # with two exceptions: `changeset` exists on pull requests alone, and on a pull
   # request `classify` called docs-only, `checks` and `install-script-macos`
   # may skip.
   ci:
     name: ci
-    needs: [classify, checks, records, changeset, release-invariants, install-script, install-script-macos]
+    needs: [classify, checks, records, changeset, release-invariants, install-script, install-script-macos, garita]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
