@@ -361,3 +361,18 @@ fn a_symlink_loop_is_a_usage_error() {
     );
     assert!(calls(&repo, "urzua").is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_actors_file_in_the_work_tree_spelled_in_another_case_is_refused() {
+    let repo = Repo::new();
+    feature(&repo, "");
+    takes_actors(&repo, "urzua");
+    repo.write("ci/actors.json", "{}");
+    let mut request = repo.request(Trigger::Push);
+    request.base = Some("main".into());
+    request.actors = Some(repo.base().join("REPO/ci/actors.json"));
+    let out = repo.run_request(&request);
+    refused_as_usage(&out);
+    assert!(calls(&repo, "urzua").is_empty());
+}
