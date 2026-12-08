@@ -215,14 +215,15 @@ Only `schema_version` is required. The defaults that matter most:
 
 `{files}` and `{affected}` are filled from the trigger's scope. A check with `{files}` and no matching
 files is skipped with a `no-input` finding at `info`, so the skip is visible. So is a check that
-declares `globs` when no file in the trigger's scope matches them, whether or not it takes `{files}`;
-`ci` and `merge` use scope `all`, so they still run it whenever matching files exist. Amended
-2026-12-08, in answer to "garita: skip a check when the change touches none of its paths?": "a) Amend
-RFC-1 §3: a check that declares globs is skipped with no-input (info, passes) when no file in the
-trigger's scope matches them, whether or not it takes {files}. ci and merge use scope all, so they
-still run it whenever matching files exist. Decision 404 is unchanged for checks that did run."
-(decision 1837). A check whose tool examined
-nothing gets a `no-op` finding: a `warning` when the tool exited zero, an `error` when it did not. A zero-exit `no-op` is also an `error` when a class that enforces it requires the check at
+declares `globs` when no file in the trigger's scope matches them, whether or not it takes
+`{files}`; `ci` and `merge` use scope `all` by default, so they still run it whenever matching files
+exist, though `triggers.ci.scope: changed` is allowed. Amended 2026-12-08, in answer to "garita:
+skip a check when the change touches none of its paths?": "a) Amend RFC-1 §3: a check that declares
+globs is skipped with no-input (info, passes) when no file in the trigger's scope matches them,
+whether or not it takes {files}. ci and merge use scope all, so they still run it whenever matching
+files exist. Decision 404 is unchanged for checks that did run." (decision 1837). A check whose tool
+examined nothing gets a `no-op` finding: a `warning` when the tool exited zero, an `error` when it
+did not. A zero-exit `no-op` is also an `error` when a class that enforces it requires the check at
 that trigger (RFC-3 §3); otherwise it stays a `warning`. Amended 2026-11-29, in answer to "Amend
 Accepted RFC-1 so a no-op on a required, enforced check is an error?": "yes, amend" (decision 404).
 Where a no-op fails a required check, RFC-3 §3 counts the whole check (decision 403). A check with

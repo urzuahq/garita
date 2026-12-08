@@ -99,22 +99,66 @@ fn at_ci_with_scope_all_a_globbed_check_is_skipped_when_no_file_matches() {
 }
 
 #[test]
-fn exclude_and_cwd_narrow_what_counts_as_a_match() {
-    for extra in [
+fn exclude_narrows_what_counts_as_a_match() {
+    let repo = Repo::new();
+    repo.config(&config(
+        &repo,
         "    globs: ['records/**']\n    exclude: ['records/gen/**']\n",
-        "    globs: ['records/**']\n    cwd: docs\n",
-    ] {
-        let repo = Repo::new();
-        repo.config(&config(&repo, extra));
-        repo.write("records/gen/a.json", "a\n");
-        repo.write("docs/a.md", "a\n");
-        repo.stage(&["records/gen/a.json"]);
-        if extra.contains("cwd") {
-            repo.write("records/a.json", "a\n");
-            repo.stage(&["records/a.json"]);
-        }
-        assert_skipped(&repo, Trigger::Commit);
-    }
+    ));
+    repo.write("records/gen/a.json", "a\n");
+    repo.stage(&["records/gen/a.json"]);
+    assert_skipped(&repo, Trigger::Commit);
+}
+
+#[test]
+fn cwd_does_not_narrow_what_counts_as_a_match() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, "    globs: ['records/**']\n    cwd: docs\n"));
+    repo.write("records/a.json", "a\n");
+    repo.write("docs/a.md", "a\n");
+    repo.stage(&["records/a.json"]);
+    assert_ran(&repo, Trigger::Commit);
+}
+
+#[test]
+fn a_staged_deletion_matching_the_globs_runs_the_check() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, "    globs: ['records/**']\n"));
+    repo.write("records/a.json", "a\n");
+    repo.commit_all("base");
+    repo.git(&["rm", "-q", "records/a.json"]);
+    assert_ran(&repo, Trigger::Commit);
+}
+
+#[test]
+fn a_staged_deletion_matching_nothing_is_skipped() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, "    globs: ['records/**']\n"));
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("base");
+    repo.git(&["rm", "-q", "docs/a.md"]);
+    assert_skipped(&repo, Trigger::Commit);
+}
+
+#[test]
+fn a_rename_away_from_the_globs_runs_the_check() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, "    globs: ['records/**']\n"));
+    repo.write("records/a.json", "a\n");
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("base");
+    repo.git(&["mv", "records/a.json", "docs/a.json"]);
+    assert_ran(&repo, Trigger::Commit);
+}
+
+#[test]
+fn a_deletion_in_the_change_matching_the_globs_runs_the_check_at_push() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, "    globs: ['records/**']\n"));
+    feature(&repo, "docs/a.md");
+    repo.git(&["rm", "-q", "records/a.json"]);
+    repo.commit_all("delete");
+    assert_ran(&repo, Trigger::Push);
 }
 
 #[test]

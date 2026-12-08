@@ -105,6 +105,24 @@ fn a_globbed_check_without_files_still_fails_the_class_when_a_matching_file_chan
 }
 
 #[test]
+fn a_globbed_check_without_files_is_not_narrowed_by_cwd_when_the_class_needs_it() {
+    let both = |r: &Repo| {
+        let fail = r.tool("fail", "exit 1");
+        config(
+            ENFORCED,
+            &format!(
+                "  rust:\n    run: {fail}\n    cwd: src\n    globs: ['src/**', 'toolchain']\n    on: [ci]\n"
+            ),
+        )
+    };
+    let repo = branched(both, both, "toolchain");
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(check(r, "rust").status, CheckStatus::Fail, "{r:#?}");
+    assert_eq!(risk(r).met, Some(false));
+}
+
+#[test]
 fn an_observed_docs_only_change_meets_a_class_whose_base_rust_check_has_no_input() {
     let repo = docs_only(OBSERVED);
     assert_counted(&repo, &repo.run_at(Trigger::Ci).report);

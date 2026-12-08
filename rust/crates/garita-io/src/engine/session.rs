@@ -865,7 +865,7 @@ fn required(
             && checks.find(&entry.name).is_some_and(|o| {
                 skips_for_input(o.check)
                     && scope.is_some_and(|s| !s.explicit)
-                    && !plan::selects(o.check, touched)
+                    && !selected_by(o.check, touched)
             })
             && has(&entry.name, &["no-input"])
     };
@@ -936,6 +936,16 @@ fn without_files(checks: &Checks<'_>) -> BTreeSet<String> {
 /// declares `globs`.
 fn skips_for_input(check: &Check) -> bool {
     takes_files(check) || (matches!(check.form, CheckForm::Run { .. }) && !check.globs.is_empty())
+}
+
+/// Whether `paths` include one that the definition selects: for a check without `{files}`, which
+/// runs over the whole tree, one its globs and excludes leave; else one it is given.
+fn selected_by(check: &Check, paths: &[String]) -> bool {
+    if takes_files(check) {
+        plan::selects(check, paths)
+    } else {
+        !plan::inputs(check, paths).is_empty()
+    }
 }
 
 /// Whether a check is given the files in scope; a native check is given paths only through

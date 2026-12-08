@@ -227,7 +227,8 @@ checks:
     in scope matches them (RFC-1 §3). Amended 2026-12-08, in answer to "garita: skip a check when
     the change touches none of its paths?": "a) Amend RFC-1 §3: a check that declares globs is
     skipped with no-input (info, passes) when no file in the trigger's scope matches them, whether
-    or not it takes {files}. ..." (decision 1837).
+    or not it takes {files}. ci and merge use scope all, so they still run it whenever matching
+    files exist. Decision 404 is unchanged for checks that did run." (decision 1837).
 - **Observe before enforcing.** With `enforce: false` the class is matched and reported in full, and
   its requirements decide nothing: a missed requirement is a `risk` finding at `info`, and the report
   says the class was observed. Every receipt records the class matched, so a repository can measure
