@@ -724,8 +724,13 @@ impl<'a> Session<'a> {
         if self.request.actors.is_none() || self.actors_forwarded.load(Ordering::Relaxed) {
             return None;
         }
-        let message = "the --actors file was given to no check: only a native check whose gate \
-                       command takes --actors receives it, on a run with a base ref";
+        let message = if self.request.base.is_none() {
+            "the --actors file was ignored: this run has no --base, and only a run with a base \
+             ref forwards it"
+        } else {
+            "the --actors file was given to no check: only a native check whose gate command \
+             takes --actors receives it, and only when that check runs"
+        };
         Some(run_finding(
             Severity::Info,
             "actors-unused",

@@ -153,12 +153,22 @@ pub fn actors_file(dir: &Path, root: &Path, given: &Path) -> Result<String, RunE
     let unreadable = |e: std::io::Error| {
         RunError::usage(format!("the --actors file `{shown}` cannot be read: {e}"))
     };
+    let dir = std::fs::canonicalize(dir).map_err(unreadable)?;
     let (resolved, links) = resolve(&dir.join(given)).map_err(unreadable)?;
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let inside = links
+    // A case-insensitive or normalizing volume accepts other spellings of the root, which only
+    // the volume's own spelling, as canonicalize returns it, compares equal to.
+    let on_disk = |p: &PathBuf| match (p.parent().map(std::fs::canonicalize), p.file_name()) {
+        (Some(Ok(parent)), Some(name)) => parent.join(name),
+        _ => p.clone(),
+    };
+    let spellings: Vec<PathBuf> = links
         .iter()
         .chain(std::iter::once(&resolved))
-        .find_map(|p| p.strip_prefix(&root).ok());
+        .flat_map(|p| [p.clone(), on_disk(p)])
+        .chain(std::fs::canonicalize(&resolved).ok())
+        .collect();
+    let inside = spellings.iter().find_map(|p| p.strip_prefix(&root).ok());
     if let Some(inside) = inside {
         return Err(RunError::usage(format!(
             "the --actors file `{}` lies inside the work tree, where a change under review \

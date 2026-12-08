@@ -322,3 +322,42 @@ fn a_run_without_a_base_ref_ignores_actors_unchecked_and_reports_them_unused() {
     }
     assert!(!calls(&repo, "urzua").iter().any(|c| c.contains("--actors")));
 }
+
+#[test]
+fn a_relative_link_target_climbing_into_the_work_tree_is_refused() {
+    let repo = Repo::new();
+    feature(&repo, "");
+    takes_actors(&repo, "urzua");
+    repo.write("ci/actors.json", "{}");
+    let outside = repo.base().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let link = outside.join("link");
+    std::os::unix::fs::symlink("../repo/ci/actors.json", &link).unwrap();
+    let mut request = repo.request(Trigger::Push);
+    request.base = Some("main".into());
+    request.actors = Some(link);
+    let out = repo.run_request(&request);
+    refused_as_usage(&out);
+    assert!(calls(&repo, "urzua").is_empty());
+}
+
+#[test]
+fn a_symlink_loop_is_a_usage_error() {
+    let repo = Repo::new();
+    feature(&repo, "");
+    takes_actors(&repo, "urzua");
+    let a = repo.base().join("a");
+    let b = repo.base().join("b");
+    std::os::unix::fs::symlink(&b, &a).unwrap();
+    std::os::unix::fs::symlink(&a, &b).unwrap();
+    let mut request = repo.request(Trigger::Push);
+    request.base = Some("main".into());
+    request.actors = Some(a);
+    let out = repo.run_request(&request);
+    assert_eq!(out.report.status, RunStatus::NotRun, "{:#?}", out.report);
+    assert_eq!(
+        out.report.error_kinds.as_deref(),
+        Some(&[ErrorKind::Usage][..])
+    );
+    assert!(calls(&repo, "urzua").is_empty());
+}
