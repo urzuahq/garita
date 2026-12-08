@@ -47,9 +47,8 @@ jobs:
       - if: steps.app.outputs.configured == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: true
+          persist-credentials: false
           fetch-depth: 0
-          token: ${{ steps.app-token.outputs.token }}
       - if: steps.app.outputs.configured == 'true'
         uses: urzuahq/platform/ci/actions/install-knope@21886db0427ea52c580734377df87e3ee8f5cb36 # v0.6.0
       # knope.toml's prepare-release runs `cargo check` to refresh Cargo.lock after the bump.
@@ -65,16 +64,17 @@ jobs:
         run: |
           git config user.name "garita-release-bot"
           git config user.email "garita-release-bot@users.noreply.github.com"
+      # Runs with no token: `cargo check` inside it runs dependency build scripts.
       # Only knope's `releases::no_release` is tolerated; anything else fails the job.
-      - name: open or update the release PR
+      - name: commit the release on a local branch
+        id: prepare
         if: steps.app.outputs.configured == 'true'
-        env:
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -uo pipefail
           out=$(knope prepare-release --verbose 2>&1) && rc=0 || rc=$?
           printf '%s\n' "$out"
           if [ "$rc" -eq 0 ]; then
+            echo "prepared=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           .github/scripts/release-guard.sh .changeset "$out"
@@ -83,3 +83,32 @@ jobs:
             1) exit 1 ;;
             *) echo "::error::knope prepare-release failed (exit $rc)"; exit "$rc" ;;
           esac
+      - name: push the release branch
+        if: steps.prepare.outputs.prepared == 'true'
+        env:
+          TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            push --force "https://github.com/$REPO.git" HEAD:refs/heads/release
+      - name: open or update the release PR
+        if: steps.prepare.outputs.prepared == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml | head -1)
+          title="chore: prepare release $version"
+          body=$(printf "Opened by knope's prepare-release workflow. Merging this PR tags and publishes the release described below.\n\n%s" \
+            "$(awk '/^## /{n++} n==1' CHANGELOG.md)")
+          if [ -n "$(gh pr list -R "$REPO" --head release --base main --state open --json number --jq '.[].number')" ]; then
+            gh pr edit release -R "$REPO" --title "$title" --body "$body"
+          else
+            gh pr create -R "$REPO" --base main --head release --title "$title" --body "$body"
+          fi
+          # The release PR consumes fragments rather than adding one.
+          gh pr edit release -R "$REPO" --add-label no-changeset
