@@ -513,6 +513,27 @@ fn a_test_weakening_check_whose_tests_match_nothing_in_the_tree_is_a_no_op() {
 }
 
 #[test]
+fn a_test_weakening_check_at_ci_with_no_remote_tracking_base_is_not_run() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, "", &WEAKENING.replace("[push]", "[ci]")));
+    repo.write("tests/a.rs", "#[test]\nfn adds() {}\n");
+    repo.commit_all("base");
+    let out = repo.run_unfetched(&repo.request(Trigger::Ci));
+    assert_eq!(out.report.status, RunStatus::NotRun);
+    assert_eq!(out.exit_code(), 2);
+    assert!(
+        out.report
+            .checks
+            .iter()
+            .all(|c| c.status == CheckStatus::NotRun),
+        "{:?}",
+        out.report.checks
+    );
+    let error = out.report.error.as_deref().unwrap();
+    assert!(error.contains("pass --base"), "{error}");
+}
+
+#[test]
 fn a_test_weakening_check_with_no_merge_base_is_not_run() {
     let repo = Repo::new();
     repo.config(&config(&repo, "", &WEAKENING.replace("[push]", "[ci]")));

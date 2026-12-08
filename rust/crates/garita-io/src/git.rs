@@ -816,9 +816,10 @@ pub fn hash_object(root: &Path, file: &Path) -> Result<ObjectId, GitError> {
     object_id("hash-object", &run_cmd(cmd)?)
 }
 
-/// Whether the index holds `path` (relative to `root`), so git tracks it.
-pub fn is_tracked(root: &Path, path: &str) -> Result<bool, GitError> {
-    let spec = format!(":(literal){path}");
+/// Whether the index holds `dir` (relative to `root`) or anything under it, matched ignoring case,
+/// as a case-insensitive filesystem reads a differently cased path from the same place.
+pub fn tracks_any_under(root: &Path, dir: &str) -> Result<bool, GitError> {
+    let spec = format!(":(literal,icase){dir}");
     let out = run(root, ["ls-files", "-z", "--cached", "--", &spec])?;
     Ok(!out.is_empty())
 }

@@ -151,7 +151,12 @@ impl<'a> Session<'a> {
     }
 
     fn run(mut self) -> Outcome {
-        if let Some(error) = self.remote_base_missing() {
+        let requires = requires_error(&self.loaded.config, &self.request.version);
+        if let Some(error) = requires
+            .is_none()
+            .then(|| self.remote_base_missing())
+            .flatten()
+        {
             return self.finish(None, Ran::default(), Some(error));
         }
         let judged = risk::judge(
@@ -166,7 +171,7 @@ impl<'a> Session<'a> {
         self.base = judged.base;
         self.tip = judged.tip;
         self.touched = judged.touched;
-        if let Some(error) = requires_error(&self.loaded.config, &self.request.version) {
+        if let Some(error) = requires {
             return self.finish(None, Ran::default(), Some(RunError::config(error)));
         }
         let mut scope = match scope::resolve(&self.root, self.policy(), self.request) {

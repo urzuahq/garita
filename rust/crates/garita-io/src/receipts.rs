@@ -24,6 +24,8 @@ pub enum ReceiptsError {
     Serialize(#[from] serde_json::Error),
     #[error("{0} resolves outside the repository; garita will not write or delete there")]
     OutsideRepository(String),
+    #[error("{0} is reached through a link; garita reads receipts only from the directory itself")]
+    Redirected(String),
     #[error("`{0}` cannot name a check's output file")]
     BadCheckName(String),
     #[error(transparent)]
@@ -88,14 +90,18 @@ impl Stored {
     }
 }
 
-/// Why `stored` cannot speak for this repository's history, if it cannot: git tracks it, so a
-/// change could have committed it; or the commit it was written at is not HEAD or an ancestor of
-/// HEAD; or, written at the commit trigger, which records no commit, the tree it names is not in
-/// this repository. A git error counts against it.
+/// Why `stored` cannot speak for this repository's history, if it cannot: the store is not
+/// `<root>/.garita/receipts` itself; or git tracks anything under it, in any case, so a change could
+/// have committed a receipt; or the commit it was written at is not HEAD or an ancestor of HEAD;
+/// or, written at the commit trigger, which records no commit, the tree it names is the empty tree
+/// or not in this repository. A git error counts against it.
 pub fn vouch(root: &Path, stored: &Stored) -> Result<(), String> {
     let failed = |e: GitError| format!("git could not vet it: {e}");
-    if git::is_tracked(root, &stored.relative()).map_err(failed)? {
-        return Err("git tracks it, so a change could have committed it".into());
+    canonical_store(root).map_err(|e| e.to_string())?;
+    if git::tracks_any_under(root, DIR).map_err(failed)? {
+        return Err(format!(
+            "git tracks a file under {DIR}, so a change could have committed it"
+        ));
     }
     let receipt = &stored.receipt;
     let Some(commit) = &receipt.commit else {
@@ -104,6 +110,11 @@ pub fn vouch(root: &Path, stored: &Stored) -> Result<(), String> {
             return Err("it names no commit, but HEAD has one".into());
         }
         let tree = &receipt.tree;
+        if EMPTY_TREES.contains(&tree.as_str()) {
+            return Err(format!(
+                "it names the empty tree {tree}, which every repository has"
+            ));
+        }
         return match git::is_tree(root, tree.as_str()).map_err(failed)? {
             true => Ok(()),
             false => Err(format!(
@@ -125,6 +136,23 @@ pub fn vouch(root: &Path, stored: &Stored) -> Result<(), String> {
             "it names commit {commit}, which is not HEAD or an ancestor of HEAD"
         )),
     }
+}
+
+const EMPTY_TREES: [&str; 2] = [
+    "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+];
+
+/// The store's directory when it is `<root>/.garita/receipts` itself, not reached through a link.
+fn canonical_store(root: &Path) -> Result<Option<PathBuf>, ReceiptsError> {
+    let Some(real) = store(root, false)? else {
+        return Ok(None);
+    };
+    let real_root = fs::canonicalize(root).map_err(io_err(root, root))?;
+    if real != real_root.join(".garita").join("receipts") {
+        return Err(ReceiptsError::Redirected(shown(root, &root.join(DIR))));
+    }
+    Ok(Some(real))
 }
 
 /// The store's directory, created if missing and checked to lie inside the repository.
@@ -202,7 +230,7 @@ fn run_id_of(name: &str) -> Option<&str> {
 
 /// Every receipt, newest first by the time and run id in its name.
 pub fn list(root: &Path) -> Result<Listing, ReceiptsError> {
-    let Some(dir) = store(root, false)? else {
+    let Some(dir) = canonical_store(root)? else {
         return Ok(Listing::default());
     };
     let mut names = Vec::new();

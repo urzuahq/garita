@@ -500,3 +500,64 @@ fn a_remote_tracking_base_adds_no_local_finding_at_push() {
     let out = repo.run_at(Trigger::Push);
     assert!(!run_rules(&out.report).contains(&"base-local"));
 }
+
+/// `main` two commits deep with `origin/main` at its tip, the checked-out `feature` one commit past
+/// it, and `shadow` run to make a ref named `origin/main` at `main`'s first commit.
+fn feature_with_a_shadowed_origin_main(shadow: &[&str]) -> Repo {
+    let repo = Repo::new();
+    repo.config(&format!(
+        "triggers: {{ ci: {{ scope: changed }} }}\n{}",
+        recorder_config(&repo, "    on: [ci]\n")
+    ));
+    repo.write("old.ts", "o\n");
+    repo.commit_all("base");
+    repo.write("mid.ts", "m\n");
+    repo.commit_all("mid");
+    repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    let mut args = shadow.to_vec();
+    args.extend(["origin/main", "main~1"]);
+    repo.git(&args);
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("new.ts", "n\n");
+    repo.commit_all("change");
+    repo
+}
+
+#[test]
+fn ci_measures_against_the_remote_tracking_ref_not_a_tag_or_branch_sharing_its_name() {
+    for shadow in [&["tag"][..], &["branch"][..]] {
+        let repo = feature_with_a_shadowed_origin_main(shadow);
+        let out = repo.run_unfetched(&repo.request(Trigger::Ci));
+        assert_eq!(out.exit_code(), 0, "{:?}", out.report.error);
+        assert_eq!(files_seen(&repo), ["new.ts"], "{shadow:?}");
+    }
+}
+
+#[test]
+fn push_measures_against_the_local_branch_not_a_tag_sharing_its_name() {
+    let repo = feature_off_local_main();
+    repo.git(&["switch", "-q", "main"]);
+    repo.write("mid.ts", "m\n");
+    repo.commit_all("mid");
+    repo.git(&["tag", "main", "main~1"]);
+    repo.git(&["switch", "-q", "feature"]);
+    repo.git(&["rebase", "-q", "refs/heads/main"]);
+    let out = repo.run_at(Trigger::Push);
+    assert_eq!(out.exit_code(), 0, "{:?}", out.report.error);
+    assert_eq!(files_seen(&repo), ["new.ts"]);
+}
+
+#[test]
+fn ci_reports_an_unsatisfied_requires_before_a_missing_remote_base() {
+    let repo = feature_off_local_main();
+    repo.config(&format!(
+        "requires: '>=9.0.0'\n{}",
+        recorder_config(&repo, "    on: [ci]\n")
+    ));
+    repo.commit_all("requires");
+    let out = repo.run_unfetched(&repo.request(Trigger::Ci));
+    assert_eq!(out.exit_code(), 2);
+    let error = out.report.error.as_deref().unwrap();
+    assert!(error.contains(">=9.0.0"), "{error}");
+    assert!(!error.contains("pass --base"), "{error}");
+}

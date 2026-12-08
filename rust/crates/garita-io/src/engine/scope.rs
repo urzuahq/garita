@@ -9,13 +9,28 @@ use super::Request;
 use super::finding::{run_file_finding, run_finding};
 use crate::git::{self, GitError};
 
-const BASE_CANDIDATES: [&str; 5] = [
-    "origin/HEAD",
-    "origin/main",
-    "origin/master",
-    "main",
-    "master",
+/// Each fallback base by the short name messages show and the full ref resolved, so a tag or local
+/// branch that shares a short name cannot stand in for it.
+const BASE_CANDIDATES: [Candidate; 5] = [
+    Candidate::new("origin/HEAD", "refs/remotes/origin/HEAD", false),
+    Candidate::new("origin/main", "refs/remotes/origin/main", false),
+    Candidate::new("origin/master", "refs/remotes/origin/master", false),
+    Candidate::new("main", "refs/heads/main", true),
+    Candidate::new("master", "refs/heads/master", true),
 ];
+
+#[derive(Debug, Clone, Copy)]
+struct Candidate {
+    name: &'static str,
+    full: &'static str,
+    local: bool,
+}
+
+impl Candidate {
+    const fn new(name: &'static str, full: &'static str, local: bool) -> Self {
+        Self { name, full, local }
+    }
+}
 
 /// The base refs a run may fall back on when no `--base` is given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,15 +50,16 @@ impl Fallback {
         }
     }
 
-    fn candidates(self) -> impl Iterator<Item = &'static str> {
+    fn candidates(self) -> impl Iterator<Item = Candidate> {
         BASE_CANDIDATES
             .into_iter()
-            .filter(move |c| self == Self::Any || is_remote(c))
+            .filter(move |c| self == Self::Any || !c.local)
     }
-}
 
-fn is_remote(candidate: &str) -> bool {
-    candidate.contains('/')
+    fn tried(self) -> String {
+        let names: Vec<&str> = self.candidates().map(|c| c.name).collect();
+        names.join(", ")
+    }
 }
 
 /// The files a run covers, after any widening.
@@ -248,17 +264,19 @@ pub(crate) fn merge_base(
     }
     let current = git::current_branch(root)?;
     let mut passed_over = Vec::new();
-    for candidate in fallback.candidates() {
-        let local = !is_remote(candidate);
-        if local && (current.as_deref() == Some(candidate) || equals_head(root, candidate)?) {
-            passed_over.push(candidate);
+    for Candidate { name, full, local } in fallback.candidates() {
+        if local && (current.as_deref() == Some(name) || equals_head(root, full)?) {
+            passed_over.push(name);
             continue;
         }
-        match git::tip_and_merge_base(root, candidate) {
-            Ok(found) => return Ok(Ok(BaseRef::new(candidate, found, local))),
+        match git::tip_and_merge_base(root, full) {
+            Ok(found) => return Ok(Ok(BaseRef::new(name, found, local))),
             Err(GitError::RefNotFound(_)) => {}
-            Err(e @ (GitError::Shallow(_) | GitError::NoMergeBase(_))) => {
-                return Ok(Err(e.to_string()));
+            Err(GitError::Shallow(_)) => {
+                return Ok(Err(GitError::Shallow(name.into()).to_string()));
+            }
+            Err(GitError::NoMergeBase(_)) => {
+                return Ok(Err(GitError::NoMergeBase(name.into()).to_string()));
             }
             Err(e) => return Err(e),
         }
@@ -271,10 +289,9 @@ pub(crate) fn merge_base(
             passed_over.join(", ")
         )
     };
-    let tried: Vec<&str> = fallback.candidates().collect();
     Ok(Err(format!(
         "no base ref was found; tried {}{skipped}; pass --base",
-        tried.join(", ")
+        fallback.tried()
     )))
 }
 
@@ -291,15 +308,14 @@ pub(crate) fn remote_base_missing(root: &Path) -> Result<Option<String>, GitErro
         return Ok(None);
     }
     for candidate in Fallback::Remote.candidates() {
-        if git::resolve_commit(root, candidate)?.is_some() {
+        if git::resolve_commit(root, candidate.full)?.is_some() {
             return Ok(None);
         }
     }
-    let tried: Vec<&str> = Fallback::Remote.candidates().collect();
     Ok(Some(format!(
         "the ci trigger measures the change only against a ref fetched from the remote, and none \
          of {} names a commit here; pass --base origin/<target branch>",
-        tried.join(", ")
+        Fallback::Remote.tried()
     )))
 }
 
