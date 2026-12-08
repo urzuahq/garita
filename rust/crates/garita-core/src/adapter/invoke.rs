@@ -34,6 +34,20 @@ fn format_of(args: &[String]) -> Option<&str> {
     option_value(args, "--format").or_else(|| option_value(args, "-f"))
 }
 
+/// Every value of Vitest's repeatable `--reporter`, up to any `--`.
+fn reporters(args: &[String]) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut args = args.iter().take_while(|a| *a != "--");
+    while let Some(arg) = args.next() {
+        if let Some(value) = arg.strip_prefix("--reporter=") {
+            found.push(value);
+        } else if arg == "--reporter" {
+            found.push(args.next().map_or("", String::as_str));
+        }
+    }
+    found
+}
+
 fn has_flag(argv: &[String], name: &str) -> bool {
     option_value(argv.get(1..).unwrap_or_default(), name).is_some()
 }
@@ -65,6 +79,17 @@ impl Adapter {
             },
             Adapter::Tsc if !has_flag(argv, "--pretty") => {
                 insert(argv, &["--pretty", "false"]);
+            }
+            Adapter::Vitest => {
+                let reporters = reporters(argv.get(1..).unwrap_or_default());
+                if reporters.is_empty() {
+                    insert(argv, &["--reporter=json"]);
+                } else if !reporters.contains(&"json") {
+                    return Err(format!(
+                        "the vitest parser reads `--reporter=json`, but the command passes `--reporter {}`",
+                        reporters.join(", ")
+                    ));
+                }
             }
             Adapter::Tsc | Adapter::Oxfmt | Adapter::ExitCode => {}
         }
@@ -158,6 +183,28 @@ mod tests {
         assert_eq!(
             completed(Adapter::Tsc, &["turbo", "type-check"], true),
             Ok(argv(&["turbo", "type-check"]))
+        );
+    }
+
+    #[test]
+    fn vitest_gets_the_json_reporter_unless_it_has_it() {
+        assert_eq!(
+            completed(Adapter::Vitest, &["vitest", "run"], false),
+            Ok(argv(&["vitest", "run", "--reporter=json"]))
+        );
+        for words in [
+            &["vitest", "run", "--reporter=json"][..],
+            &["vitest", "run", "--reporter", "json"],
+            &["vitest", "run", "--reporter=default", "--reporter", "json"],
+        ] {
+            assert_eq!(completed(Adapter::Vitest, words, false), Ok(argv(words)));
+        }
+        let err =
+            completed(Adapter::Vitest, &["vitest", "run", "--reporter=dot"], false).unwrap_err();
+        assert!(err.contains("--reporter dot"), "{err}");
+        assert_eq!(
+            completed(Adapter::Vitest, &["turbo", "test"], true),
+            Ok(argv(&["turbo", "test"]))
         );
     }
 

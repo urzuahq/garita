@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use garita_core::adapter::turbo::{self, CacheStatus};
 use garita_core::adapter::{
-    Adapter, FILES, Outcome, ParseContext, Parsed, ToolOutput, count_project_files,
+    Adapter, FILES, Outcome, ParseContext, Parsed, ToolOutput, count_project_files, report_file,
+    within_root,
 };
 
 const OXLINT: &str = "oxlint@1.94.0";
@@ -12,6 +13,8 @@ const OXFMT: &str = "oxfmt@0.79.0";
 const TSC: &str = "tsc@5.8.3";
 const TSGO: &str = "tsgo@7.0.0-dev.20260707.2";
 const TURBO: &str = "turbo@2.5.6";
+const VITEST4: &str = "vitest@4.1.12";
+const VITEST5: &str = "vitest@5.1.2";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recordings")
@@ -62,7 +65,9 @@ fn tools() -> BTreeSet<String> {
 
 #[test]
 fn every_recorded_tool_version_is_tested() {
-    let known: BTreeSet<String> = [OXLINT, OXFMT, TSC, TSGO, TURBO].map(String::from).into();
+    let known: BTreeSet<String> = [OXLINT, OXFMT, TSC, TSGO, TURBO, VITEST4, VITEST5]
+        .map(String::from)
+        .into();
     assert_eq!(tools(), known, "a recorded tool version has no test table");
 }
 
@@ -792,4 +797,91 @@ fn turbo_lint_logs_in_the_default_format_are_read_per_package() {
             ),
         ]
     );
+}
+
+/// A Vitest recording parsed as the engine does: from the report file Vitest named when it
+/// wrote one, with absolute paths made relative to the workspace.
+fn vitest_case(tool: &str, x: &Expect) {
+    let r = recording(tool, x.case);
+    let dir = root().join(tool).join(x.case);
+    let stdout = match report_file(&r.stdout) {
+        Some(_) => read(&dir.join("report.json")),
+        None => r.stdout.clone(),
+    };
+    let workspace = "/workspace";
+    let stdout = stdout.replace("<WORKSPACE>", workspace);
+    let output = ToolOutput {
+        stdout: &stdout,
+        stderr: &r.stderr,
+        exit_code: r.exit_code,
+    };
+    let context = ParseContext {
+        cwd: &r.cwd,
+        files: None,
+    };
+    let mut parsed = Adapter::Vitest.parse(&output, &context);
+    for f in &mut parsed.findings {
+        if let Some(file) = f.file.as_mut() {
+            *file = within_root(Path::new(workspace), Path::new(file.as_str()));
+        }
+    }
+    assert_case(tool, x, &parsed);
+}
+
+#[test]
+fn vitest_recordings() {
+    let failed = "vitest/test-failed";
+    let math = Some("packages/app/src/math.test.ts");
+    let assertion = "math subtracts: AssertionError: expected 2 to be 1 // Object.is equality";
+    let table = [
+        e("console-output", "clean", 0, Some(2)),
+        e("import-error", "findings", 1, Some(2)).first(
+            Some("packages/lib/src/broken.test.ts"),
+            None,
+            "vitest/file-failed",
+            "The test file failed: cannot load this module",
+        ),
+        e("no-test-files", "nothing", 0, Some(0)),
+        e("no-test-files-allowed", "nothing", 0, Some(0)),
+        e("no-test-matched-name", "nothing", 0, Some(2)),
+        e("one-failing", "findings", 1, Some(2)).first(math, Some(9), failed, assertion),
+        e("one-failing-in-package", "findings", 1, Some(1)).first(math, Some(9), failed, assertion),
+        e("one-failing-with-location", "findings", 1, Some(2)).first(
+            math,
+            Some(9),
+            failed,
+            assertion,
+        ),
+        e("output-file", "findings", 1, Some(1)).first(math, Some(9), failed, assertion),
+        e("passing-in-package", "clean", 0, Some(1)),
+        e("version", "crashed", 0, None),
+    ];
+    for tool in [VITEST4, VITEST5] {
+        let listed: BTreeSet<String> = table.iter().map(|x| x.case.to_string()).collect();
+        assert_eq!(cases(tool), listed, "{tool}");
+        for x in &table {
+            vitest_case(tool, x);
+        }
+    }
+}
+
+#[test]
+fn vitest_5_names_its_report_file_on_stdout() {
+    let r = recording(VITEST5, "one-failing-in-package");
+    assert_eq!(
+        report_file(&r.stdout),
+        Some("<WORKSPACE>/packages/app/.vitest/json/output.json")
+    );
+    let output = ToolOutput {
+        stdout: &r.stdout,
+        stderr: &r.stderr,
+        exit_code: r.exit_code,
+    };
+    let parsed = Adapter::Vitest.parse(&output, &ParseContext::default());
+    assert_eq!(
+        parsed.outcome,
+        Outcome::Findings,
+        "the exit code still blocks"
+    );
+    assert_eq!(parsed.findings[0].rule, "vitest/unrecognized-output");
 }

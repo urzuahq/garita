@@ -1,0 +1,5 @@
+---
+default: minor
+---
+
+A `vitest` parser reads Vitest's JSON reporter (`checks.test: { run: "vitest run --reporter=json", parser: vitest }`). It reads the report from stdout, as Vitest 4 and earlier print it, or from the file Vitest names on stdout, as Vitest 5 does by default and every version does with `--outputFile`. Each failed test is an `error` finding with rule `vitest/test-failed`, the test file relative to the repository, the line of its first stack frame in that file (else its `--includeTaskLocation` line), and a message with the test's full name and the first line of its failure; a test file that fails to load is a `vitest/file-failed` error. `examined.files` counts the test files. A run with no test files, or in which every test was skipped, is a no-op, not a pass; a run garita cannot read is a crash, or blocks when Vitest exited non-zero. garita adds `--reporter=json` when the command passes no `--reporter`, and refuses a command whose reporters do not include `json`. With `partition`, each package runs from its own directory and an absolute path a tool reports inside the repository is shown relative to it, for every adapter.

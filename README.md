@@ -23,8 +23,23 @@ Silicon.
 - `garita run` works: it reads `.garita/config.yaml`, resolves the scope from git, runs the checks
   with no shell, applies budgets, writes a receipt and prints one JSON verdict. It exits 0 when
   nothing blocks, 1 when something does, and 2 when it could not run.
-- Built-in adapters read oxlint, oxfmt and tsc output, and any other command through its exit code.
-  A task run through turbo is read from turbo's own run summary.
+- Built-in adapters read oxlint, oxfmt, tsc and Vitest output, and any other command through its
+  exit code. A task run through turbo is read from turbo's own run summary.
+- The `vitest` parser reads Vitest's JSON reporter, from stdout (Vitest 4 and earlier) or from the
+  file Vitest 5 and `--outputFile` name on stdout. Each failed test is an error at its test file,
+  on the line of its first stack frame in that file, and a test file that fails to load is one
+  too. `examined.files` counts the test files; a run with no test files, or with every test
+  skipped, is a no-op, not a pass. garita adds `--reporter=json` when the command has no
+  `--reporter`. With `partition`, each package runs from its own directory and paths come back
+  relative to the repository:
+
+  ```yaml
+  checks:
+    test:
+      run: vitest run --reporter=json
+      parser: vitest
+      partition: { by: dir, roots: ["packages/*"] }
+  ```
 - `garita hooks install` writes the `pre-commit` and `pre-push` hooks into the directory git uses,
   and does not overwrite a hook it did not write unless you pass `--replace`. `garita doctor` says whether the gate will run on
   this machine.

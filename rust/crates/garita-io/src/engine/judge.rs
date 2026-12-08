@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use garita_core::adapter::{
@@ -17,6 +18,7 @@ use super::finding::{finding, millis, plural, seconds};
 use super::plan::Plan;
 use super::turbo::TaskLog;
 use crate::process::{Finished, Outcome};
+use crate::shown::shown;
 
 /// What the receipt records about a check beyond its report entry.
 #[derive(Debug, Clone)]
@@ -70,6 +72,7 @@ pub fn kind_of(check: &Check, adapter: Option<Adapter>) -> CheckKind {
 }
 
 struct Tally<'a> {
+    root: &'a Path,
     config: &'a Config,
     plan: &'a Plan<'a>,
     findings: Vec<Finding>,
@@ -83,8 +86,9 @@ struct Tally<'a> {
     units: usize,
 }
 
-pub fn judge(plan: &Plan<'_>, executed: Executed) -> CheckResult {
+pub fn judge(root: &Path, plan: &Plan<'_>, executed: Executed) -> CheckResult {
     let mut tally = Tally {
+        root,
         config: plan.config,
         plan,
         findings: plan.findings.clone(),
@@ -195,8 +199,22 @@ impl Tally<'_> {
     }
 
     fn parsed(&mut self, output: &ToolOutput<'_>, cwd: &str, given: Option<u64>) {
+        let report = self.report(output.stdout, cwd);
+        let output = &ToolOutput {
+            stdout: report.as_deref().unwrap_or(output.stdout),
+            ..*output
+        };
         let context = ParseContext { cwd, files: given };
-        let parsed = self.plan.parser.parse(output, &context);
+        let mut parsed = self.plan.parser.parse(output, &context);
+        for f in &mut parsed.findings {
+            if let Some(file) = f
+                .file
+                .as_mut()
+                .filter(|f| Path::new(f.as_str()).is_absolute())
+            {
+                *file = shown(self.root, Path::new(file.as_str()));
+            }
+        }
         self.units += 1;
         for (unit, count) in parsed.examined {
             let sum = self.examined.entry(unit).or_insert(0);
@@ -219,6 +237,21 @@ impl Tally<'_> {
             Parsed::NotRun { reason } => {
                 let message = format!("checks.{name}: {}", reason.message);
                 self.not_run = Some(reason.with_message(message));
+            }
+        }
+    }
+
+    /// The report a tool wrote to a file and named on stdout; when it cannot be read, the parser
+    /// sees the output as printed and the reason is noted.
+    fn report(&mut self, stdout: &str, cwd: &str) -> Option<String> {
+        let named = self.plan.parser.report_file(stdout)?;
+        let path = self.root.join(cwd).join(named);
+        match fs::read_to_string(&path) {
+            Ok(text) => Some(text),
+            Err(e) => {
+                let place = shown(self.root, &path);
+                self.note(vec![format!("cannot read the report {place}: {e}")]);
+                None
             }
         }
     }

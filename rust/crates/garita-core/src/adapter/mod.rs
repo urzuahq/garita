@@ -18,12 +18,14 @@ mod oxlint_text;
 mod path;
 mod tsc;
 pub mod turbo;
+mod vitest;
 
 pub use exit_code::{is_noise, is_notable, last_lines, notable, printed_nothing, sanitize};
 pub use fingerprint::fingerprint;
 pub use invoke::complete_turbo_argv;
 pub use path::{rebase, within_root};
 pub use tsc::count_project_files;
+pub use vitest::report_file;
 
 pub const FILES: &str = "files";
 
@@ -282,20 +284,22 @@ pub enum Adapter {
     Oxlint,
     Oxfmt,
     Tsc,
+    Vitest,
     ExitCode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("unknown parser `{name}`; known parsers: oxlint, oxfmt, tsc, exit-code")]
+#[error("unknown parser `{name}`; known parsers: oxlint, oxfmt, tsc, vitest, exit-code")]
 pub struct UnknownParser {
     pub name: String,
 }
 
 impl Adapter {
-    pub const ALL: [Adapter; 4] = [
+    pub const ALL: [Adapter; 5] = [
         Adapter::Oxlint,
         Adapter::Oxfmt,
         Adapter::Tsc,
+        Adapter::Vitest,
         Adapter::ExitCode,
     ];
 
@@ -313,6 +317,7 @@ impl Adapter {
             Adapter::Oxlint => "oxlint",
             Adapter::Oxfmt => "oxfmt",
             Adapter::Tsc => "tsc",
+            Adapter::Vitest => "vitest",
             Adapter::ExitCode => "exit-code",
         }
     }
@@ -322,6 +327,7 @@ impl Adapter {
             Adapter::Oxlint => CheckKind::Lint,
             Adapter::Oxfmt => CheckKind::Format,
             Adapter::Tsc => CheckKind::Types,
+            Adapter::Vitest => CheckKind::Test,
             Adapter::ExitCode => CheckKind::Other,
         }
     }
@@ -338,6 +344,7 @@ impl Adapter {
             Adapter::Oxlint => oxlint::parse(output, context),
             Adapter::Oxfmt => oxfmt::parse(output, context),
             Adapter::Tsc => tsc::parse(output, context),
+            Adapter::Vitest => vitest::parse(output, context),
             Adapter::ExitCode => exit_code::parse(output, context),
         };
         parsed.blocking_on_failure(self.name(), output.exit_code)
@@ -356,6 +363,14 @@ impl Parser {
         match self {
             Parser::Adapter(adapter) => adapter.kind(),
             Parser::Native(reader) => reader.kind.unwrap_or(CheckKind::Other),
+        }
+    }
+
+    /// The file the tool says holds its report, when its parser reads one from a file.
+    pub fn report_file<'a>(&self, stdout: &'a str) -> Option<&'a str> {
+        match self {
+            Parser::Adapter(Adapter::Vitest) => report_file(stdout),
+            _ => None,
         }
     }
 

@@ -1,7 +1,7 @@
 # Tool recordings
 
 Real runs of the tools the adapters parse (oxlint, oxfmt, tsc, the TypeScript native compiler `tsgo`,
-turbo), kept as test fixtures. RFC-2 §3 and §5 explain why: the facts an adapter depends on are not
+turbo, Vitest), kept as test fixtures. RFC-2 §3 and §5 explain why: the facts an adapter depends on are not
 documented, so each adapter is written against a recording.
 
 ## Layout
@@ -28,7 +28,17 @@ cd workspace && pnpm install --frozen-lockfile && cd ..
 ./record.sh
 ```
 
-`record.sh` deletes `recordings/` and rewrites it, and removes its build output and turbo caches when
+Vitest is recorded on its own, in a sample it builds in a temporary directory, one directory per
+version given:
+
+```sh
+./record-vitest.sh 4.1.12 5.1.2
+```
+
+Each Vitest case that wrote its report to a file, as Vitest 5 does by default, also holds that file
+as `report.json`.
+
+`record.sh` deletes every recording but the Vitest ones and rewrites them, and removes its build output and turbo caches when
 it ends. It sets `NO_COLOR` and unsets the variables that make oxlint change its default format when
 it detects an agent.
 

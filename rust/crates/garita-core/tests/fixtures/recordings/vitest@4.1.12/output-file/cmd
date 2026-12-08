@@ -1,0 +1,5 @@
+packages/app
+vitest
+run
+--reporter=json
+--outputFile=report.json

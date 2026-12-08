@@ -414,7 +414,7 @@ impl<'a> Session<'a> {
         }
         for ((plan, done), slot) in plans.iter().zip(executed).zip(plan_slots) {
             if let Some(entry) = slots.get_mut(slot) {
-                *entry = Some(judge::judge(plan, done));
+                *entry = Some(judge::judge(&self.root, plan, done));
             }
         }
         for (slot, job) in regenerates {
