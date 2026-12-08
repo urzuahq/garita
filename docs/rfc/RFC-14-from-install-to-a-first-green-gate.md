@@ -127,8 +127,9 @@ with this RFC or not at all.
     head's blobs of that path, read through RFC-12 §1's isolated, hash-checked reads, and runs no
     head code. It is always `failure`, approved or not, for a tree, symbolic link, gitlink or mode
     `100755` at the head's path, for more than one merge base, for a tip whose `risk` section
-    cannot be read, for a head baseline with an entry whose `file` is absent at the head and is not
-    paired as a rename (§2.4), and for `baseline/adoption-mixed` (§2.5, Adoption). Otherwise it
+    cannot be read, for a head baseline that is `baseline/unreadable` (§2.2), for a head baseline
+    with an entry whose `file` is absent at the head, paired as a rename or not (§2.4), and for
+    `baseline/adoption-mixed` (§2.5, Adoption). Otherwise it
     is `success` when the change does not touch the path, only shrinks it, or adopts garita
     (§2.5, Adoption). Otherwise it is `success` only when approvals at the head meet the approvers
     open question 1 settles, counted by §1's rules: as many distinct approvers as the highest
@@ -152,8 +153,9 @@ with this RFC or not at all.
     `schema_version` (1), `target` (the poster's configured branch), `merge_base`, `tip` and `head`
     (commit ids), `blobs` (the baseline's blob id at each of the three, `null` where absent),
     `grown` (each grown tuple with its count and severity on each side), `needs` (each need judged,
-    with whether it is met and the approvals that met it) and `conclusion`. Agents read it; ci does
-    not.
+    with whether it is met and the approvals that met it), `conclusion` and `next_action`. Agents
+    read it; ci does not. For an entry whose `file` is absent at the head, `next_action` is
+    `garita baseline prune`, also when the entry came from the target.
   - **A base change.** A `pull_request` `edited` event whose `changes` include `base`, and whose
     new base is the poster's target, triggers the poster as an `opened` event would. It is not a
     re-judgment against a new target: the poster's judgment of a head does not depend on any pull
@@ -171,8 +173,9 @@ with this RFC or not at all.
   ruleset. "One App and one poster per target branch is assumed" becomes a requirement, which
   `doctor` can check as `doctor/baseline-growth-shared-poster` does. Settling that is RFC-11's.
 - **RFC-11 §6, renames.** The poster pairs renames for the baseline with §2.4's exact-content
-  rule, not git's similarity detection, so it and ci pair the same paths. When it judges growth, it
-  sums the head's entries that map to one tuple, as ci does (§2.4).
+  rule, not git's similarity detection, between the merge base and the head, so it and ci pair the
+  same paths. When it judges growth, it sums the head's entries that map to one tuple, as ci does
+  (§2.4).
 
 ## Decided
 
@@ -369,10 +372,10 @@ closed:
 #### 2.4 Which baseline applies
 
 - **Three sides.** garita reads the baseline at the merge base, at the tip of `--base` and at the
-  head, and maps every side's entries to the head's paths by the renames garita pairs (below). Then,
+  head, and maps every side's entries to the head's paths by the renames garita pairs (Renames,
+  below). Then,
   for each tuple, with a side that lacks it counted as 0:
-  - The tuple is **grown** when its head count or severity exceeds the merge base's, or it is
-    absent at the merge base.
+  - The tuple is **grown** when its head count or severity exceeds the merge base's.
   - When it is not grown and its `file` is not one the change touched, garita admits the head's
     entry.
   - Otherwise garita admits `min(head, tip + max(0, head − merge base))` findings. The severity is
@@ -444,14 +447,16 @@ closed:
   defined, and the poster posts `failure` for the same reason. At commit with no `--base`, garita
   reads HEAD's committed file as the merge base and the tip, and the staged one as the head. A
   staged change cannot alter HEAD's, and push and ci judge it again.
-- **Renames.** Every side's entries are moved to the head's paths before the counts are compared,
-  using the renames garita pairs between that side and the head; at commit with no `--base`, those
-  between HEAD and the index. An entry for the old path and one for the new path can then map to
-  one tuple:
-  - **To judge growth,** ci and the poster sum the head's entries that map to one tuple. A head
-    that keeps `a.ts: 5` after renaming `a.ts` to `b.ts` and adds `b.ts: 5` has 10 for that tuple,
-    which is grown over the merge base's 5 and needs a person. On the merge base and the tip, the
-    larger of the two counts is taken.
+- **Renames.** Every side's entries are moved to the head's paths before the counts are compared.
+  The merge base's and the head's entries move by the renames garita pairs between the merge base
+  and the head, and the tip's by those between the tip and the head; at commit with no `--base`,
+  where the merge base and the tip are HEAD, all three move by those between HEAD and the index.
+  The same merge base → head pairs decide `baseline/moved` and the poster's pairing. An
+  entry for the old path and one for the new path can then map to one tuple:
+  - **To judge growth,** ci and the poster sum the head's entries that map to one tuple, and take
+    the highest of their severities. A head that keeps `a.ts: 5` after renaming `a.ts` to `b.ts`
+    and adds `b.ts: 5` has 10 for that tuple, which is grown over the merge base's 5 and needs a
+    person. On the merge base and the tip, the larger of the two counts is taken.
   - **To admit,** ci takes the larger of the head's two counts, so a rename never admits more than
     one entry's count.
 - **A moved entry is the renaming change's to rewrite.** An entry in the head's own file whose
@@ -459,15 +464,19 @@ closed:
   with `fix` `garita baseline prune`, which rewrites its path. Like a stale entry, it is an `error`
   at ci and merge and a `warning` at commit and push (§2.6). The change that renames the file must
   therefore rewrite the entry itself, and no later change inherits the old path.
-- **An entry for an absent, unpaired file.** The poster posts `failure` for a head baseline with an
-  entry whose `file` is absent at the head and is not paired as a rename (RFC-11 §6, as amended).
-  Such an entry is stale at ci too, but ci is not a boundary (below), and if it merged, a later
-  change adding a file at that path would have its fresh findings admitted with no person.
+- **An entry for an absent file.** The poster posts `failure`, approved or not, for a head
+  baseline with an entry whose `file` is absent at the head, whether or not it is paired as a
+  rename (RFC-11 §6, as amended), with `next_action` `garita baseline prune`. ci already makes such
+  an entry an `error`, stale or moved, so honest work loses nothing. ci is not a boundary (below),
+  and if such an entry merged, a later change adding a file at that path would have its fresh
+  findings admitted with no person.
 - **How garita pairs renames.** garita does not use git's rename detection, whose similarity
   scoring and limits can differ between the git a ci runner has and the git the poster has. It
   pairs a path deleted on one side with a path added on the other only when both are regular-file
   blobs with the same blob id, and no other deleted or added path in the diff has that blob id. It
-  is a function of the two trees alone, so ci, the poster and `prune` pair the same paths. A
+  is a function of the two trees alone. `prune` pairs between the work tree and the merge base it
+  finds as `push` does, from `--base` or RFC-1 §2's base candidates, so ci, the poster and `prune`
+  pair the same paths for a committed head. A
   rename with edits, or one whose content another path shares, is not paired: its entries do not
   move, so the head's entry at the new path is a grown tuple and needs a person. That admits less,
   never more.
@@ -481,7 +490,9 @@ closed:
   the matches, and rewrites moved paths. It never adds a tuple, raises a count or raises a
   severity, so an agent may run it. It is the `next_action` of a stale entry. It writes its
   temporary file at the work tree's root, outside every protected pattern, and renames it over the
-  baseline. A change to `.garita/baseline.json` that only shrinks it needs no person (decision
+  baseline. When a rewritten path makes two entries one tuple, `prune` takes the larger of their
+  counts and the higher of their severities, then lowers both to the matches, so merging never
+  raises either. A change to `.garita/baseline.json` that only shrinks it needs no person (decision
   1704). For that file it is not a touched protected path and adds no class, and the rest of the
   change is classed as usual.
 - **`prune_id` keeps the ratchet tight for honest concurrent work.** Whenever `prune` lowers or
@@ -491,7 +502,9 @@ closed:
   since nothing runs ci on a push to the target. With it, the two lines differ, git reports a
   conflict, and the second change merges the target and runs `prune` again, a push that ci judges.
   Two prunes that delete one entry still merge cleanly, and rightly: each fixed all its findings.
-  `prune_id` is neither a count nor a severity, so changing it is never growth.
+  `prune_id` is neither a count nor a severity, so changing it is never growth. `baseline write`
+  likewise gives a fresh `prune_id` to every entry whose count or severity it raises, so two
+  approved growths of one entry conflict in git instead of merging cleanly and losing one delta.
 - **It is not a boundary.** A merge result that no ci run checks, or a hand edit that copies
   another open change's `prune_id`, can still leave a spare count on the target. That residual is
   bounded by approved counts: a spare count admits at most a finding with the same tuple that a
@@ -592,7 +605,9 @@ closed:
   `.garita/config.yaml`, the head adds it, and every path the change touches is under
   `.garita/**`. The target branch then has no gate for the change to weaken: the head's baseline
   applies to its own change, `baseline/grown` is not raised, and the poster posts
-  `garita/baseline-growth` as `success`. The poster judges this against its own configured target
+  `garita/baseline-growth` as `success`. ci runs the head's config, since the tip has none, and
+  that config defines the checks for staleness (§2.6). The poster judges this against its own
+  configured target
   only, never because some other branch a pull request names lacks a config. The head must add
   the config itself. Otherwise a change that adds only `baseline.json`, listing its own findings,
   could get `success` while the target lacks a config and merge just after the adopting change,
@@ -638,7 +653,9 @@ closed:
   - **At ci and merge,** every check with entries in the baseline runs at scope `all`, whatever its
     triggers, and staleness is judged over every entry, since a spare count in a file no change
     examines would otherwise never go stale. An entry whose `check` the tip's config does not
-    define is stale there too, since no check the target runs can use it. A change that adds a
+    define is stale there too, since no check the target runs can use it. When the tip has no
+    config, ci runs the head's, and the head's config defines the checks; otherwise every entry
+    of an adopting change (§2.5) would be stale. A change that adds a
     check and its entries together therefore fails at ci: add the check first, with no trigger
     that fails on its existing findings, then its entries as an approved growth, then its
     triggers.
@@ -769,11 +786,16 @@ command, the `next_action` an agent should expect, and what to do on any other a
   - a change that renames a file and leaves its entry's path unrewritten is `baseline/moved`, an
     `error` at ci and a `warning` at push, and passes once `prune` rewrites it;
   - PR1 renames `a.ts` to `b.ts`, keeps `a.ts: 5` and adds `b.ts: 5`: the head's sum of 10 is
-    grown, so `garita/baseline-growth` fails it unapproved, and ci reports `baseline/moved`. After
+    grown, `garita/baseline-growth` fails it approved or not, since `a.ts` is absent, and ci
+    reports `baseline/moved`. After
     `prune` leaves only `b.ts: 5`, a shrink, PR1 merges. PR2 then adds a new `a.ts` with 5 fresh
     findings, and they fail at ci as new: the target admits 5 findings, as a person approved;
-  - `garita/baseline-growth` fails, approved or not, for a head baseline with an entry whose
-    `file` is absent at the head and is not paired;
+  - `garita/baseline-growth` fails, approved or not, with `next_action` `garita baseline prune`,
+    for a head baseline with an entry whose `file` is absent at the head, paired or not, and for a
+    head baseline that is `baseline/unreadable`;
+  - `prune` merging two entries into one tuple never raises a count or a severity, and two
+    approved growths of one entry by `baseline write` conflict in git;
+  - an adopting change whose entries match the head's checks passes at ci with no stale entry;
   - `garita/baseline-growth` fails for an unapproved growth, a growth with fewer distinct approvers
     than the highest class's `approvals`, a tip whose `risk` cannot be read, and, approved or not,
     a symbolic link, a directory or a `100755` file at the path and `baseline/adoption-mixed`; it
