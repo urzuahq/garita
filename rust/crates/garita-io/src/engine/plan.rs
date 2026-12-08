@@ -42,6 +42,8 @@ pub struct Plan<'a> {
     pub required: bool,
     pub turbo: bool,
     pub env: Vec<(OsString, OsString)>,
+    /// The repository root as the tool sees it, with symlinks resolved; empty for a native check.
+    pub root: String,
 }
 
 #[derive(Debug, Clone)]
@@ -167,6 +169,10 @@ fn try_plan<'a>(
         required,
         turbo,
         env,
+        root: std::fs::canonicalize(root)
+            .unwrap_or_else(|_| root.to_path_buf())
+            .to_string_lossy()
+            .into_owned(),
     }))
 }
 

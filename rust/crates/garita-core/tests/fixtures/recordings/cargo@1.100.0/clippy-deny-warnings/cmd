@@ -1,0 +1,9 @@
+.
+cargo
+clippy
+--workspace
+--all-targets
+--message-format=json
+--
+-D
+warnings

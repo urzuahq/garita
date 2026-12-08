@@ -38,6 +38,13 @@ fn has_flag(argv: &[String], name: &str) -> bool {
     option_value(argv.get(1..).unwrap_or_default(), name).is_some()
 }
 
+/// A `--message-format` that prints diagnostics as JSON. `json-render-diagnostics` does not:
+/// cargo renders them as text on stderr instead.
+fn cargo_json(format: &str) -> bool {
+    let items: Vec<&str> = format.split(',').map(str::trim).collect();
+    items.iter().any(|i| i.starts_with("json")) && !items.contains(&"json-render-diagnostics")
+}
+
 impl Adapter {
     /// Appends what this adapter's parser needs when the command does not carry it already.
     /// Through turbo nothing is added: each task runs its package's own script, which may not
@@ -65,6 +72,17 @@ impl Adapter {
             },
             Adapter::Tsc if !has_flag(argv, "--pretty") => {
                 insert(argv, &["--pretty", "false"]);
+            }
+            Adapter::Cargo => {
+                match option_value(argv.get(1..).unwrap_or_default(), "--message-format") {
+                    None => insert(argv, &["--message-format=json"]),
+                    Some(format) if cargo_json(format) => {}
+                    Some(other) => {
+                        return Err(format!(
+                            "the cargo parser reads `--message-format=json`, but the command passes `--message-format {other}`"
+                        ));
+                    }
+                }
             }
             Adapter::Tsc | Adapter::Oxfmt | Adapter::ExitCode => {}
         }
@@ -158,6 +176,46 @@ mod tests {
         assert_eq!(
             completed(Adapter::Tsc, &["turbo", "type-check"], true),
             Ok(argv(&["turbo", "type-check"]))
+        );
+    }
+
+    #[test]
+    fn cargo_gets_json_messages_before_the_tools_own_arguments() {
+        assert_eq!(
+            completed(
+                Adapter::Cargo,
+                &["cargo", "clippy", "--workspace", "--", "-D", "warnings"],
+                false
+            ),
+            Ok(argv(&[
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--message-format=json",
+                "--",
+                "-D",
+                "warnings"
+            ]))
+        );
+        for words in [
+            &["cargo", "check", "--message-format=json"][..],
+            &["cargo", "test", "--message-format", "json-diagnostic-short"],
+            &[
+                "cargo",
+                "build",
+                "--message-format=json,json-diagnostic-rendered-ansi",
+            ],
+        ] {
+            assert_eq!(completed(Adapter::Cargo, words, false), Ok(argv(words)));
+        }
+        for format in ["short", "human", "json,json-render-diagnostics"] {
+            let words = ["cargo", "check", "--message-format", format];
+            let err = completed(Adapter::Cargo, &words, false).unwrap_err();
+            assert!(err.contains(format), "{err}");
+        }
+        assert_eq!(
+            completed(Adapter::Cargo, &["turbo", "run", "clippy"], true),
+            Ok(argv(&["turbo", "run", "clippy"]))
         );
     }
 

@@ -1,0 +1,7 @@
+   Compiling lib v0.1.0 (<WORKSPACE>/crates/lib)
+   Compiling app v0.1.0 (<WORKSPACE>/crates/app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+     Running unittests src/lib.rs (target/debug/build/app/982f57be21841083/out/app-982f57be21841083)
+     Running unittests src/lib.rs (target/debug/build/lib/54621edb0e0428c2/out/lib-54621edb0e0428c2)
+   Doc-tests app
+   Doc-tests lib

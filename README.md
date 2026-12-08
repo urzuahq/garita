@@ -25,6 +25,23 @@ Silicon.
   nothing blocks, 1 when something does, and 2 when it could not run.
 - Built-in adapters read oxlint, oxfmt and tsc output, and any other command through its exit code.
   A task run through turbo is read from turbo's own run summary.
+- The `cargo` parser reads `cargo clippy`, `check`, `build` and `test` with
+  `--message-format=json`, which garita adds when the command lacks it. Each compiler
+  diagnostic becomes a finding with its lint code as the rule (`clippy::needless_return`,
+  `rustc/E0308`) and its file relative to the repository, also when the check is partitioned by
+  package inside a workspace. A failed test becomes a `cargo/test-failed` finding with its panic
+  message. Set `kind: test` on a test check, since the parser's default kind is `lint`:
+
+  ```yaml
+  checks:
+    clippy:
+      run: cargo clippy --workspace --all-targets --message-format=json -- -D warnings
+      parser: cargo
+    test:
+      run: cargo test --workspace
+      parser: cargo
+      kind: test
+  ```
 - `garita hooks install` writes the `pre-commit` and `pre-push` hooks into the directory git uses,
   and does not overwrite a hook it did not write unless you pass `--replace`. `garita doctor` says whether the gate will run on
   this machine.
