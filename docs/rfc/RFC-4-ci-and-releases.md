@@ -68,8 +68,9 @@ the vendored contract.
 
 ### 2. Every released platform is tested
 
-The test job runs on Linux and on macOS. A platform is added to the release build only together
-with a test job for it.
+The test job runs on Linux on pull requests and in the merge queue, and on Linux and macOS on
+pushes to `main` and nightly. A platform is added to the release build only together with a test
+job for it.
 
 Tests run under a guard that fails when a test leaves anything behind in the temporary directory.
 The suite is not split across jobs while it runs in seconds; it is split when one run takes longer
