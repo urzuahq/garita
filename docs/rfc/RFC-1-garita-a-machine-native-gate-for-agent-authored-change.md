@@ -10,7 +10,8 @@ Author: beauwilliams
 > **Accepted, 2026-11-25.** The maintainer accepted RFC-1, RFC-2 and RFC-4 together, in answer to
 > "garita RFC-1, RFC-2, RFC-4: accept?": "I will accept each of the three RFCs. Let's go ahead with
 > that." (spoken and transcribed). RFC-3 was not part of that answer. Amended 2026-11-29 by
-> decision 404, and decided further by decisions 403 and 438; see Decided in review.
+> decision 404 and 2026-12-08 by decision 1837, and decided further by decisions 403 and 438; see
+> Decided in review.
 
 ## Summary
 
@@ -213,9 +214,15 @@ Only `schema_version` is required. The defaults that matter most:
   the path of its key.
 
 `{files}` and `{affected}` are filled from the trigger's scope. A check with `{files}` and no matching
-files is skipped with a `no-input` finding at `info`, so the skip is visible, and a check whose tool
-examined nothing gets a `no-op` finding: a `warning` when the tool exited zero, an `error` when it
-did not. A zero-exit `no-op` is also an `error` when a class that enforces it requires the check at
+files is skipped with a `no-input` finding at `info`, so the skip is visible. So is a check that
+declares `globs` when no file in the trigger's scope matches them, whether or not it takes `{files}`;
+`ci` and `merge` use scope `all`, so they still run it whenever matching files exist. Amended
+2026-12-08, in answer to "garita: skip a check when the change touches none of its paths?": "a) Amend
+RFC-1 §3: a check that declares globs is skipped with no-input (info, passes) when no file in the
+trigger's scope matches them, whether or not it takes {files}. ci and merge use scope all, so they
+still run it whenever matching files exist. Decision 404 is unchanged for checks that did run."
+(decision 1837). A check whose tool examined
+nothing gets a `no-op` finding: a `warning` when the tool exited zero, an `error` when it did not. A zero-exit `no-op` is also an `error` when a class that enforces it requires the check at
 that trigger (RFC-3 §3); otherwise it stays a `warning`. Amended 2026-11-29, in answer to "Amend
 Accepted RFC-1 so a no-op on a required, enforced check is an error?": "yes, amend" (decision 404).
 Where a no-op fails a required check, RFC-3 §3 counts the whole check (decision 403). A check with
@@ -552,6 +559,15 @@ Amended by the maintainer on 2026-11-29:
 - **A zero-exit no-op on a required, enforced check is an `error`** (§3), and a check whose
   `examined` reports a count and every count is zero is a no-op (§5), in answer to "Amend Accepted
   RFC-1 so a no-op on a required, enforced check is an error?": "yes, amend" (decision 404).
+
+Amended by the maintainer on 2026-12-08:
+
+- **A check that declares `globs` is skipped with `no-input` when no file in the trigger's scope
+  matches them** (§3), whether or not it takes `{files}`, in answer to "garita: skip a check when
+  the change touches none of its paths?": "a) Amend RFC-1 §3: a check that declares globs is skipped
+  with no-input (info, passes) when no file in the trigger's scope matches them, whether or not it
+  takes {files}. ci and merge use scope all, so they still run it whenever matching files exist.
+  Decision 404 is unchanged for checks that did run." (decision 1837).
 
 Decided by the maintainer on 2026-11-29:
 

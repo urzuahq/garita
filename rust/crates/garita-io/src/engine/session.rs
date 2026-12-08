@@ -843,7 +843,7 @@ fn unknown_error(picks: &[Pick<'_>]) -> Option<RunError> {
 /// requires, else every check that ran and is not advisory. One that crashed, timed out or
 /// carries a `no-op`, which judging raises only when the whole check examined nothing, has
 /// failed, even while the class is observed and its `crash` or `no-op` finding keeps its own
-/// severity. One the merge base's `{files}` definition skipped for no
+/// severity. One the merge base's `{files}` or `globs` definition skipped for no
 /// input is met (RFC-3 §3), unless `--files` set the scope or the definition selects a path the
 /// class was matched on. Every one is System 0 until a check can declare a system.
 fn required(
@@ -863,7 +863,7 @@ fn required(
         entry.status == CheckStatus::Skipped
             && checks.required_names().is_some()
             && checks.find(&entry.name).is_some_and(|o| {
-                takes_files(o.check)
+                skips_for_input(o.check)
                     && scope.is_some_and(|s| !s.explicit)
                     && !plan::selects(o.check, touched)
             })
@@ -930,6 +930,12 @@ fn without_files(checks: &Checks<'_>) -> BTreeSet<String> {
         .filter(|o| matches!(o.check.form, CheckForm::Run { .. }) && !takes_files(o.check))
         .map(|o| o.check.name.clone())
         .collect()
+}
+
+/// Whether a check can be skipped for having no input: it is given files, or a `run` check
+/// declares `globs`.
+fn skips_for_input(check: &Check) -> bool {
+    takes_files(check) || (matches!(check.form, CheckForm::Run { .. }) && !check.globs.is_empty())
 }
 
 /// Whether a check is given the files in scope; a native check is given paths only through

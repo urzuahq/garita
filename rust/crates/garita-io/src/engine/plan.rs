@@ -113,7 +113,8 @@ fn try_plan<'a>(
         ));
     }
     let given: usize = groups.values().map(Vec::len).sum();
-    if wants_files && given == 0 {
+    let unselected = !wants_files && !check.globs.is_empty() && !selects(check, &scope.files);
+    if (wants_files && given == 0) || unselected {
         let message = if files.is_empty() {
             "no file in scope matches this check, so it did not run"
         } else {

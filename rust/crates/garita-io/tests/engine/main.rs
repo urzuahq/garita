@@ -3,6 +3,7 @@ mod base_checks;
 mod budgets;
 mod builtins;
 mod doctor;
+mod globbed_no_files;
 mod hooks;
 mod judge;
 mod judge_native;
