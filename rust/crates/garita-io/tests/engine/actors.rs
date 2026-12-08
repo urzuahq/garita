@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use garita_core::report::{ErrorKind, RunStatus, Trigger};
 
 use crate::native::{calls, fake, native_config, report};
-use crate::support::{Repo, run_rules};
+use crate::support::{Repo, finding, run_rules};
 
 /// Declares `--actors` among the fake tool's gate command's args, as urzua 0.4.17 does.
 fn takes_actors(repo: &Repo, name: &str) {
@@ -89,7 +89,8 @@ fn a_tool_that_does_not_take_actors_runs_unchanged() {
     let out = repo.run_request(&request);
     assert_eq!(out.exit_code(), 0, "{:#?}", out.report);
     assert_eq!(calls(&repo, "urzua"), ["describe", "check --base main"]);
-    assert!(run_rules(&out.report).contains(&"actors-unused"));
+    let unused = &finding(&out.report, "actors-unused").message;
+    assert!(unused.contains("given to no check"), "{unused}");
 }
 
 #[test]
@@ -318,7 +319,8 @@ fn a_run_without_a_base_ref_ignores_actors_unchecked_and_reports_them_unused() {
         let out = repo.run_request(&request);
         assert_eq!(out.exit_code(), 0, "{:#?}", out.report);
         assert!(out.report.error.is_none(), "{:#?}", out.report);
-        assert!(run_rules(&out.report).contains(&"actors-unused"));
+        let unused = &finding(&out.report, "actors-unused").message;
+        assert!(unused.contains("has no --base"), "{unused}");
     }
     assert!(!calls(&repo, "urzua").iter().any(|c| c.contains("--actors")));
 }

@@ -153,11 +153,17 @@ pub fn actors_file(dir: &Path, root: &Path, given: &Path) -> Result<String, RunE
     let unreadable = |e: std::io::Error| {
         RunError::usage(format!("the --actors file `{shown}` cannot be read: {e}"))
     };
-    let dir = std::fs::canonicalize(dir).map_err(unreadable)?;
-    let (resolved, links) = resolve(&dir.join(given)).map_err(unreadable)?;
+    let start = if given.is_relative() {
+        std::fs::canonicalize(dir)
+            .map_err(|e| RunError::usage(format!("the working directory cannot be read: {e}")))?
+            .join(given)
+    } else {
+        given.to_path_buf()
+    };
+    let (resolved, links) = resolve(&start).map_err(unreadable)?;
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    // A case-insensitive or normalizing volume accepts other spellings of the root, which only
-    // the volume's own spelling, as canonicalize returns it, compares equal to.
+    // On macOS canonicalize returns the volume's stored spelling, so another case or
+    // normalization of the root compares equal; `same_directory` covers every other alias.
     let on_disk = |p: &PathBuf| match (p.parent().map(std::fs::canonicalize), p.file_name()) {
         (Some(Ok(parent)), Some(name)) => parent.join(name),
         _ => p.clone(),
@@ -169,11 +175,19 @@ pub fn actors_file(dir: &Path, root: &Path, given: &Path) -> Result<String, RunE
         .chain(std::fs::canonicalize(&resolved).ok())
         .collect();
     let inside = spellings.iter().find_map(|p| p.strip_prefix(&root).ok());
+    let inside = inside.map(|p| p.display().to_string()).or_else(|| {
+        let dirs = links
+            .iter()
+            .filter_map(|l| l.parent())
+            .chain(std::iter::once(resolved.as_path()));
+        dirs.flat_map(Path::ancestors)
+            .any(|a| same_directory(a, &root))
+            .then(|| shown.to_string())
+    });
     if let Some(inside) = inside {
         return Err(RunError::usage(format!(
-            "the --actors file `{}` lies inside the work tree, where a change under review \
-             could have committed it; write it outside the repository",
-            inside.display()
+            "the --actors file `{inside}` lies inside the work tree, where a change under review \
+             could have committed it; write it outside the repository"
         )));
     }
     if !std::fs::metadata(&resolved).map_err(unreadable)?.is_file() {
@@ -182,6 +196,21 @@ pub fn actors_file(dir: &Path, root: &Path, given: &Path) -> Result<String, RunE
         )));
     }
     Ok(resolved.to_string_lossy().into_owned())
+}
+
+/// Whether `a` is the directory `b` by identity, whatever spelling, case or mount reached it.
+#[cfg(unix)]
+fn same_directory(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.is_dir() && a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_directory(_: &Path, _: &Path) -> bool {
+    false
 }
 
 /// The most symlinks [`resolve`] follows, as Linux's `MAXSYMLINKS`.
