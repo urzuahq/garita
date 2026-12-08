@@ -15,6 +15,9 @@ pub const SCOPE_BASE_REF: &str = "base-ref";
 pub const STDIN_PATH: &str = "--stdin-path";
 /// The option that names the tool's configuration file.
 pub const CONFIG_OPTION: &str = "--config";
+/// The option a gate command declares when it reads the change's actors from a file the CI host
+/// wrote; garita forwards the path and never reads the file.
+pub const ACTORS_OPTION: &str = "--actors";
 
 /// What garita reads from a tool's `describe` (agent-cli-kit RFC-1 §3); other keys are ignored.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,9 +191,21 @@ pub enum Input {
     Paths(Vec<String>),
 }
 
+/// Whether a run on `input` passes `actors` to `command`: only a base-ref run, and only a
+/// command that declares the option.
+pub fn forwards_actors(command: &DescribedCommand, input: &Input) -> bool {
+    matches!(input, Input::Base(_)) && command.takes(ACTORS_OPTION)
+}
+
 /// `program`, the command's words, then the input; a dash-led path gets `./` so it is not
-/// read as an option.
-pub fn argv(program: &str, command: &DescribedCommand, input: &Input) -> Vec<String> {
+/// read as an option. `actors` is joined to its option, and given only where
+/// [`forwards_actors`] says.
+pub fn argv(
+    program: &str,
+    command: &DescribedCommand,
+    input: &Input,
+    actors: Option<&str>,
+) -> Vec<String> {
     let mut argv = vec![program.to_string()];
     argv.extend(command.name.split_whitespace().map(str::to_string));
     match input {
@@ -198,6 +213,9 @@ pub fn argv(program: &str, command: &DescribedCommand, input: &Input) -> Vec<Str
         Input::Base(base) => {
             argv.push("--base".to_string());
             argv.push(base.clone());
+            if let Some(actors) = actors.filter(|_| forwards_actors(command, input)) {
+                argv.push(format!("{ACTORS_OPTION}={actors}"));
+            }
         }
         Input::Paths(paths) => argv.extend(paths.iter().map(|p| {
             if p.starts_with('-') {
@@ -218,7 +236,7 @@ pub fn stdin_argv(
     config: Option<&str>,
     path: &str,
 ) -> Vec<String> {
-    let mut argv = argv(program, command, &Input::Default);
+    let mut argv = argv(program, command, &Input::Default, None);
     if let Some(config) = config {
         argv.push(format!("{CONFIG_OPTION}={config}"));
     }

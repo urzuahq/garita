@@ -52,6 +52,8 @@ pub struct Request {
     pub files: Option<Vec<String>>,
     /// Checks named on the command line: run exactly these.
     pub checks: Vec<String>,
+    /// The actors file forwarded to native checks that take `--actors` on a base-ref run.
+    pub actors: Option<PathBuf>,
 }
 
 impl Request {
@@ -63,6 +65,7 @@ impl Request {
             base: None,
             files: None,
             checks: Vec::new(),
+            actors: None,
         }
     }
 }

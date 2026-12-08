@@ -53,6 +53,9 @@ struct RunArgs {
     /// The ref a change is measured against
     #[arg(long)]
     base: Option<String>,
+    /// A file outside the work tree, written by the CI host, passed as `--actors=<absolute path>` to native checks that take it on a `--base` run, and ignored unchecked without `--base`; garita never reads it. It is only as trustworthy as the run, since a change can add checks that rewrite it: write it where the run's checks cannot, or judge the decider verdict in a job the change cannot influence
+    #[arg(long)]
+    actors: Option<PathBuf>,
     /// Repository-relative files that replace the trigger's scope; put files beginning with `-` after `--`
     #[arg(long, num_args = 0..)]
     files: Option<Vec<String>>,
@@ -354,6 +357,7 @@ fn run(args: RunArgs) -> ExitCode {
     let dir = current_dir();
     let mut request = Request::new(dir, VERSION, trigger);
     request.base = args.base;
+    request.actors = args.actors;
     request.checks = args.checks;
     request.files = match (args.files, args.rest.is_empty()) {
         (None, true) => None,

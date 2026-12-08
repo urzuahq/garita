@@ -20,6 +20,8 @@ pub struct Unit {
     /// Repository-relative, empty for the root.
     pub cwd: String,
     pub files: u64,
+    /// The argv carries the run's `--actors` file.
+    pub actors: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -230,6 +232,7 @@ fn unit(
         argv,
         cwd,
         files: u64::try_from(files.len()).unwrap_or(u64::MAX),
+        actors: false,
     })
 }
 
