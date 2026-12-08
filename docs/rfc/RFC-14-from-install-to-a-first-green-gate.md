@@ -89,7 +89,7 @@ with this RFC or not at all.
     `doctor/baseline-growth-not-required` applies and the tip holds `.garita/config.yaml`. ci is
     what holds a change to the baseline's counts and fails a stale entry. It is not pinned to an
     App: ci runs head code, so it is not a boundary against a hostile head (§2.4).
-  - `baseline.approvers` (open question 1) at the tip holding at least as many eligible members as
+  - `baseline.approvers` at the tip holding at least as many eligible members as
     the highest class's `approvals`, and at least one: members of the listed teams who are not bots
     or the agents' App, as RFC-11 §1 counts them. Fewer is `doctor/baseline-approvers-short` at
     `warning`, since growth then cannot pass. Membership that cannot be read is reported in the
@@ -132,9 +132,10 @@ with this RFC or not at all.
     `baseline/adoption-mixed` (§2.5, Adoption). Otherwise it
     is `success` when the change does not touch the path, only shrinks it, or adopts garita
     (§2.5, Adoption). Otherwise it is `success` only when approvals at the head meet the approvers
-    open question 1 settles, counted by §1's rules: as many distinct approvers as the highest
-    class's `approvals` at the tip, 1 when the tip has no `risk` section, and at least one, each
-    with §1's exclusions of the author, the pusher of the head and bots (§2.5, Who may approve).
+    that `baseline.approvers` names at the tip, counted by §1's rules: as many distinct approvers
+    as the highest class's `approvals` at the tip, 1 when the tip has no `risk` section, and at
+    least one, each with §1's exclusions of the author, the pusher of the head and bots (§2.5, Who
+    may approve).
     CODEOWNERS cannot express the need, since it depends on the file's content and not its path,
     so it passes decision 784's own test. It is not one of `garita/needs-person`'s needs, and its
     ruleset has no bypass actors, so a bypass of `garita/needs-person` for another need never lets
@@ -192,6 +193,14 @@ yes to both".
 The decision covered no more than these two. How the forge and the session are made to honour the
 first, the RFC-11 §3 coverage carve-out, the RFC-11 §6 changes and the RFC-12 §1 row, are this
 RFC's proposals and are accepted with it.
+
+Decided by the maintainer on 2026-12-08 (decision 1831). The question was: "garita RFC-14: who may
+approve baseline growth?" The answer was "a) A separate baseline.approvers setting in
+.garita/config.yaml, teams only, org admins not accepted, starting empty (no growth until filled)".
+
+3. Who may approve baseline growth is a separate `baseline.approvers` setting in
+   `.garita/config.yaml`: a list of teams only. An `OrganizationAdmin` is not accepted in it. It
+   starts empty, so no growth can be approved until a person fills it (§1.3, §2.5).
 
 ## Motivation
 
@@ -280,10 +289,10 @@ and a check against new suppressions is a check of its own, not proposed here. C
 and reported from the first run, and they block nothing until a person sets `enforce: true`. That is
 RFC-3's "observe before enforcing" applied to adoption.
 
-It also writes the setting that names who may approve baseline growth, empty. Until open question
-1 is answered, the text calls it `baseline.approvers`, the recommendation. An empty setting
-approves no growth, which fails closed. `config-template.yaml` gains the same setting, so the
-template and `init` stay one source.
+It also writes the setting that names who may approve baseline growth, `baseline.approvers`, empty.
+It is a list of teams only, read from the target tip, and an `OrganizationAdmin` entry is not
+accepted in it (decision 1831). An empty setting approves no growth, which fails closed.
+`config-template.yaml` gains the same setting, so the template and `init` stay one source.
 
 #### 1.4 Its report
 
@@ -583,13 +592,14 @@ closed:
   growth would land only as a protected change under RFC-11's flow. It does not keep adoption
   working. The ci job is required, and an entry landed ahead of its finding is stale at ci, an
   `error` (decision 1704), so after adoption growth could never land. A tool upgrade that rewrites
-  its messages (open question 2) would then have no way through but fixing every finding at once.
+  its messages (open question 1) would then have no way through but fixing every finding at once.
 - **No bypass.** The ruleset requiring `garita/baseline-growth` has no bypass actors, so neither a
   bypass of `garita/needs-person` nor any other bypass lets growth through. A list of growth bypass
   actors of its own is a later choice, not part of this RFC.
-- **Who may approve.** Open question 1. The poster reads the setting from the target tip only,
-  never the head or the merge base. The head would let a change pick its own approvers. The
-  merge base is an older state of the target that the tip has replaced: a team removed since
+- **Who may approve.** Decision 1831: `baseline.approvers`, a list of teams only. An
+  `OrganizationAdmin` is not accepted in it, and `init` writes it empty. The poster reads the
+  setting from the target tip only, never the head or the merge base. The head would let a change
+  pick its own approvers. The merge base is an older state of the target that the tip has replaced: a team removed since
   should no longer approve, and taking the stricter of the two would let that old state veto a
   team the target has since added. The tip cannot be changed without a change to
   `.garita/config.yaml`, which is protected and needs a person. A tip with no approvers set leaves
@@ -699,8 +709,8 @@ command, the `next_action` an agent should expect, and what to do on any other a
 1. **Install,** pointing to `install.md`'s two forms, with and without `gh`.
 2. **`garita init --dry-run`,** shown to a person, then `garita init`. In a gated session the
    second command ends the session (§1.2), so the person runs it or agrees to that. Review the
-   config, set `baseline.approvers` to the team that may approve baseline growth (open question
-   1), and commit it on a branch, not the target.
+   config, set `baseline.approvers` to the team that may approve baseline growth, and commit it
+   on a branch, not the target.
 3. **`garita doctor`,** and fix each local finding it reports, such as a missing tool or ignored
    receipts. Forge findings are expected until step 6.
 4. **`garita hooks install`.**
@@ -796,6 +806,8 @@ command, the `next_action` an agent should expect, and what to do on any other a
   - `prune` merging two entries into one tuple never raises a count or a severity, and two
     approved growths of one entry by `baseline write` conflict in git;
   - an adopting change whose entries match the head's checks passes at ci with no stale entry;
+  - an `OrganizationAdmin` entry in `baseline.approvers` is refused and approves no growth, and an
+    empty `baseline.approvers`, as `init` writes it, approves none either;
   - `garita/baseline-growth` fails for an unapproved growth, a growth with fewer distinct approvers
     than the highest class's `approvals`, a tip whose `risk` cannot be read, and, approved or not,
     a symbolic link, a directory or a `100755` file at the path and `baseline/adoption-mixed`; it
@@ -836,32 +848,14 @@ command, the `next_action` an agent should expect, and what to do on any other a
 
 ## Open questions
 
-1. **Who may approve baseline growth.** This is the maintainer's to decide. The options:
-   - (a) reuse `risk.people`. RFC-11 §3 defines it as the bypass actors of the needs-person
-     ruleset, which it calls the maintainer's to confirm, and it can hold `OrganizationAdmin`. Its
-     `Team` entries would be the group, and `OrganizationAdmin` would not count, since it is not a
-     team and its membership is read differently. Reusing it ties who may approve a growth to who
-     may bypass the whole of `garita/needs-person`.
-   - (b) a separate `baseline.approvers`, a list of teams only, read from the tip.
-     `OrganizationAdmin` is not accepted in it: an organization admin can bypass
-     `garita/needs-person` already if `risk.people` allows, and a growth approval is an ordinary
-     review.
-
-   A third option, the CODEOWNERS owners of `.garita/**`, is struck: it would make CODEOWNERS a
-   second source of who a path needs, which decision 784 rules out, since garita's config is the
-   single source.
-
-   This record recommends (b): it keeps a bypass role and a review role apart, names teams as
-   decision 784's "group X" does, and is one more key in the template. Until it is answered, the
-   text says `baseline.approvers`.
-2. **Tool upgrades and other message drift.** A tool that rewrites its messages makes every entry
+1. **Tool upgrades and other message drift.** A tool that rewrites its messages makes every entry
    stale and every finding new at once. So does renaming a check, since `check` is in the tuple,
    and so does a message that carries a machine-specific path, such as an absolute path or a home
    directory, which differs between a laptop and ci. Accept that and regenerate as an approved
    growth, record the tool's version per entry and match on rule and file alone across a version
    change, let `prune` carry a renamed check's entries over, or normalise such paths in the
    message before matching?
-3. **Owner and expiry.** Should an entry carry an owner and an expiry date, after which it is
+2. **Owner and expiry.** Should an entry carry an owner and an expiry date, after which it is
    stale, so the file cannot hold old findings forever?
 
 ## Non-goals
@@ -881,7 +875,7 @@ command, the `next_action` an agent should expect, and what to do on any other a
 - RFC-2 §3: an adapter's findings and their fingerprints.
 - RFC-3 §3: classes, the built-in protected set, `enforce`, and the policy read from both sides.
 - RFC-9 §1 (the template) and its open question 2.
-- RFC-11 §1, §3, §4 and §6: content-based needs, coverage, `required_reviewers`, `risk.people`,
+- RFC-11 §1, §3, §4 and §6: content-based needs, coverage, `required_reviewers`,
   `garita/needs-person` and its poster.
 - RFC-12 §1: the session's row for built-in protected paths, its Bash-write stop, and its isolated,
   hash-checked reads.
