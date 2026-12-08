@@ -144,6 +144,42 @@ impl Describes {
     }
 }
 
+/// The `--actors` file as the absolute path native checks are given: it must be a regular file
+/// outside the work tree, since a change under review could have committed one inside it. Its
+/// content is the tool's to read (RFC-11: garita reads no approvals file).
+pub fn actors_file(dir: &Path, root: &Path, given: &Path) -> Result<String, RunError> {
+    let shown = given.display();
+    let absolute = dir.join(given);
+    let metadata = std::fs::metadata(&absolute)
+        .map_err(|e| RunError::usage(format!("the --actors file `{shown}` cannot be read: {e}")))?;
+    if !metadata.is_file() {
+        return Err(RunError::usage(format!(
+            "the --actors file `{shown}` is not a regular file"
+        )));
+    }
+    let resolved = std::fs::canonicalize(&absolute)
+        .map_err(|e| RunError::usage(format!("the --actors file `{shown}` cannot be read: {e}")))?;
+    // The link itself, not only its target, must lie outside: a committed symlink is the change's.
+    let unresolved_link = absolute
+        .parent()
+        .and_then(|p| std::fs::canonicalize(p).ok())
+        .zip(absolute.file_name())
+        .map(|(parent, name)| parent.join(name));
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let inside = unresolved_link
+        .iter()
+        .chain(std::iter::once(&resolved))
+        .find_map(|p| p.strip_prefix(&root).ok());
+    if let Some(inside) = inside {
+        return Err(RunError::usage(format!(
+            "the --actors file `{}` lies inside the work tree, where a change under review \
+             could have committed it; write it outside the repository",
+            inside.display()
+        )));
+    }
+    Ok(resolved.to_string_lossy().into_owned())
+}
+
 /// One run of the tool's gate command: the run's base ref when the command takes one, else
 /// the files the check's globs select when it takes paths, else the tool's own default.
 #[allow(clippy::too_many_arguments)]
@@ -156,6 +192,7 @@ pub fn plan<'a>(
     required: bool,
     program: &str,
     description: &Description,
+    actors: Option<&str>,
 ) -> Planned<'a> {
     let not_run = |reason: RunError| Planned::NotRun {
         check,
@@ -209,7 +246,7 @@ pub fn plan<'a>(
     };
     let units: Vec<Unit> = match &input {
         Input::Paths(paths) => {
-            let fixed = native::argv(program, command, &Input::Default)
+            let fixed = native::argv(program, command, &Input::Default, None)
                 .iter()
                 .map(|a| a.len() + 1)
                 .sum();
@@ -217,13 +254,13 @@ pub fn plan<'a>(
                 .into_iter()
                 .map(|batch| Unit {
                     files: u64::try_from(batch.len()).unwrap_or(u64::MAX),
-                    argv: native::argv(program, command, &Input::Paths(batch)),
+                    argv: native::argv(program, command, &Input::Paths(batch), None),
                     cwd: cwd.clone(),
                 })
                 .collect()
         }
         other => vec![Unit {
-            argv: native::argv(program, command, other),
+            argv: native::argv(program, command, other, actors),
             cwd: cwd.clone(),
             files: 0,
         }],

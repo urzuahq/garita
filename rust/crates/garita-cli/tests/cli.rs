@@ -393,6 +393,22 @@ fn a_passing_run_prints_one_json_report_and_nothing_else() {
     assert_eq!(out.status.code(), Some(0));
 }
 
+#[test]
+fn an_actors_file_in_the_work_tree_is_refused_as_usage_and_exits_2() {
+    let t = Temp::new();
+    lint_repo(&t);
+    t.write("actors.json", "{}");
+    let out = garita(&t.repo(), &["run", "--actors", "actors.json"]);
+    let report = report_of(&out);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(report.error_kinds, Some(vec![ErrorKind::Usage]));
+    let error = report.error.unwrap();
+    assert!(
+        error.contains("`actors.json` lies inside the work tree"),
+        "{error}"
+    );
+}
+
 /// The version is the crate's, which a release changes; the golden holds a fixed one.
 fn without_version(mut value: serde_json::Value) -> serde_json::Value {
     value["version"] = "0.0.0".into();

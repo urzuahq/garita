@@ -34,6 +34,13 @@ Silicon.
   passed. The tip is the `--base` ref as given, or else the first base candidate found, so in CI
   pass the pull request's target branch as `--base`. `garita risk [--base <ref>]` prints the class
   alone: it runs no check and writes nothing.
+- `garita run --base <ref> --actors <file>` passes `--actors=<absolute path>` to each native
+  check whose gate command takes `--actors`, such as urzua's, so a check can see the pull
+  request's author and approvers from a file the CI host wrote. garita only forwards the path: it
+  checks that the file is a regular file outside the work tree, since a change under review could
+  have committed one inside it, and never reads it. Runs on paths or the tool's default, and
+  checks that do not take the option, run unchanged; when no check is given the file, the run
+  reports an `actors-unused` info finding.
 - `garita policy` answers, per path, whether an agent may write there in session (`allow`) or not
   (`refuse`), from the policy on the target branch, pinned by full commit id; nothing in the
   working tree or on HEAD changes its answer. It reads agent-cli-kit RFC-7's query document on

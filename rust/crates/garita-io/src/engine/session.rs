@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, SystemTime};
 
 use garita_core::ObjectId;
@@ -37,6 +38,13 @@ pub fn run(request: &Request, clock: &dyn Clock) -> Outcome {
         Err(e) => return Outcome::not_run(trigger, None, RunError::environment(e.to_string())),
     };
     let tree = tree_of(&root, trigger).ok();
+    let actors = match request.actors.as_deref() {
+        None => None,
+        Some(given) => match native::actors_file(&request.dir, &root, given) {
+            Ok(actors) => Some(actors),
+            Err(e) => return Outcome::not_run(trigger, tree.map(|t| t.as_str().to_string()), e),
+        },
+    };
     let loaded = match config_file::load(&root) {
         Ok(loaded) => loaded,
         Err(e) => {
@@ -46,7 +54,10 @@ pub fn run(request: &Request, clock: &dyn Clock) -> Outcome {
     };
     let shown = tree.as_ref().map(|t| t.as_str().to_string());
     match Session::start(root, request, clock, loaded, tree) {
-        Ok(session) => session.run(),
+        Ok(mut session) => {
+            session.actors = actors;
+            session.run()
+        }
         Err(e) => Outcome::not_run(trigger, shown, RunError::environment(e)),
     }
 }
@@ -89,6 +100,9 @@ struct Session<'a> {
     autocrlf: Result<Option<String>, String>,
     /// Each native tool's `describe`, read once per run (RFC-2 §6).
     describes: Describes,
+    /// The validated `--actors` path, and whether any native check was given it.
+    actors: Option<String>,
+    actors_forwarded: AtomicBool,
 }
 
 impl<'a> Session<'a> {
@@ -131,6 +145,8 @@ impl<'a> Session<'a> {
             touched: Vec::new(),
             requires_none: false,
             describes: Describes::default(),
+            actors: None,
+            actors_forwarded: AtomicBool::new(false),
         })
     }
 
@@ -534,16 +550,26 @@ impl<'a> Session<'a> {
         let program = native::program(tool, &native::check_dir(&self.root, check));
         let timeout = owned.config.timeout(check, trigger);
         match self.describes.get(&program, &self.root, timeout) {
-            Ok(description) => Ok(native::plan(
-                &self.root,
-                owned.config,
-                trigger,
-                check,
-                scope,
-                required,
-                &program,
-                &description,
-            )),
+            Ok(description) => {
+                let planned = native::plan(
+                    &self.root,
+                    owned.config,
+                    trigger,
+                    check,
+                    scope,
+                    required,
+                    &program,
+                    &description,
+                    self.actors.as_deref(),
+                );
+                let given = format!("{}=", garita_core::native::ACTORS_OPTION);
+                let forwarded = matches!(&planned, Planned::Run(plan)
+                    if plan.units.iter().any(|u| u.argv.iter().any(|a| a.starts_with(&given))));
+                if forwarded {
+                    self.actors_forwarded.store(true, Ordering::Relaxed);
+                }
+                Ok(planned)
+            }
             Err(refusal) => {
                 let message = format!("checks.{}: {}", check.name, refusal.error.message);
                 let findings = if refusal.incompatible() {
@@ -628,6 +654,7 @@ impl<'a> Session<'a> {
         findings.extend(results.iter().flat_map(|r| r.findings.iter().cloned()));
         findings.extend(stage_budget);
         findings.extend(self.trigger_budget());
+        findings.extend(self.actors_unused());
         let reasons: Vec<&RunError> = error
             .iter()
             .chain(results.iter().filter_map(|r| r.not_run.as_ref()))
@@ -692,6 +719,18 @@ impl<'a> Session<'a> {
             }
         }
         Outcome { report }
+    }
+
+    fn actors_unused(&self) -> Option<Finding> {
+        let actors = self.actors.as_ref()?;
+        if self.actors_forwarded.load(Ordering::Relaxed) {
+            return None;
+        }
+        let message = format!(
+            "--actors {actors} was given to no check: only a native check whose gate command \
+             takes --actors receives it, on a run with a base ref"
+        );
+        Some(run_finding(Severity::Info, "actors-unused", message))
     }
 
     fn prune(&self) -> Option<Finding> {
