@@ -105,12 +105,17 @@ with this RFC or not at all.
     `warning`: growth cannot pass the queue in this RFC (§2.5).
 
   **The gate's inputs are always protected.** Wherever `doctor/baseline-growth-not-required`
-  applies, these rows are always `error` for `.garita/**`, less the baseline's own line, and for
-  `.github/workflows/**`, whatever `enforce` says and whatever class those paths fall in:
-  `doctor/review-pr-not-required`, `doctor/review-codeowners-not-required`,
-  `doctor/review-stale-kept`, `doctor/review-last-push-not-required`, `doctor/codeowners-gap` and
-  `doctor/codeowners-unprotected`. Under `enforce: false` they would otherwise be warnings, and an
-  agent could change `baseline.approvers` or the poster's workflow with no person.
+  applies, these rows are always `error`, whatever `enforce` says and whatever class the paths fall
+  in. Under `enforce: false` they would otherwise be warnings, and an agent could change
+  `baseline.approvers` or the poster's workflow with no person.
+  - For `.garita/**`, less the baseline's own line, and for `.github/workflows/**`:
+    `doctor/review-pr-not-required`, `doctor/review-codeowners-not-required`,
+    `doctor/review-stale-kept`, `doctor/review-last-push-not-required` and
+    `doctor/codeowners-gap`.
+  - For the rules those rows check: `doctor/review-bypassable`, so no actor can skip the review,
+    and `doctor/branch-rewritable`, so no force push or deletion can replace the target's history.
+  - For the three CODEOWNERS locations: `doctor/codeowners-unprotected`, since a CODEOWNERS file
+    no one owns could drop the lines above.
 
   **What `doctor` cannot verify.** The poster's re-judgment of open pull requests on each push to
   the target is a property of the posting job, like the job running no head code. `doctor` cannot
@@ -122,12 +127,13 @@ with this RFC or not at all.
     head's blobs of that path, read through RFC-12 §1's isolated, hash-checked reads, and runs no
     head code. It is always `failure`, approved or not, for a tree, symbolic link, gitlink or mode
     `100755` at the head's path, for more than one merge base, for a tip whose `risk` section
-    cannot be read, and for `baseline/adoption-mixed` (§2.5, Adoption). Otherwise it is `success`
-    when the change does not touch the path, only shrinks it, or adopts garita (§2.5, Adoption).
-    Otherwise it is `success` only when approvals at the head meet the approvers open question 1
-    settles, counted by §1's rules: as many distinct approvers as the highest class's `approvals`
-    at the tip, 1 when the tip has no `risk` section, and at least one, each with §1's exclusions
-    of the author, the pusher of the head and bots (§2.5, Who may approve).
+    cannot be read, for a head baseline with an entry whose `file` is absent at the head and is not
+    paired as a rename (§2.4), and for `baseline/adoption-mixed` (§2.5, Adoption). Otherwise it
+    is `success` when the change does not touch the path, only shrinks it, or adopts garita
+    (§2.5, Adoption). Otherwise it is `success` only when approvals at the head meet the approvers
+    open question 1 settles, counted by §1's rules: as many distinct approvers as the highest
+    class's `approvals` at the tip, 1 when the tip has no `risk` section, and at least one, each
+    with §1's exclusions of the author, the pusher of the head and bots (§2.5, Who may approve).
     CODEOWNERS cannot express the need, since it depends on the file's content and not its path,
     so it passes decision 784's own test. It is not one of `garita/needs-person`'s needs, and its
     ruleset has no bypass actors, so a bypass of `garita/needs-person` for another need never lets
@@ -165,7 +171,8 @@ with this RFC or not at all.
   ruleset. "One App and one poster per target branch is assumed" becomes a requirement, which
   `doctor` can check as `doctor/baseline-growth-shared-poster` does. Settling that is RFC-11's.
 - **RFC-11 §6, renames.** The poster pairs renames for the baseline with §2.4's exact-content
-  rule, not git's similarity detection, so it and ci pair the same paths.
+  rule, not git's similarity detection, so it and ci pair the same paths. When it judges growth, it
+  sums the head's entries that map to one tuple, as ci does (§2.4).
 
 ## Decided
 
@@ -261,7 +268,9 @@ next session starts from `garita doctor`.
 does not have costs nothing. To `protected` it adds each tool configuration it read as evidence for
 a check it wrote: `.oxlintrc.json`, `.oxfmtrc.json`, `tsconfig.json` and the ESLint config file.
 Editing one can hide a finding from its tool, and a finding that disappears lets `prune` shrink the
-baseline with no person. Inline suppression comments, such as `// eslint-disable` or `//
+baseline with no person. Under `enforce: false` the class blocks nothing, so the quickstart's
+CODEOWNERS owns each of these files (§3), and the forge asks a code owner for any change to them
+from the start. Inline suppression comments, such as `// eslint-disable` or `//
 @ts-ignore`, and `package.json` scripts that a check calls can hide findings the same way. They are
 out of scope here: protecting `package.json` would put every dependency change in the highest class,
 and a check against new suppressions is a check of its own, not proposed here. Classes are matched
@@ -310,7 +319,7 @@ There are three common designs:
   but one finding fixed can then hide one added, in another file.
 
 **garita takes the committed file** and fixes both faults. Growth needs a person (§2.5). Entries
-for fixed findings fail ci (§2.6), so the file only shrinks between approved growths.
+for fixed findings fail ci (§2.6), so honest work only shrinks the file between approved growths.
 
 #### 2.2 Where it lives and what it holds
 
@@ -413,13 +422,22 @@ closed:
     error;
   - computes the merge base of those two commits and reads every commit, tree and blob it needs
     through RFC-12 §1's isolated reads, checking each object's hash. An object still missing after
-    the fetch is unreadable.
+    the fetch is unreadable;
+  - reads the event from the file `GITHUB_EVENT_PATH` names, of the kind `GITHUB_EVENT_NAME`
+    names, and calls the API at `GITHUB_API_URL` for `GITHUB_REPOSITORY` with `GITHUB_TOKEN`, as
+    GitHub Actions sets them. A run outside Actions sets the same variables, as the quickstart's
+    test does (§3). With no event file, a head that holds a baseline is `baseline/unreadable`.
 
   A failed API read or fetch, a HEAD that is not the head SHA, more than one merge base, or any
   object that fails its hash is `baseline/unreadable`, and the run admits nothing. This keeps an
-  honest job's numbers equal to the poster's. It is not a
-  boundary against hostile head code, which controls the runner once it runs. The boundary for
-  growth is `garita/baseline-growth`, which runs no head code (§2.5).
+  honest job's numbers equal to the poster's.
+- **The threat model.** The boundary is the forge's growth gate: `garita/baseline-growth`, posted
+  by a job that runs no head code and required by a ruleset with no bypass actors (§2.5). ci is not
+  a boundary against a hostile head, which controls the runner once it runs. What ci holds, its
+  counts, staleness and moved entries, keeps honest work exact. A head that subverts ci can merge
+  a baseline the poster accepts, which never grows a count past what a person approved. Findings it
+  hid from its own run are not in that baseline, so they surface as unbaselined on the next run,
+  and the ledger stays honest.
 - **The base without `--base`.** `push` uses RFC-1 §2's base candidates, as scope `changed` does.
   At `push`, `ci` and `merge`, no merge base, more than one, or a shallow clone that cannot reach
   it, is a `baseline/unreadable` finding. With more than one, which side a reviewer saw is not
@@ -428,9 +446,23 @@ closed:
   staged change cannot alter HEAD's, and push and ci judge it again.
 - **Renames.** Every side's entries are moved to the head's paths before the counts are compared,
   using the renames garita pairs between that side and the head; at commit with no `--base`, those
-  between HEAD and the index. An entry for the old path and one for the new path are then one
-  tuple with one count, the larger of the two on that side, never their sum. An entry in the head's
-  own file whose path garita pairs as renamed is `moved`, not stale, and `prune` rewrites its path.
+  between HEAD and the index. An entry for the old path and one for the new path can then map to
+  one tuple:
+  - **To judge growth,** ci and the poster sum the head's entries that map to one tuple. A head
+    that keeps `a.ts: 5` after renaming `a.ts` to `b.ts` and adds `b.ts: 5` has 10 for that tuple,
+    which is grown over the merge base's 5 and needs a person. On the merge base and the tip, the
+    larger of the two counts is taken.
+  - **To admit,** ci takes the larger of the head's two counts, so a rename never admits more than
+    one entry's count.
+- **A moved entry is the renaming change's to rewrite.** An entry in the head's own file whose
+  `file` is absent at the head and which garita pairs as renamed is a `baseline/moved` finding,
+  with `fix` `garita baseline prune`, which rewrites its path. Like a stale entry, it is an `error`
+  at ci and merge and a `warning` at commit and push (§2.6). The change that renames the file must
+  therefore rewrite the entry itself, and no later change inherits the old path.
+- **An entry for an absent, unpaired file.** The poster posts `failure` for a head baseline with an
+  entry whose `file` is absent at the head and is not paired as a rename (RFC-11 §6, as amended).
+  Such an entry is stale at ci too, but ci is not a boundary (below), and if it merged, a later
+  change adding a file at that path would have its fresh findings admitted with no person.
 - **How garita pairs renames.** garita does not use git's rename detection, whose similarity
   scoring and limits can differ between the git a ci runner has and the git the poster has. It
   pairs a path deleted on one side with a path added on the other only when both are regular-file
@@ -452,16 +484,18 @@ closed:
   baseline. A change to `.garita/baseline.json` that only shrinks it needs no person (decision
   1704). For that file it is not a touched protected path and adds no class, and the rest of the
   change is classed as usual.
-- **Two prunes of one entry conflict.** Whenever `prune` lowers or rewrites an entry, it sets that
-  entry's `prune_id` to 128 fresh random bits, as 32 hex digits. Without it, two changes that each
-  fix one of an entry's two findings would both lower its count from 2 to 1, git would merge the
-  identical lines cleanly, and the target would hold a spare count that no ci run judges, since
-  nothing runs ci on a push to the target. A later change could then add a finding the spare
-  count admits. With it, the two lines differ, git reports a conflict, and the second change must
-  merge the target and run `prune` again, a push that ci judges. Two prunes that delete one entry
-  still merge cleanly, and rightly: each fixed all its findings. A hand edit that copies another
-  open change's `prune_id` defeats this; garita accepts that residual. `prune_id` is neither a
-  count nor a severity, so changing it is never growth.
+- **`prune_id` keeps the ratchet tight for honest concurrent work.** Whenever `prune` lowers or
+  rewrites an entry, it sets that entry's `prune_id` to 128 fresh random bits, as 32 hex digits.
+  Without it, two changes that each fix one of an entry's two findings would both lower its count
+  from 2 to 1, git would merge the identical lines cleanly, and the target would hold a spare count,
+  since nothing runs ci on a push to the target. With it, the two lines differ, git reports a
+  conflict, and the second change merges the target and runs `prune` again, a push that ci judges.
+  Two prunes that delete one entry still merge cleanly, and rightly: each fixed all its findings.
+  `prune_id` is neither a count nor a severity, so changing it is never growth.
+- **It is not a boundary.** A merge result that no ci run checks, or a hand edit that copies
+  another open change's `prune_id`, can still leave a spare count on the target. That residual is
+  bounded by approved counts: a spare count admits at most a finding with the same tuple that a
+  person once approved, which is §2.3's fix-one-add-one swap across changes. garita accepts it.
 - **What only shrinks means.** The exception covers the exact byte path `.garita/baseline.json`,
   in both matching passes, exact and folded (RFC-3 §3, decision 1058). A path whose bytes differ,
   even one that folds to it, stays protected in both passes. Rename pairing (§2.4) does not join
@@ -491,8 +525,12 @@ closed:
   into `main`. If one App posted for both, `dev`'s `success` could be the last run on the head and
   meet `main`'s ruleset, and `main` would merge an unapproved growth. So each target has its own
   poster and App, the poster judges every head against its own configured target only, and `doctor`
-  reports a shared App or key (Amends: RFC-11 §3 and §6). ci's own job has the same shape, a run
-  per head whatever the pull request, but it is not the growth boundary.
+  reports a shared App or key (Amends: RFC-11 §3 and §6).
+  - **`garita/ci` keeps this exposure, as a residual.** Its check run also belongs to a commit, so
+    a head proposed into `dev` and `main` gets one ci run per pull request, and the last to finish
+    can meet either target's ruleset, though it judged the head against the other target. This RFC
+    does not close it: ci is not the growth boundary (§2.4, the threat model), and the poster,
+    which is, judges against its own target only.
 - **In session.** RFC-12 §1 stops a session when Bash writes a built-in protected path, so
   `garita baseline prune`, run by an agent, would end the session that ran it. This RFC amends
   RFC-12 §1 for the exact path, absent or a regular file, rather than routing prune through a
@@ -606,9 +644,13 @@ closed:
     triggers.
 
   Stale is a `warning` at commit and push, and an `error` at ci and merge (decision 1704), so a
-  change that fixes a baselined finding removes its entry in the same change. Two changes that each
-  lower one entry conflict in git (§2.5), so they cannot both merge cleanly and leave a spare count
-  on the target, short of a hand-copied `prune_id`.
+  change that fixes a baselined finding removes its entry in the same change. Two honest changes
+  that each lower one entry conflict in git (§2.5), so the second is judged again after it merges
+  the target. A spare count that still reaches the target is bounded by approved counts (§2.5).
+- **Moved entries.** An entry `baseline/moved` reports (§2.4) has the same severities as a stale
+  one: a `warning` at commit and push, and an `error` at ci and merge, with `fix`
+  `garita baseline prune`. Decision 1704 covers stale entries only; this rule for moved entries is
+  this RFC's and is accepted with it.
 
 #### 2.7 Risk classes and budgets
 
@@ -631,8 +673,11 @@ closed:
 test runs its commands, in order, against a fixture repository with lint and type errors. The run
 in step 5 must end in `pass`. For step 7 the test merges the adoption into the fixture's target
 branch and runs `garita run --trigger ci --base <target>` on two branches: a clean change must
-`pass`, and a change adding a finding must `fail`. Each step names the command, the `next_action`
-an agent should expect, and what to do on any other answer:
+`pass`, and a change adding a finding must `fail`. A local run has no event and no API, so the
+test supplies what §2.4 reads at ci: a bare repository as `origin`, a stub `pull_request` event
+file whose `pull_request.head.sha` is the branch's head and whose base is the target, and a stub
+API at `GITHUB_API_URL` that answers the branch read with the target's tip. Each step names the
+command, the `next_action` an agent should expect, and what to do on any other answer:
 
 1. **Install,** pointing to `install.md`'s two forms, with and without `gh`.
 2. **`garita init --dry-run`,** shown to a person, then `garita init`. In a gated session the
@@ -661,14 +706,16 @@ an agent should expect, and what to do on any other answer:
      `strict_required_status_checks_policy` off, since it can loop a growth (§2.5). After a growth
      is approved, its check run turns `success` on the next push to the target or a run of the
      poster started on the target branch.
-   - CODEOWNERS owning `.garita/`, `.github/workflows/` and the three CODEOWNERS locations, with
-     the line `/.garita/baseline.json` with no owners after every owned line that matches it,
-     exactly so, so a prune needs no code owner.
+   - CODEOWNERS owning `.garita/`, `.github/workflows/`, the three CODEOWNERS locations and each
+     tool configuration `init` added to `risk.protected` (§1.3), with the line
+     `/.garita/baseline.json` with no owners after every owned line that matches it, exactly so, so
+     a prune needs no code owner.
 
    Then add the rulesets: pull requests required, with code-owner review, stale reviews dismissed
-   and the last push approved; `garita/needs-person` and `garita/baseline-growth`, each in its own
-   ruleset pinned to the poster's App, the second with no bypass actors and `ref_name` including
-   only `refs/heads/<target>`. These protect the gate's inputs even under `enforce: false`
+   and the last push approved, no bypass actors, and force pushes and deletion blocked;
+   `garita/needs-person` and `garita/baseline-growth`, each in its own ruleset pinned to the
+   poster's App, the second with no bypass actors and `ref_name` including only
+   `refs/heads/<target>`. These protect the gate's inputs even under `enforce: false`
    (Amends, RFC-11 §3). Run `garita doctor --base <target>` again and fix each `error` except
    these, which are expected for now:
    - `doctor/status-unpinned`, until RFC-11's open question 5 lets `doctor` verify the poster;
@@ -689,15 +736,15 @@ an agent should expect, and what to do on any other answer:
 
 ## Phases
 
-- **Phase 1:** `init` with `--dry-run`, `doctor`'s `garita init` hint, and the quickstart with its
-  test. Done when the fixture reaches `pass` by following the quickstart alone, and a test shows
-  `init` adding the `.oxlintrc.json`, `tsconfig.json` and ESLint config it detected to
-  `risk.protected`.
+- **Phase 1:** `init` with `--dry-run`, and `doctor`'s `garita init` hint. Done when a test shows
+  `init` writing a config for the fixture, its `--dry-run` writing nothing, and `init` adding the
+  `.oxlintrc.json`, `tsconfig.json` and ESLint config it detected to `risk.protected`.
 - **Phase 2:** the baseline: `write`, `prune`, matching, the report keys, `baseline/grown` with
-  its delta, ci's reading of the three sides from the API and isolated reads, the shrink
-  exception, the CODEOWNERS carve-out, the `garita/baseline-growth` check run with its `doctor`
-  rows, and RFC-12's session row. Done when the fixture's existing findings are admitted,
-  and in a test:
+  its delta, `baseline/moved`, ci's reading of the three sides from the API and isolated reads, the
+  shrink exception, the CODEOWNERS carve-out, the `garita/baseline-growth` check run with its
+  `doctor` rows, and RFC-12's session row; then the quickstart with its test, which needs
+  `baseline write`. Done when the fixture reaches `pass` by following the quickstart alone, its
+  existing findings admitted, and in a test:
   - each of these fails at ci: a new finding, a grown tuple's findings beyond its delta after the
     target pruned it, a symbolic link whose target text is valid baseline JSON, a directory or a
     `100755` file at `.garita/baseline.json`, a duplicate entry, an unknown key, a file not in
@@ -719,6 +766,14 @@ an agent should expect, and what to do on any other answer:
     the API returned;
   - a rename with an identical blob moves its entries in ci, the poster and `prune` alike; a rename
     with edits, or two added paths sharing the deleted path's blob, moves none;
+  - a change that renames a file and leaves its entry's path unrewritten is `baseline/moved`, an
+    `error` at ci and a `warning` at push, and passes once `prune` rewrites it;
+  - PR1 renames `a.ts` to `b.ts`, keeps `a.ts: 5` and adds `b.ts: 5`: the head's sum of 10 is
+    grown, so `garita/baseline-growth` fails it unapproved, and ci reports `baseline/moved`. After
+    `prune` leaves only `b.ts: 5`, a shrink, PR1 merges. PR2 then adds a new `a.ts` with 5 fresh
+    findings, and they fail at ci as new: the target admits 5 findings, as a person approved;
+  - `garita/baseline-growth` fails, approved or not, for a head baseline with an entry whose
+    `file` is absent at the head and is not paired;
   - `garita/baseline-growth` fails for an unapproved growth, a growth with fewer distinct approvers
     than the highest class's `approvals`, a tip whose `risk` cannot be read, and, approved or not,
     a symbolic link, a directory or a `100755` file at the path and `baseline/adoption-mixed`; it
