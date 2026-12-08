@@ -21,7 +21,9 @@ first run, and no document walks through it. This RFC proposes:
    matches a finding on its exact check, rule, file and message, up to a count and a severity. The
    baseline is read from the merge base, the target branch's tip and the head. A change that only
    shrinks it needs no person. A change that grows it needs a person's approval, which
-   `garita/needs-person` judges, since the forge cannot tell a shrink from a growth.
+   `garita/needs-person` judges, since the forge cannot tell a shrink from a growth. ci admits
+   growth only from the pinned App's latest check run, judged for the same target, merge base and
+   head blob.
 3. **A quickstart,** `docs/reference/quickstart.md`: install, init, doctor, hooks, the first run,
    a baseline when needed, and CI. §3 sketches it, and it is written once this RFC is accepted.
 
@@ -35,21 +37,45 @@ first run, and no document walks through it. This RFC proposes:
 - **RFC-1, open question 4,** "Only new findings": answered by §2, with a committed baseline and
   not a comparison against a run at the base.
 - **RFC-3 §3, protected paths.** "`protected` adds paths to that set; nothing removes one" gains one
-  exception: a change to `.garita/baseline.json` that only shrinks it, deleting it included, adds
-  no class and needs no person (§2.5, decision 1704).
+  exception: a change to the exact byte path `.garita/baseline.json` that only shrinks it, deleting
+  it included, adds no class and needs no person (§2.5, decision 1704). The exception applies in
+  both of RFC-3's matching passes, exact and folded (decision 1058), and only to that byte path.
+  Every other spelling that folds to it, such as `.garita/Baseline.json`, stays protected.
 - **RFC-9, open question 2,** "whether `garita init` should write the template": yes, as §1.3 says.
+
+This RFC also proposes the amendments below. Decision 1704 did not cover them; they are accepted
+with this RFC or not at all.
+
 - **RFC-11 §3, coverage.** The highest class's patterns still include the built-in protected set,
-  but coverage leaves out `.garita/baseline.json`: CODEOWNERS need not own it, and a line with no
-  owners for it, after an owned line for `.garita/`, is not a `doctor/codeowners-gap`. The forge
-  sees only that the file changed, so an owned line would make every prune wait for a code owner,
-  which decision 1704 rules out.
-- **RFC-11 §6, needs with no static path.** A change to `.garita/baseline.json` that is not a
-  shrink (§2.5) becomes a content-based need, met by approvals from the group open question 1
-  settles. CODEOWNERS cannot express it, since it depends on the file's content and not its path,
-  so it passes decision 784's own test. The poster judges it from the merge base's, the tip's and
-  the head's blobs of the file, read from git, and runs no head code. The status is a check run
-  whose output names each need it judged, baseline growth included, so a ci run can read what it
-  covers (§2.5).
+  but coverage leaves out `.garita/baseline.json`. `doctor` accepts exactly one form for it: the
+  anchored line `/.garita/baseline.json` with no owners, after an owned line for `.garita/`. That
+  line is not a `doctor/codeowners-gap`; any other line that takes ownership away from a
+  `.garita/**` path still is. A line that gives `baseline.json` owners is a
+  `doctor/codeowners-baseline-owned` finding at `warning`: the forge sees only that the file
+  changed, so every prune would wait for a code owner, which decision 1704 rules out.
+- **RFC-11 §6, needs with no static path.** Four changes:
+  - A change to `.garita/baseline.json` that is not a shrink (§2.5) becomes a content-based need,
+    met by approvals from the group open question 1 settles. CODEOWNERS cannot express it, since it
+    depends on the file's content and not its path, so it passes decision 784's own test. The
+    poster judges it from the merge base's, the tip's and the head's blobs of the file, read from
+    git, and runs no head code. When no side but the head has `.garita/config.yaml`, the poster
+    raises no growth need, as ci does (§2.5, Adoption).
+  - `garita/needs-person` is a check run, not a commit status. A commit status records no App id,
+    so a reader cannot tell the pinned App's status from one that head code posted with
+    `statuses: write`. A check run records the App that created it: one created by head code in
+    Actions carries GitHub Actions' App id, 15368, and only the creating App can update a check
+    run. A ruleset that pins `integration_id` to the poster's App therefore cannot be met by head
+    code, and a ci job can tell the two apart by `app.id` (§2.5).
+  - The check run's output records the target branch, the merge-base commit, and the baseline's
+    blob ids at the merge base, the tip and the head that it judged (`null` where absent), and
+    names each need it judged and whether it is met. Only the pinned App writes it.
+  - The poster also re-judges on a base change: a `pull_request` `edited` event whose `changes`
+    include `base`. That event reaches a target-branch poster as the other events do.
+- **RFC-12 §1, Bash writes and row 4.** The exact byte path `.garita/baseline.json`, when it is a
+  regular, non-executable file with one link, gains a row before row 4: its `mode` is `allow`, with
+  `reason` `baseline`, and a Bash write that leaves it in that state does not stop the session.
+  Rows 1 to 3 still apply first. Every other spelling, a symbolic link, a directory, a path under
+  it, or a file left executable is judged as before. §2.5, "In session", gives the reason.
 
 ## Decided
 
@@ -59,9 +85,13 @@ shrinks the baseline skip the protected-path rule? This amends RFC-3's 'nothing 
 is a stale baseline entry an error at ci/merge and a warning at commit/push?" The answer was "a:
 yes to both".
 
-1. A change that only shrinks the baseline needs no person. That is the RFC-3 and RFC-11 §3
-   amendments above.
+1. A change that only shrinks the baseline needs no person. That is the RFC-3 §3 amendment above:
+   an exception to the protected-path rule.
 2. A stale entry is an `error` at ci and merge, and a `warning` at commit and push (§2.6).
+
+The decision covered no more than these two. How the forge and the session are made to honour the
+first, the RFC-11 §3 coverage carve-out, the RFC-11 §6 changes and the RFC-12 §1 row, are this
+RFC's proposals and are accepted with it.
 
 ## Motivation
 
@@ -182,16 +212,25 @@ for fixed findings fail ci (§2.6), so the file only shrinks between approved gr
 #### 2.2 Where it lives and what it holds
 
 `.garita/baseline.json`, committed. It is under `.garita/**`, which RFC-3's built-in protected set
-already covers, so it needs no new pattern and no repository can leave it unprotected. Each entry
-holds `check`, `rule`, `file`, `message`, `severity`, `count` and `fingerprint`, sorted by check,
-file and fingerprint so a diff is readable. `garita baseline write` creates it from a run of every
-check at scope `all`. It refuses to replace an existing file without `--replace`, as
-`hooks install` does.
+already covers, so it needs no new pattern and no repository can leave it unprotected. It is one
+JSON object with two keys: `version`, which is `1`, and `entries`. Each entry holds `check`,
+`rule`, `file`, `message`, `severity`, `count` and `fingerprint`, sorted by check, file and
+fingerprint so a diff is readable. `garita baseline write` creates it from a run of every check at
+scope `all`. It refuses to replace an existing file without `--replace`, as `hooks install` does.
 
-A missing file is an empty baseline: it admits nothing and raises no finding. A file that does not
-parse, or an entry whose `fingerprint` does not recompute from its `rule`, `file` and `message`
-(`rust/crates/garita-core/src/adapter/fingerprint.rs`), is a `baseline/unreadable` finding at
-`error`. The run then admits nothing, which fails closed.
+garita reads the baseline only at that exact byte path, and only as a regular-file blob, mode
+`100644`. A missing path is an empty baseline: it admits nothing and raises no finding. Each of
+these is a `baseline/unreadable` finding at `error`, and the run then admits nothing, which fails
+closed:
+
+- a tree, symbolic link or gitlink at the path, or mode `100755`;
+- a file that does not parse, or a `version` garita does not know;
+- an unknown key, at the top level or in an entry;
+- two entries with the same `check`, `rule`, `file` and `message`;
+- a `file` that is not canonical: absolute, holding an empty, `.` or `..` segment, starting `./`,
+  or holding a `\` or NUL;
+- an entry whose `fingerprint` does not recompute from its `rule`, `file` and `message`
+  (`rust/crates/garita-core/src/adapter/fingerprint.rs`).
 
 #### 2.3 How findings are matched
 
@@ -236,6 +275,9 @@ parse, or an entry whose `fingerprint` does not recompute from its `rule`, `file
   between HEAD and the index. An entry for the old path and one for the new path are then one
   tuple with one count, the larger of the two on that side, never their sum. An entry in the head's
   own file whose path git reports as renamed is `moved`, not stale, and `prune` rewrites its path.
+  garita pins how git finds renames and reads no git config for it: `--find-renames=50%` and a
+  rename limit of 1000, with no copy detection. Past the limit git reports no renames, which moves
+  no entry and so admits less, never more.
 - **`garita judge`** applies the baseline to the session checks it runs (RFC-13). It reads the file
   at the merge base and at the tip, never from the work tree, as it reads the policy, so the
   session cannot admit its own findings.
@@ -247,16 +289,37 @@ parse, or an entry whose `fingerprint` does not recompute from its `rule`, `file
   severity, so an agent may run it. It is the `next_action` of a stale entry. A change to
   `.garita/baseline.json` that only shrinks it needs no person (decision 1704). For that file it is
   not a touched protected path and adds no class, and the rest of the change is classed as usual.
-  Only shrinks means both sides parse, and every tuple in the head's file is in the merge base's,
-  after the renames this change reports, with no higher count or severity. A path-only rewrite of a
-  reported rename is therefore a shrink, and so is deleting the file, which leaves an empty
-  baseline. Anything else, a parse failure included, keeps the file protected. The smallest count
+- **What only shrinks means.** The exception covers the exact byte path `.garita/baseline.json`,
+  in both matching passes, exact and folded (RFC-3 §3, decision 1058). A path whose bytes differ,
+  even one that folds to it, stays protected in both passes. git's rename pairing does not join
+  paths for this: a rename into or out of the path is a deletion of one path and an addition at
+  the other, each judged on its own. At that path, the change only shrinks when all of these hold:
+  - at the head, the path is absent or a regular-file blob of mode `100644`. A tree, a symbolic
+    link, a gitlink or mode `100755` is not a shrink, whatever the content: a symbolic link's
+    target text could itself be valid JSON, so this is decided from the tree entry's type and
+    mode, never from a parse failure;
+  - at the merge base, the path is absent or such a blob;
+  - both sides read without a `baseline/unreadable` finding (§2.2) and have the same `version`;
+  - every tuple in the head's file is in the merge base's, after the renames this change reports
+    (§2.4), with no higher count or severity.
+
+  A path-only rewrite of a reported rename is therefore a shrink, and so is deleting the file,
+  which leaves an empty baseline. Anything else keeps the file protected. The smallest count
   already applies (§2.4), so a shrink can only make the gate stricter.
 - **On the forge.** CODEOWNERS leaves the file unowned (RFC-11 §3, as amended), since the forge
   sees only a changed path and would ask an owner for every prune. A change to the file that is not
   a shrink is a content-based need of `garita/needs-person` (RFC-11 §6, as amended). The poster
   judges it from the three blobs it reads from git, so the forge requires a person for growth and
   for nothing else in this file.
+- **In session.** RFC-12 §1 stops a session when Bash writes a built-in protected path, so
+  `garita baseline prune`, run by an agent, would end the session that ran it. This RFC amends
+  RFC-12 §1 for the exact path as a regular file, rather than routing prune through a judged write.
+  The policy query takes paths, not content, so a judged write could not tell a prune from a growth
+  either; it would need a content-judging query that RFC-12 does not have. Nor does the session
+  gate need to: `garita judge` reads the baseline from the merge base and the tip, never the work
+  tree (§2.4), so a session that grows the file admits nothing in session, and ci and
+  `garita/needs-person` judge growth before it reaches the target. A symbolic link, a directory or
+  an executable file at the path, and every other spelling, still stop the session.
 - **Growth.** `garita baseline write --replace` can grow the file, and its report counts the
   tuples `added` and `removed`. A touched tuple whose head entry is absent at the merge base, or
   has a higher count or severity there, is grown, and raises `baseline/grown`. Growth is measured
@@ -281,24 +344,52 @@ parse, or an entry whose `fingerprint` does not recompute from its `rule`, `file
 - **How ci reads the approval.** The ci job runs head code, so it holds only `GITHUB_TOKEN`. That
   cannot read team membership (RFC-11 §1), and RFC-11 §6 forbids the App's key in a job that runs
   head code. So the ci run does not judge the approval itself. It reads the `garita/needs-person`
-  check run at the head SHA, and admits grown tuples only when that check run succeeded, was posted
-  by the pinned App, and its output names baseline growth among the needs it judged met. The pinned
-  App is the `integration_id` of the target's active rule that requires `garita/needs-person`, from
-  `GET /repos/{o}/{r}/rules/branches/{branch}`. The job needs `checks: read` beyond its usual read
-  access. Head code cannot forge the check run: a check run head code could create carries GitHub
-  Actions' App id, not the pinned App's. When the check run is missing, pending, failed, unreadable
-  or does not name baseline growth, the need is unmet, the grown tuples are not admitted, and
-  `baseline/grown` stays an `error` whose `next_action` is to re-run the job once the status
-  passes. When it is met, `baseline/grown` drops to `info` and names the check run.
-- **Who may approve.** Open question 1. The poster reads the setting from the tip, never the head.
-  A tip with no approvers set leaves the need unmet.
+  check run (RFC-11 §6, as amended), before any check runs, in three steps:
+  1. **The pinned App.** From `GET /repos/{o}/{r}/rules/branches/{branch}` for the target branch,
+     it takes every active rule that requires `garita/needs-person`. Every such rule must give the
+     same non-null `integration_id`, and that id must not be 15368, GitHub Actions. A failed or
+     partial read, no such rule, a rule with a null `integration_id`, two rules with different ids,
+     or the id 15368 each leaves the need unmet. `GITHUB_TOKEN` cannot read classic branch
+     protection, so a pin set only there is never seen, and growth fails closed. The quickstart
+     therefore requires the status through a ruleset (§3).
+  2. **The check run.** It takes the most recent check run named `garita/needs-person` from the
+     pinned App at the head SHA, as `GET /repos/{o}/{r}/commits/{sha}/check-runs` returns it with
+     `check_name`, `app_id` and `filter=latest`. Only a `completed` run with conclusion `success`
+     counts. Any other state is unmet: missing, queued, in progress, failed, cancelled, unreadable.
+     An earlier success followed by a later failure or a re-run in progress is unmet. A check run
+     from any other App, GitHub Actions included, is ignored.
+  3. **What it judged.** Its output must name baseline growth among the needs it judged met, and
+     record the same target branch as the branch `--base` names, the same merge-base commit, and
+     the same baseline blob id at the head as ci read itself. Otherwise the need is unmet. A check
+     run judged for another target, such as one posted while the pull request still targeted
+     `dev`, therefore admits nothing once it targets `main`, and the base-change event (RFC-11 §6,
+     as amended) makes the poster judge it again. The tip's blob id need not match: the delta above
+     is applied to the tip ci reads, so a target that moved on is handled by the arithmetic.
+
+  The job needs `checks: read` beyond its usual read access. Head code cannot forge the check run:
+  one it creates carries App id 15368, which step 2 ignores, and it cannot update the pinned App's
+  run. When the need is unmet, the grown tuples are not admitted and `baseline/grown` stays an
+  `error` whose `next_action` is to re-run the job once the check run passes. When it is met,
+  `baseline/grown` drops to `info` and names the check run.
+- **A bypass is not an approval.** A ruleset bypass of `garita/needs-person` by an actor in
+  `risk.people` (RFC-11 §6) lets the pull request merge past that status, but leaves the check run
+  failed. ci still reads it as unmet, admits no growth, and still errors. Landing growth without
+  an approval takes a bypass of the ci job too, which skips every check in it.
+- **Who may approve.** Open question 1. The poster reads the setting from the target tip only,
+  never the head or the merge base. The head would let a change pick its own approvers. The
+  merge base is an older state of the target that the tip has replaced: a team removed since
+  should no longer approve, and taking the stricter of the two would let that old state veto a
+  team the target has since added. The tip cannot be changed without a change to
+  `.garita/config.yaml`, which is protected and needs a person. A tip with no approvers set leaves
+  the need unmet.
 - **Adoption.** When no side but the head has `.garita/config.yaml`, the target branch has no
   gate for the change to weaken. The head's baseline then applies to its own change, and
-  `baseline/grown` is not raised. The adopting change gets a green run. Because that change could
-  baseline findings it introduces itself, it should touch only `.garita/**`. A run that adopts and
-  also changes other files reports `baseline/adoption-mixed` at `warning`, naming them. Branch
-  protection can require the job once it has reported, so the job becomes required after adoption
-  merges.
+  `baseline/grown` is not raised. The poster uses the same rule and raises no growth need, so ci
+  and `garita/needs-person` agree whether or not the ruleset requiring the status exists before
+  adoption. The adopting change gets a green run. Because that change could baseline findings it
+  introduces itself, it should touch only `.garita/**`. A run that adopts and also changes other
+  files reports `baseline/adoption-mixed` at `warning`, naming them. Branch protection can require
+  the job once it has reported, so the job becomes required after adoption merges.
 
 The other design was to land growth in a baseline-only change before the job is required. It works
 once, at adoption. After that, the only way through is bypassing the whole required job, which
@@ -362,9 +453,12 @@ an agent should expect, and what to do on any other answer:
 6. **CI.** One job runs `garita run --trigger ci --base origin/<target>` with full history fetched
    and `checks: read` granted, so it can read the pinned App's `garita/needs-person` check run
    before admitting baseline growth (§2.5). `<target>` is the pull request's target branch, which
-   RFC-3 §3 requires so that the target's policy, and now its baseline, is the one read. Pass
-   `--actors` when a native check reads the approvers (README). Where CODEOWNERS owns `.garita/`,
-   add a line for `/.garita/baseline.json` with no owners after it, so a prune needs no code owner.
+   RFC-3 §3 requires so that the target's policy, and now its baseline, is the one read. The job
+   also runs on `pull_request` `edited`, so a retarget runs it again against the new target. Pass
+   `--actors` when a native check reads the approvers (README). Require `garita/needs-person`
+   through a ruleset pinned to the poster's App: ci cannot read classic branch protection, so a
+   status required only there admits no growth. Where CODEOWNERS owns `.garita/`, add the line
+   `/.garita/baseline.json` with no owners after it, exactly so, so a prune needs no code owner.
    Once the adopting change has merged, branch protection requires the job. Branches cut before
    adoption have a merge base with no baseline, which admits nothing, so they rebase onto the
    target first.
@@ -376,11 +470,24 @@ an agent should expect, and what to do on any other answer:
 - **Phase 1:** `init` with `--dry-run`, `doctor`'s `garita init` hint, and the quickstart with its
   test. Done when the fixture reaches `pass` by following the quickstart alone.
 - **Phase 2:** the baseline: `write`, `prune`, matching, the report keys, `baseline/grown` with
-  its delta and its reading of the check run, the shrink exception, RFC-11's coverage carve-out and
-  the growth need in the poster. Done when the fixture's existing findings are admitted, and in a
-  test a new finding, an unapproved growth, an approval that would admit more than its delta, a
-  check run from the wrong App, a spare count, a forged fingerprint and a stale entry each block at
-  ci, and a rename and a deletion of the file do not.
+  its delta and its reading of the check run, the shrink exception, RFC-11's coverage carve-out,
+  the growth need in the poster and RFC-12's session row. Done when the fixture's existing findings
+  are admitted, and in a test each of these blocks at ci:
+  - a new finding, an unapproved growth, and an approval that would admit more than its delta;
+  - a check run from the wrong App, and one from GitHub Actions at the head SHA;
+  - rules on the target that name `garita/needs-person` with different `integration_id`s, or one
+    with a pinned id and one with none;
+  - a pull request that passed `garita/needs-person` for `dev` and was then retargeted to `main`;
+  - a successful check run followed by a later failed one at the same head SHA;
+  - a symbolic link whose target text is valid baseline JSON, a directory, and a `100755` file at
+    `.garita/baseline.json`, each treated as not a shrink;
+  - a duplicate entry, an unknown key, a `file` of `./src/a.ts` or `../a.ts`, and a `version`
+    differing between the merge base and the head;
+  - a spare count, a forged fingerprint and a stale entry;
+  - a change to `.garita/Baseline.json`, which stays protected;
+
+  and a rename and a deletion of the file do not. A bypass of `garita/needs-person` leaves an
+  unapproved growth an `error` at ci.
 
 ## Open questions
 
@@ -393,10 +500,10 @@ an agent should expect, and what to do on any other answer:
    - (b) a separate `baseline.approvers`, a list of teams only, read from the tip.
      `OrganizationAdmin` is not accepted in it: an organization admin can bypass the status already
      if `risk.people` allows, and a growth approval is an ordinary review.
-   - (c) the CODEOWNERS owners of the tip's `.garita/**`. No new setting, but owners may be single
-     users as well as teams, the last matching line decides, and the no-owner line for
-     `baseline.json` (RFC-11 §3, as amended) means the file's own owners are none, so the rule
-     would need a path of its own.
+
+   A third option, the CODEOWNERS owners of `.garita/**`, is struck: it would make CODEOWNERS a
+   second source of who a path needs, which decision 784 rules out, since garita's config is the
+   single source.
 
    This record recommends (b): it keeps a bypass role and a review role apart, names teams as
    decision 784's "group X" does, and is one more key in the template. Until it is answered, the
@@ -432,6 +539,7 @@ an agent should expect, and what to do on any other answer:
 - RFC-9 §1 (the template) and its open question 2.
 - RFC-11 §1, §3 and §6: content-based needs, coverage, `risk.people`, `garita/needs-person` and its
   poster.
+- RFC-12 §1: the session's row for built-in protected paths and its Bash-write stop.
 - RFC-13: `garita judge`'s session checks.
 - agent-cli-kit RFC-1 (base contract, `describe`) and RFC-3 §3 (`suppressed`).
 - `docs/reference/install.md`, `docs/reference/config-template.yaml`.
