@@ -66,6 +66,11 @@ jobs:
       - name: the docs-only classifier counts every path (planted cases)
         working-directory: .
         run: .github/scripts/docs-only.test.sh
+      - name: protected paths and CODEOWNERS match (planted cases, then the repo)
+        working-directory: .
+        run: |
+          .github/scripts/protected-match.test.sh
+          .github/scripts/protected-match.sh
 
   build:
     name: build

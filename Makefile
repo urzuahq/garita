@@ -3,7 +3,7 @@ SHELL := /bin/bash
 
 RUST_DIR := rust
 
-.PHONY: build test fmt fmt-check lint deny contract ci ci-gate-test docs-only-test test-no-leak release-invariants release-guard knope-validate install-script-test
+.PHONY: build test fmt fmt-check lint deny contract ci ci-gate-test docs-only-test test-no-leak release-invariants release-guard knope-validate install-script-test protected-match
 
 build:
 	cd $(RUST_DIR) && cargo build --workspace --release --locked
@@ -42,10 +42,14 @@ release-invariants:
 release-guard:
 	.github/scripts/release-guard.test.sh
 
+protected-match:
+	.github/scripts/protected-match.test.sh
+	.github/scripts/protected-match.sh
+
 knope-validate:
 	knope --validate
 
 install-script-test:
 	scripts/install-test.sh
 
-ci: fmt-check lint deny build test test-no-leak contract ci-gate-test docs-only-test release-invariants release-guard install-script-test
+ci: fmt-check lint deny build test test-no-leak contract ci-gate-test docs-only-test release-invariants release-guard protected-match install-script-test
