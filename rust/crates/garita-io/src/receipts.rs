@@ -230,9 +230,14 @@ fn run_id_of(name: &str) -> Option<&str> {
 
 /// Every receipt, newest first by the time and run id in its name.
 pub fn list(root: &Path) -> Result<Listing, ReceiptsError> {
-    let Some(dir) = canonical_store(root)? else {
-        return Ok(Listing::default());
-    };
+    match canonical_store(root)? {
+        Some(dir) => read_listing(root, &dir),
+        None => Ok(Listing::default()),
+    }
+}
+
+fn read_listing(root: &Path, dir: &Path) -> Result<Listing, ReceiptsError> {
+    let dir = dir.to_path_buf();
     let mut names = Vec::new();
     let mut listing = Listing::default();
     for entry in fs::read_dir(&dir).map_err(io_err(root, &dir))? {
@@ -290,10 +295,11 @@ pub struct Pruned {
 /// Keeps the newest `keep` receipts, and the newest receipt in which each check ran at each
 /// trigger; deletes the rest with their output directories. Unreadable files are left alone.
 pub fn prune(root: &Path, keep: usize) -> Result<Pruned, ReceiptsError> {
-    let listing = list(root)?;
+    // Pruning trusts no receipt, so a linked store, which `list` refuses, is still pruned.
     let Some(dir) = store(root, false)? else {
         return Ok(Pruned::default());
     };
+    let listing = read_listing(root, &dir)?;
     let mut protected = BTreeSet::new();
     let mut seen = BTreeSet::new();
     for stored in &listing.receipts {

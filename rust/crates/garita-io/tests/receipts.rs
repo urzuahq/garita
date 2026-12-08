@@ -270,6 +270,14 @@ fn a_store_reached_through_a_link_inside_the_repository_is_neither_listed_nor_vo
         };
         let why = receipts::vouch(root, &stored).unwrap_err();
         assert!(why.contains("through a link"), "{linked}: {why}");
+        let older = receipt(0, Trigger::Commit, vec![]);
+        receipts::write(root, &older).unwrap();
+        let pruned = receipts::prune(root, 1).unwrap();
+        assert_eq!(
+            pruned.deleted.len(),
+            1,
+            "{linked}: a linked store is still pruned"
+        );
     }
 }
 
