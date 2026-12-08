@@ -1,5 +1,0 @@
----
-default: minor
----
-
-`garita run --actors <file>` forwards a file the CI host wrote, such as the pull request's author and approvers, to native checks as `--actors=<absolute path>`. Only a run with a base ref passes it, and only to a native check whose gate command declares `--actors` in its `describe`, as urzua 0.4.17's does; native checks that do not declare it and adapter checks run unchanged, and `garita judge` never passes it. A run without a base ref ignores the flag and does not check the file. On a base-ref run garita never reads the file: it checks only that it is a regular file outside the work tree, and refuses, as a usage error, one inside the work tree or reached through any symlink that lies there, since a change under review could have committed it. The file is only as trustworthy as the run, since a change can add checks that rewrite it, so CI should write it where the run's checks cannot. When no check ran with the file, and the run ended without an error, the run reports an `actors-unused` info finding. `garita describe` lists the flag.
