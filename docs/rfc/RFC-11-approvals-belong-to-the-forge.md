@@ -6,6 +6,13 @@ Author: beauwilliams
 ---
 # 11 — Approvals belong to the forge
 
+> **Amended 2026-12-09, in answer to 'garita RFC-11: soften doctor's always-error lockdown rows?':
+> 'a' (decision 1975).** Four lockdown rows, `doctor/review-bypassable`, `doctor/status-unpinned`,
+> `doctor/rules-editable-by-app` and `doctor/review-count-low`, are no longer always `error`. Admin
+> bypass is an accepted risk, and a merge made with a bypass is reported after the fact
+> (`doctor/merged-with-bypass`). `doctor/branch-rewritable` is unchanged. See §3 and Decided so far.
+> This record stays a Draft.
+
 > **Amended 2026-12-02** by decision 784, which amends decision 643: garita is the one reader of
 > GitHub's computed approvals for content-based needs, and still counts none itself; see Decided so
 > far. This record stays a Draft.
@@ -15,7 +22,9 @@ Author: beauwilliams
 garita never counts approvals. The forge's required reviews do, set by rulesets or branch
 protection on the target branch. garita's part is to say which change needs a person
 (`needs_person`), to refuse to merge such a change itself, and to have `garita doctor` check that
-the target branch really requires the reviews each class asks for.
+the target branch really requires the reviews each class asks for. It accepts that a repository or
+organization admin can bypass those reviews, and reports a merge made that way so a person can
+revert it (§3).
 
 One kind of need has no forge rule to count it: a content-based need, such as "this ADR needs the
 deciders group". For it garita reads the approvals GitHub computes for the pull request and decides
@@ -173,20 +182,52 @@ rejects unknown keys today, so a policy that sets it earlier is unreadable, whic
 | review from code owners, set by a ruleset; classic protection alone, with a review count of 0, is not accepted, since whether it still asks code owners is not settled | `doctor/review-codeowners-not-required` |
 | dismissal of stale reviews on push | `doctor/review-stale-kept` |
 | approval of the most recent push | `doctor/review-last-push-not-required` |
-| for every class with `approvals` of 2 or more, per-path `required_reviewers` naming a team with that minimum, whose `file_patterns` cover every pattern of the class (§4) | `doctor/review-count-low`, always `error` |
-| no bypass at all on the rules above, on the rules below, or on any ruleset that requires a garita status, except §6's: no bypass actor, `bypass_pull_request_allowances` empty, `enforce_admins` on | `doctor/review-bypassable` |
+| for every class with `approvals` of 2 or more, per-path `required_reviewers` naming a team with that minimum, whose `file_patterns` cover every pattern of the class (§4) | `doctor/review-count-low`, a `warning` |
+| no bypass on the rules above, on the rules below, or on any ruleset that requires a garita status, except an admin bypass (below) and §6's: no other bypass actor, `bypass_pull_request_allowances` empty | `doctor/review-bypassable`: `info` when the only bypass is an admin's, otherwise `warning` |
 | branch deletion and force pushes blocked: the `deletion` and `non_fast_forward` rules, or `allow_deletions` and `allow_force_pushes` false | `doctor/branch-rewritable` |
 | an active ruleset or branch protection requiring `garita/needs-person`; the ruleset that requires it holds no other rule, and its bypass actors are all in `risk.people` | `doctor/needs-person-not-required` |
 | `garita/needs-person` judged against the current target tip: `strict_required_status_checks_policy: true` on its ruleset, or a merge queue on the target branch, or a poster that re-judges open pull requests on each push to the target | `doctor/needs-person-stale` |
 | CODEOWNERS covering every path of every such class (below) | `doctor/codeowners-gap` |
 | no CODEOWNERS line the forge ignores, and the file under 3 MB, the size above which the forge ignores it; a file over that counts as absent | `doctor/codeowners-ignored` |
 | all three CODEOWNERS locations (`.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`) owned in the active file and in a class that needs a person, whether or not each file exists | `doctor/codeowners-unprotected` |
-| every required garita status pinned to an App whose credentials agents don't hold (a ruleset's `integration_id`, or `app_id` in branch protection), never GitHub Actions (integration 15368), with its key as §6 says | `doctor/status-unpinned`, always `error` |
+| every required garita status pinned to an App whose credentials agents don't hold (a ruleset's `integration_id`, or `app_id` in branch protection), never GitHub Actions (integration 15368), with its key as §6 says | `doctor/status-unpinned`, a `warning` |
 | Actions not allowed to approve pull requests (`can_approve_pull_request_reviews` false, from `GET /repos/{o}/{r}/actions/permissions/workflow`) | `doctor/actions-can-approve` |
-| no App installation but the pinned status App holds write on `administration`, `organization_administration` or `members`, or on `repository_custom_properties` or `organization_custom_properties` when an applicable ruleset targets repositories by property (from `GET /orgs/{org}/installations`) | `doctor/rules-editable-by-app`, always `error` |
+| no App installation but the pinned status App holds write on `administration`, `organization_administration` or `members`, or on `repository_custom_properties` or `organization_custom_properties` when an applicable ruleset targets repositories by property (from `GET /orgs/{org}/installations`) | `doctor/rules-editable-by-app`, a `warning` |
 
 It also reports an owned path that no class needing a person matches, as `doctor/codeowners-drift`.
 These finding ids are garita's extended contract (RFC-1 §5), not the shared contract.
+
+**Accepted risk: admin bypass (decision 1975).** An organization admin or a repository admin can
+bypass the review rules, and the organization accepts that. It is the default stance and no key
+declares it. An admin bypass is the `OrganizationAdmin` actor, the repository `admin` role, or
+`enforce_admins` off in branch protection. It does not reach the agents: they are cooperative but
+fallible and hold no admin role, and the forge's required review on protected paths stays the one
+boundary that stops them. A bypass held by any other actor, such as an App, a deploy key or a
+non-admin team, is not accepted and is a `warning`.
+
+Each softened row, and why:
+
+- `doctor/review-bypassable`: `info` for an admin bypass, which the organization has accepted;
+  `warning` for any other bypass, which nobody has.
+- `doctor/status-unpinned`: `warning`. An unpinned status can be forged, but the forge's required
+  review holds on protected paths whatever the status says, and open question 5 leaves the check
+  unverifiable for now.
+- `doctor/rules-editable-by-app`: `warning`. The agents' App can reach the rules, which is worth
+  fixing, but nothing has accepted it, so it is not `info`.
+- `doctor/review-count-low`: `warning`. Per-path `required_reviewers` may not be available on every
+  plan (open question 2), so the gap is reported, not made a blocker.
+
+`doctor/branch-rewritable` is unchanged: a force push or a deletion removes history that a revert
+cannot restore, so it stays `error`.
+
+**Merged with a bypass.** `doctor/merged-with-bypass` is a `warning`, reported when a pull request
+that needs a person was merged through a bypass. `garita doctor`, run on a push to the target
+branch, finds it in the forge's rule suites (`GET /repos/{o}/{r}/rulesets/rule-suites`, whose
+result is `bypass` for such a push). Its evidence is the merge commit and pull request, the actor
+who bypassed, the rule suite id and the rules that were bypassed. Its `next_action` is to revert
+the merge; the revert is a pull request like any other and needs the same review. Branch
+protection records no rule suite, so a bypass of classic protection is not reported (open question
+6).
 
 **Rules that can be edited.** `doctor` sees the rules at one moment. An App that can write
 administration settings can add a bypass, disable a ruleset or widen an environment, merge, and
@@ -215,8 +256,9 @@ no `match` rule names: when it needs a person, CODEOWNERS must have an owned `*`
 line counts against it only where it may match such a path. Lines that
 `GET /repos/{o}/{r}/codeowners/errors?ref=<target>` returns are treated as absent.
 
-**Severity and report shape.** Except where the table says always `error`, a finding is an `error`
-in a policy with `enforce: true` and a `warning` in a policy with `enforce: false`. A forge read
+**Severity and report shape.** Except where the table or the accepted-risk text above gives a level,
+a finding is an `error` in a policy with `enforce: true` and a `warning` in a policy with
+`enforce: false`. A level they give holds whatever `enforce` says. A forge read
 that fails (no token, a token the API refuses, or one source readable and another not, such as
 branch protection without organization rulesets) is a `doctor/rulesets-unreadable` finding at
 `error` naming what could not be read. The checks that need the missing source are not reported as
@@ -302,9 +344,9 @@ passes on the next run of a target-branch poster, such as the next push.
 
 `doctor` cannot verify a key kept outside Actions, or that the job runs no head code (open question
 5). A `pull_request_review` run takes its workflow file from the pull request's merge ref, not the
-target branch. Until that is answered, `doctor/status-unpinned` is an `error` whenever any of these
-cannot be verified, whatever `enforce` says. So until open question 5 is answered `doctor` is never
-clean on any repository, one in observe mode included, and Phase 1 is not done.
+target branch. Until that is answered, `doctor/status-unpinned` is a `warning` whenever any of these
+cannot be verified, whatever `enforce` says. So until open question 5 is answered `doctor` carries
+that warning on every repository, one in observe mode included.
 
 **Merge queues.** The status must also be posted on the queue's `merge_group` commit (RFC-1 §7).
 That commit's branch, `gh-readonly-queue/...`, is not one the environment allows, so the status is
@@ -329,7 +371,8 @@ not fill a forge review seat either. On a code-owned path a forge review is stil
 
 - **Phase 1:** #87's stricter-of-two rule (PR #90); §3's checks in `garita doctor`; §6's
   `garita/needs-person` status, passing a content-based need on GitHub's approvals and failing
-  closed for a need with no static path. It is not done until open question 5 is answered.
+  closed for a need with no static path; `doctor/merged-with-bypass` (§3). `doctor` keeps
+  `doctor/status-unpinned` as a warning until open question 5 is answered.
 - **Phase 2:** whatever open question 1 decides.
 
 ## Decided so far
@@ -366,6 +409,23 @@ of everything.":
 - **What does not change.** The forge counts a class's approvals through its own rules (§3, §4).
   `approved` stays `null`. `doctor` checks the forge's settings as before.
 
+Decision 1975. The maintainer was asked: "garita RFC-11: soften doctor's always-error lockdown
+rows?", because `doctor` was never clean on a real repository and the organization had already
+accepted an admin bypass. They answered on 2026-12-09, through the status page: "a) Make those four
+warning or info, record admin bypass as an accepted risk, and add a post-merge 'merged with bypass'
+finding with a revert next_action. Keep branch-rewritable (force push and deletion) at error."
+
+- **The decision.** `doctor/review-bypassable` is `info` for an admin bypass and `warning` for any
+  other; `doctor/status-unpinned`, `doctor/rules-editable-by-app` and `doctor/review-count-low` are
+  `warning`. Admin bypass is an accepted risk, by default and with no key. A merge made with a
+  bypass is reported as `doctor/merged-with-bypass`, with a revert as its `next_action`.
+  `doctor/branch-rewritable` stays `error`.
+- **Why.** Four always-error rows made `doctor` never clean, which teaches readers to ignore it. The
+  agents are cooperative but fallible, and the forge's required review on protected paths is the one
+  boundary; an admin's bypass is a person's act, so it is reported after the fact, not forbidden.
+- **What changes.** §3's table, severity text and a new accepted-risk text; the Summary, Phase 1,
+  and open questions 2 and 5.
+
 ## Open questions
 
 1. **Needs with no static path.** Decision 784 settles that a content-based need passes on GitHub's
@@ -383,7 +443,7 @@ of everything.":
 2. **Per-path required reviewers.** Whether the forge's per-path `required_reviewers` rules are
    available on the plans of all five of the organization's repositories, and how their
    `file_patterns` match paths. Until both are settled, any class with `approvals` of 2 or more is
-   `doctor/review-count-low` at `error`.
+   `doctor/review-count-low` as a `warning`.
 3. **CODEOWNERS in the protected set.** Whether `CODEOWNERS`, `.github/CODEOWNERS` and
    `docs/CODEOWNERS` join the built-in protected set (RFC-3 §3, RFC-9 §2), which this record
    prefers. It changes a decision RFC-9 records, so it is the maintainer's. Either way,
@@ -397,7 +457,10 @@ of everything.":
    the environment's branch policy. Also whether the `pull_request_review` trigger (§6) can reach
    that poster, since that event runs the workflow file from the pull request's merge ref. One App
    and one poster per target branch is assumed. Until it is answered, §6's default holds:
-   `doctor/status-unpinned` at `error`, and Phase 1 is not done.
+   `doctor/status-unpinned` as a `warning`.
+6. **Bypass of classic branch protection.** Branch protection records no rule suite, so
+   `doctor/merged-with-bypass` (§3) cannot see an admin's bypass of it. Whether to read the merge
+   another way, or to require a ruleset for the target branch, is open.
 
 ## Non-goals
 
