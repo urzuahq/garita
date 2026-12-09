@@ -50,10 +50,12 @@ first run, and no document walks through it. This RFC proposes:
   it included, adds no class and needs no person (§2.5, decision 1704). The exception applies in
   both of RFC-3's matching passes, exact and folded (decision 1058), and only to that byte path.
   Every other spelling that folds to it, such as `.garita/Baseline.json`, stays protected.
-- **RFC-3 §3 and §6, with RFC-7.** A change to `.garita/baseline.json` that is not a shrink is
-  reported as an escalation: the class judgement reads the baseline's content, as RFC-7's pass
-  reads a test diff, and the `risk` key shows it with `source: escalated` and a `matched_by` entry
-  whose `rule` is `baseline/grown` (§2.5). The escalation is built in, not a `risk.escalate`
+- **RFC-3 §3 and §6, with RFC-7.** For the exact byte path `.garita/baseline.json`, a judgement of
+  its content replaces the path match, as RFC-7's pass reads a test diff. The path adds no class
+  through `match` or the protected set. A shrink adds none (decision 1704), and any other change
+  at the path adds the highest class as an escalation (§2.5). The `risk` key shows it with a
+  `matched_by` entry whose `rule` names the finding that set it, and `source` is `escalated` when
+  the change's other paths alone rank lower. The escalation is built in, not a `risk.escalate`
   entry, so no policy can drop it.
 - **RFC-9, open question 2,** "whether `garita init` should write the template": yes, as §1.3 says.
 
@@ -85,23 +87,30 @@ they are accepted with this RFC or not at all.
   - `baseline.approvers` at the tip holding at least as many eligible members as the highest
     class's `approvals`, and at least one: members of the listed teams who are not bots or the
     agents' App, as RFC-11 §1 counts them. Fewer is `doctor/baseline-approvers-short` at
-    `warning`, since growth then cannot be approved. Membership that cannot be read is reported in
-    the same finding.
+    `warning`, since growth then cannot be approved. A membership read that fails is
+    `doctor/rulesets-unreadable` at `error`, naming the membership read, as RFC-11 §3 reports
+    every failed forge read.
 - **RFC-11 §3, severity before hardening.** Decision 1976 makes forge hardening a `doctor` warning
-  that a repository acts on after its first green gate. RFC-11 §3 already gives most rows `warning`
-  under `enforce: false`, which `init` writes, but keeps some at `error` whatever `enforce` says,
-  such as `doctor/status-unpinned`. How `doctor` reports those to a repository that has not
-  hardened its forge yet is RFC-11's to design, not this RFC's.
-- **RFC-11 §6, needs with no static path.** The list gains a change to `.garita/baseline.json`
-  that is not a shrink (§2.5), since CODEOWNERS leaves the path out. `garita/needs-person`'s
-  existing poster judges it; there is no second check run, App or ruleset.
-  - **Growth is a content-based need** (§1, decision 784), whose group is the teams in
-    `baseline.approvers` at the target tip (decision 1831). It is met by as many distinct members'
-    approvals at the head as the highest class's `approvals` at the tip, 1 when the tip has no
-    `risk` section, and at least one, each with §1's exclusions.
-  - **Anything else at the path that is not a shrink** is a need no approval meets: a tree, a
-    symbolic link, a gitlink, mode `100755`, a baseline that is `baseline/unreadable`, or more than
-    one merge base. Only §6's bypass clears it.
+  that a repository acts on after its first green gate. Under `enforce: false`, which `init`
+  writes, RFC-11 §3 already gives its rows `warning`, `doctor/status-unpinned` included (decision
+  1975). It keeps `doctor/rulesets-unreadable` at `error` whatever `enforce` says, so a token that
+  cannot read the forge stays an `error` before hardening too. Whether that should change for a
+  repository that has not hardened its forge yet is RFC-11's to design, not this RFC's.
+- **RFC-11 §6, the needs `garita/needs-person` covers.** CODEOWNERS leaves `.garita/baseline.json`
+  out, so `garita/needs-person`'s existing poster judges a change to it that is not a shrink
+  (§2.5). There is no second check run, App or ruleset. Two of §6's bullets change:
+  - **The content-based bullet gains growth.** The poster treats a `baseline/grown` escalation as
+    a content-based need (§1, decision 784), not as one of the RFC-7 escalations that §6 says no
+    approval meets. Its group is the teams in `baseline.approvers` at the target tip (decision
+    1831). It is met by approvals at the head from as many distinct members as the larger of the
+    highest class's `approvals` at the merge base and at the tip, a side with no `risk` section
+    counting 1, and at least one, each with §1's exclusions. For this need, that answers RFC-11
+    open question 1's "how many members of group X".
+  - **The no-static-path bullet gains every other non-shrink at the path,** which no approval
+    meets: a baseline that is `baseline/unreadable` at the head or the merge base, which includes
+    a tree, a symbolic link, a gitlink or mode `100755` at the path and more than one merge base,
+    and any other change that fails §2.5's shrink conditions with no grown tuple, such as a
+    changed `version` (`baseline/changed`). Only §6's bypass clears it.
   - **How the poster judges it.** It reads the baseline's blobs at the merge base, the tip and the
     head through RFC-12 §1's isolated, hash-checked reads, pairs renames by §2.4's exact-content
     rule, sums the head's entries that map to one tuple as ci does, and runs no head code.
@@ -145,18 +154,25 @@ poster and App, the no-bypass ruleset, prune_id, shared-poster checks and adopti
 quickstart reaches green with no forge setup; forge hardening is a later doctor warning."
 
 4. Growing the baseline escalates the change's class (§2.5), and the need reaches the forge through
-   `garita/needs-person` (RFC-11 §6). There is no `garita/baseline-growth` check run.
+   `garita/needs-person` (RFC-11 §6), as a content-based need that approvals from
+   `baseline.approvers` meet (decision 1831). There is no `garita/baseline-growth` check run.
 5. The second poster and its App, the ruleset with no bypass actors, `prune_id`, the shared-poster
    checks (`doctor/baseline-growth-shared-poster`) and `baseline/adoption-mixed` are gone.
 6. The quickstart reaches a green gate with no forge setup (§3). Forge hardening is a `doctor`
    warning for later (RFC-11 §3).
 
-Removed with them, as this RFC's own judgement, because each served only the second poster:
-`doctor/baseline-growth-not-required`, `doctor/baseline-growth-queued`, the rule that the gate's
-inputs are always `error` under `enforce: false`, the poster's output format and retarget trigger,
-and the poster's failure for an entry whose file is absent. `baseline/moved` is folded into
-`baseline/stale`: both had the same severities and the same fix, so an entry whose file is absent
-at the head is stale, renamed or not, and decision 1704 covers it (§2.6).
+Removed with them, as this RFC's own judgement:
+
+- **Because each served only the second poster:** `doctor/baseline-growth-not-required`,
+  `doctor/baseline-growth-queued`, and the poster's output format and retarget trigger.
+- **Under decisions 1976 and 1974:** the rule that kept the gate's inputs at `error` under
+  `enforce: false`, and the poster's failure for an entry whose file is absent. Both defended
+  against a hostile head. Decision 1974 takes agents as cooperative but fallible, with the forge's
+  required review on protected paths as the one boundary, and decision 1976 makes that review
+  later hardening. An absent file's entry is still stale at ci (§2.6).
+- **`baseline/moved`,** folded into `baseline/stale`: both had the same severities and the same
+  fix, so an entry whose file is absent at the head is stale, renamed or not, and decision 1704
+  covers it (§2.6).
 
 ## Motivation
 
@@ -291,7 +307,8 @@ file between approved growths.
 #### 2.2 Where it lives and what it holds
 
 `.garita/baseline.json`, committed. It is under `.garita/**`, which RFC-3's built-in protected set
-already covers, so it needs no new pattern and no repository can leave it unprotected. It is one
+already covers, so it needs no new pattern, and no repository with a `risk` section can leave it
+unprotected; a config with no `risk` section has no classes at all (RFC-3 §6). It is one
 JSON object with two keys: `version`, which is `1`, and `entries`. Each entry holds `check`, `rule`,
 `file`, `message`, `severity`, `count` and `fingerprint`, sorted by check, file and fingerprint so a
 diff is readable. garita writes one layout: each entry on a line of its own, its keys in that
@@ -419,7 +436,8 @@ closed:
   - **To judge growth,** garita sums the head's entries that map to one tuple, and takes the
     highest of their severities. A head that keeps `a.ts: 5` after renaming `a.ts` to `b.ts` and
     adds `b.ts: 5` has 10 for that tuple, which is grown over the merge base's 5 and escalates. On
-    the merge base and the tip, the larger of the two counts is taken.
+    the merge base and the tip, the larger of the two counts and the higher of the two severities
+    are taken.
   - **To admit,** ci takes the larger of the head's two counts, so a rename never admits more than
     one entry's count.
 - **A renamed entry is the renaming change's to rewrite.** An entry whose `file` is absent at the
@@ -469,13 +487,17 @@ closed:
   `prune` keeps the file's `version`, so its output always meets the version condition.
 - **Growth escalates the class.** garita judges the baseline inside the class judgement, as RFC-7
   §2's escalation pass judges a test diff: after the policy is read and before any check runs, so
-  nothing in the head's configuration can skip it. A change that touches the path and is not a
-  shrink matches the highest class. That is the class the path has without decision 1704's
-  exception, so growth asks for what any other change to `.garita/**` asks. Each grown tuple is a
-  `baseline/grown` run finding at `info`, which changes the class and not the run's status, as
-  RFC-7 §4's findings do. The `risk` key shows it in `matched_by`, with `rule` `baseline/grown`,
-  `path` `.garita/baseline.json`, `pattern` `baseline/grown` and the class, and `source` is
-  `escalated` when the paths alone would have set a lower class. When the policy cannot be read,
+  nothing in the head's configuration can skip it. For the exact byte path, this judgement
+  replaces the path match: the path adds no class through `match` or the protected set, a shrink
+  adds none, and any other change at the path adds the highest class as an escalation. That is
+  the class the path has without decision 1704's exception, so growth asks for what any other
+  change to `.garita/**` asks. Each grown tuple is a `baseline/grown` run finding at `info`, which
+  changes the class and not the run's status, as RFC-7 §4's findings do. A change that is not a
+  shrink, grows no tuple and reads without `baseline/unreadable`, such as one that changes
+  `version`, is one `baseline/changed` finding at `info`, with the same effect. The `risk` key
+  shows the escalation in `matched_by`, with `rule` the finding's id, `path`
+  `.garita/baseline.json`, `pattern` the same id and the class. `source` is `escalated` when the
+  change's other paths alone rank lower. When the policy cannot be read,
   or there is no merge base, the class is unreadable and needs a person, as RFC-3 §3 says.
   `garita baseline write --replace` can grow the file, and its report counts the tuples `added`
   and `removed`. Growth is measured against the merge base because that is the diff a reviewer
@@ -486,31 +508,40 @@ closed:
   for every need. The receipt records the grown tuples (§2.6).
 - **On the forge.** CODEOWNERS leaves the file out (RFC-11 §3, as amended), since the forge sees
   only a changed path and would ask a code owner for every prune. A change to the file that is not
-  a shrink is therefore a need with no static path, and `garita/needs-person` judges it (RFC-11 §6,
-  as amended). Growth is met by approvals from `baseline.approvers`. A tree, a symbolic link, a
-  gitlink, mode `100755` or an unreadable baseline is met by no approval, only by §6's bypass. When
-  an approval takes effect, and how a bypass clears the status, are RFC-11 §6's, as for every
-  other need.
+  a shrink is therefore judged by `garita/needs-person` (RFC-11 §6, as amended). Growth is a
+  content-based need, met by approvals from `baseline.approvers`. Any other non-shrink
+  (`baseline/unreadable`, which includes a tree, a symbolic link, a gitlink or mode `100755`, or
+  `baseline/changed`) is a need with no static path, met by no approval, only by §6's bypass.
+  When an approval takes effect, and how a bypass clears the status, are RFC-11 §6's, as for
+  every other need.
 - **Who may approve.** Decision 1831: `baseline.approvers`, a list of teams only. An
   `OrganizationAdmin` is not accepted in it, and `init` writes it empty. The poster reads the
   setting from the target tip only, never the head or the merge base. The head would let a change
   pick its own approvers. The merge base is an older state of the target that the tip has
   replaced: a team removed since should no longer approve, and taking the stricter of the two
   would let that old state veto a team the target has since added. The tip cannot be changed
-  without a change to `.garita/config.yaml`, which is protected and needs a person. A tip with no
-  approvers set leaves the need unmet.
-- **How many.** Growth needs as many distinct approvers from the setting as the highest class's
-  `approvals` at the tip, and at least one, each counted with RFC-11 §1's exclusions. A class with
+  without a change to `.garita/config.yaml`, which is protected and needs a person once the forge
+  requires code-owner review on it (§3, step 8). A tip with no approvers set leaves the need unmet.
+- **How many.** Growth needs as many distinct approvers from the setting as the larger of the
+  highest class's `approvals` at the merge base and at the tip, and at least one, each counted
+  with RFC-11 §1's exclusions. A side with no `risk` section counts 1. A class with
   `approvals: 2` therefore needs two members for a growth, as it would for any other change to
-  `.garita/**`. A tip with no `risk` section needs 1. The count is read from the tip only, as the
-  approvers are, so both come from the one policy a person last approved.
+  `.garita/**`. The count takes the stricter of the two sides, as RFC-3 §3 does for `approvals`,
+  since a larger count only asks for more. The approvers come from the tip only (above), since
+  taking the stricter of two team lists would let an older state veto a newer team.
 - **Concurrent prunes.** Two changes that make the same edit to one entry merge cleanly in git.
   When two changes each fix one of an entry's two findings and each lowers it from 2 to 1, the
   target holds a spare count, since nothing runs ci on a push to the target. The next change's ci
   reports it stale (§2.6), and `prune` removes it with no person. Until then it admits at most one
   finding with the same tuple, which a person once approved: §2.3's fix-one-add-one swap across
-  changes. garita accepts it. Two approved growths that make the same edit to one entry lose one
-  delta, which admits less and fails closed.
+  changes. garita accepts it.
+- **Concurrent growths.** Two approved growths that make the same edit to one entry, such as 2 to
+  3 for two new findings, merge cleanly and lose one delta. The target then holds one finding more
+  than its entry admits, and the next change's ci fails on a finding that change did not add.
+  `prune` cannot clear it, since it never raises a count: it needs a fix or another approved
+  growth. A required status check with `strict_required_status_checks_policy` on moves that cost
+  to the second growth: it must rebase onto the first, and then fails its own ci until it raises
+  the entry again.
 - **In session.** RFC-12 §1 stops a session when Bash writes a built-in protected path, so
   `garita baseline prune`, run by an agent, would end the session that ran it. This RFC amends
   RFC-12 §1 for the exact path, absent or a regular file, rather than routing prune through a
@@ -521,7 +552,7 @@ closed:
   growth escalates the class wherever the change is judged. A symbolic link, a directory or an
   executable file at the path, and every other spelling, still stop the session.
 - **Why ci reads no approval.** An earlier draft had ci read an approval check run before
-  admitting growth. Four reviews each found a new way around it: setup steps that move local refs
+  admitting growth. Four reviews found five ways around it: setup steps that move local refs
   before garita reads them, a check run posted for the head SHA under GitHub Actions' App by a
   workflow on another branch, a bypass of `garita/needs-person` for an unrelated need, a
   latest-run filter that hides a later run, and a head commit the job never pinned. They share one
@@ -537,9 +568,13 @@ closed:
   from a second poster under its own App, required by a ruleset with no bypass actors. It needed
   one App per target branch, `doctor` rows to check the App and ruleset, and forge setup before
   the first green gate. Decision 1976 replaced it: growth is one more reason a change needs a
-  person, and garita already has one path for those. What that gives up is that a bypass of
-  `garita/needs-person` also clears growth; the bypass is held by an actor in `risk.people`, so
-  growth still passes only through a person.
+  person, and garita already has one path for those. What that gives up: a bypass of
+  `garita/needs-person` by any actor in `risk.people`, `OrganizationAdmin` included when it is
+  listed, clears growth too. That widens decision 1831's set, which excludes `OrganizationAdmin`,
+  and decision 1976 accepts it. RFC-11's `doctor/merged-with-bypass` reports a bypass of the
+  needs-person ruleset afterwards when the actor is outside `risk.people`. A bypass by an actor in
+  `risk.people` is §6's clearance, which that finding does not report, so such a growth is seen
+  in the merge's diff and in the receipt's `grown` total (§2.6).
 - **Adoption.** A change that adds `.garita/config.yaml` to a target that has none adopts garita.
   Neither the merge base nor the tip has a `risk` section, so there is no policy to escalate under
   (RFC-3 §3), and the target has no gate for the change to weaken. ci runs the head's config,
@@ -633,7 +668,9 @@ answer:
    which approves none, and commit it on a branch, not the target.
 3. **`garita doctor`,** and fix each local finding it reports, such as a missing tool or ignored
    receipts. Its forge findings are hardening for step 8. An agent lists them in its report to the
-   person, with their ids, and goes on.
+   person, with their ids, and goes on. That includes `doctor/rulesets-unreadable`, which RFC-11
+   §3 keeps at `error` whatever `enforce` says: a token that cannot read the forge does not stop
+   the first green gate either.
 4. **`garita hooks install`.**
 5. **The first run,** `garita run --trigger push`. If it fails on findings that already exist, run
    `garita baseline write`, commit the file, and run again.
@@ -650,13 +687,14 @@ answer:
    finding that existed is admitted. Branches cut before adoption rebase onto the target first
    (§2.5).
 8. **Later:**
-   - **Harden the forge.** `garita doctor --base <target>` reports what the forge does not yet
+   - **Harden the forge before `enforce: true`.** `garita doctor --base <target>` reports what the
+     forge does not yet
      enforce: a required `garita/ci`, `garita/needs-person` and its poster, code-owner review, and
      CODEOWNERS with the `/.garita/baseline.json` line (RFC-11 §3, as amended). These are
      warnings to act on, not steps before the first green gate (decision 1976). Until they are
      done, nothing on the forge requires a person, for growth or any other need; garita still
      reports the class and the escalation on every run.
-   - `enforce: true` once the reported classes look right.
+   - `enforce: true` once the forge is hardened and the reported classes look right.
    - `garita baseline prune` whenever a stale entry is reported.
 
 ## Phases
@@ -703,12 +741,16 @@ answer:
     `baseline/grown` entry in `matched_by`, at every trigger and under `enforce: false` too, and a
     head config that drops or edits any setting cannot lower it; a prune, a path-only rename
     rewrite and a deletion of the file add no class; a symbolic link, a directory or a `100755`
-    file at the path keeps the highest class;
+    file at the path, and a changed `version` with no grown tuple (`baseline/changed`), escalate
+    to the highest class; the path itself adds no class through `match`, so a change touching only
+    the baseline and lower-class paths reports `source: escalated`;
+  - when two merge-base entries map to one tuple, the larger count and the higher severity are
+    taken;
   - `garita/needs-person` fails for an unapproved growth, a growth with fewer distinct approvers
-    from `baseline.approvers` than the highest class's `approvals`, an empty `baseline.approvers`,
-    and an `OrganizationAdmin` entry, which is refused; it fails, approved or not, for a symbolic
-    link, a directory or a `100755` file at the path; it passes for an approved growth, and a
-    shrink adds no need;
+    from `baseline.approvers` than the larger of the highest class's `approvals` at the merge base
+    and the tip, an empty `baseline.approvers`, and an `OrganizationAdmin` entry, which is
+    refused; it fails, approved or not, for a symbolic link, a directory or a `100755` file at the
+    path and for `baseline/changed`; it passes for an approved growth, and a shrink adds no need;
   - an adopting change, whether or not it touches paths outside `.garita/**`, passes at ci with no
     stale entry and no escalation;
   - a change to `.garita/Baseline.json` is not the exception and stays protected, and needs a code
