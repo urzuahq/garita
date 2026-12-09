@@ -105,7 +105,8 @@ Amended 2026-12-09 (decision 1974).
   needs a person merges only after the review the forge requires there (RFC-11 §3). garita says
   which paths need it; the forge enforces it. The boundary holds only while no agent identity holds
   an admin role. `merge.mode: admin` (§7) gives garita's identity one; choosing it is a person's
-  act, and a merge that bypasses review through it is seen only after the fact.
+  act, and a merge that bypasses review through it is reported only after the fact, as RFC-11 §3's
+  `doctor/merged-with-bypass`.
 - **Everything else steers and detects.** Git hooks, the agent hook, the in-session gate (RFC-12,
   RFC-13) and CI tell an honest agent what to do next and catch its mistakes early. A required
   check still holds a merge where the forge requires it, but no design here relies on a hook, the
