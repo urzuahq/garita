@@ -13,8 +13,6 @@ pub(crate) enum Mutation {
     ExactOnly,
     /// A class left unclosed at the end of the pattern indexes past it.
     UnclosedClass,
-    /// `combine` intersects the two sides' globs instead of joining them.
-    IntersectGlobs,
     /// `route` gives a check the paths RFC-12 rows 1 to 3 refused.
     RouteRefusedPaths,
     /// `decide` counts a cause about the whole call against no path.

@@ -1,65 +1,60 @@
-//! `garita policy`: the in-session query (RFC-12 §1, §4).
+//! `garita policy`: the in-session query (RFC-12 §1, §4), read from the fetched target ref.
 
-use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read as _};
-use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use garita_core::ObjectId;
 use garita_core::config::Config;
 use garita_core::policy::{
-    self, Facts, Judged, PathAnswer, PathSource, PolicyAnswer, PolicyMatch, lexically_canonical,
-    names_git_dir,
+    self, Facts, Judged, PathSource, PolicyAnswer, PolicyMatch, lexically_canonical, names_git_dir,
 };
 use garita_core::query::{self, MAX_BYTES, QueryKind};
-use garita_core::report::{Report, RiskSource, RunContext, RunError, Severity};
+use garita_core::report::{
+    Finding, NextAction, NextActionInput, Report, RiskSource, RunContext, RunError, Severity,
+};
 use garita_core::risk::Touched;
 
 use super::finding::run_finding;
-use super::risk::{ChangeBase, policies, stricter};
 use crate::config_file;
 use crate::git::{self, GitError, Objects};
 
 /// How long a query may take before it answers `not-run`.
 pub const POLICY_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The oldest git that honours `GIT_NO_LAZY_FETCH`.
-const LEAST_GIT: (u32, u32) = (2, 45);
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyRequest {
-    pub git_dir: PathBuf,
-    pub work_tree: PathBuf,
-    /// The work tree root's `<st_dev>:<st_ino>`, as the harness pinned it.
-    pub root_id: String,
-    /// The target branch's tip, as a full commit id.
+    /// The top of the work tree that holds the paths; `None` for the one holding the current
+    /// directory.
+    pub work_tree: Option<PathBuf>,
+    /// The fetched target ref, such as `origin/main`, or its commit.
     pub base: String,
+    /// The target ref could not be fetched, so `base` is as last fetched.
+    pub offline: bool,
     /// The forge login of the person attached to the session, echoed in the answer.
     pub person: Option<String>,
     pub paths: Vec<String>,
     pub timeout: Duration,
 }
 
-/// The pins given as flags beside a query document on stdin.
+/// The inputs given as flags beside a query document on stdin.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FlagPins {
-    pub git_dir: Option<PathBuf>,
+pub struct FlagInputs {
     pub work_tree: Option<PathBuf>,
-    pub root_id: Option<String>,
+    pub offline: bool,
 }
 
 /// Answers the query document read from `input` (agent-cli-kit RFC-7 §3).
 pub(crate) fn from_document(
     input: impl io::Read + Send + 'static,
-    pins: FlagPins,
+    flags: FlagInputs,
     timeout: Duration,
 ) -> Report {
     let started = Instant::now();
     let request = read_within(input, timeout, MAX_BYTES).and_then(|bytes| {
-        request_from_document(bytes, pins, timeout.saturating_sub(started.elapsed()))
+        request_from_document(bytes, flags, timeout.saturating_sub(started.elapsed()))
     });
     match request {
         Ok(request) => query(&request),
@@ -94,7 +89,7 @@ pub(super) fn read_within(
 
 fn request_from_document(
     bytes: Vec<u8>,
-    pins: FlagPins,
+    flags: FlagInputs,
     timeout: Duration,
 ) -> Result<PolicyRequest, RunError> {
     if bytes.len() as u64 > MAX_BYTES {
@@ -117,56 +112,34 @@ fn request_from_document(
             p.path
         )));
     }
-    let git_dir = one_pin(
-        "git_dir",
-        document.pins.git_dir.map(PathBuf::from),
-        pins.git_dir,
-    )?;
-    let work_tree = one_pin(
-        "work_tree",
-        document.pins.work_tree.map(PathBuf::from),
-        pins.work_tree,
-    )?;
-    let root_id = one_pin("root_id", document.pins.root_id, pins.root_id)?;
     Ok(PolicyRequest {
-        git_dir,
-        work_tree,
-        root_id,
+        work_tree: work_tree_once(document.work_tree.map(PathBuf::from), flags.work_tree)?,
         base: document.base.as_str().to_string(),
+        offline: flags.offline,
         person: document.person,
         paths: document.paths.into_iter().map(|p| p.path).collect(),
         timeout,
     })
 }
 
-/// A pin given exactly once, in the document or as a flag.
-pub(super) fn one_pin<T>(key: &str, document: Option<T>, flag: Option<T>) -> Result<T, RunError> {
-    let flag_name = key.replace('_', "-");
+/// The work tree, given at most once, in the document or as `--work-tree`.
+pub(super) fn work_tree_once(
+    document: Option<PathBuf>,
+    flag: Option<PathBuf>,
+) -> Result<Option<PathBuf>, RunError> {
     match (document, flag) {
-        (Some(_), Some(_)) => Err(RunError::usage(format!(
-            "{key} is given both in the document and as --{flag_name}"
-        ))),
-        (Some(pin), None) | (None, Some(pin)) => Ok(pin),
-        (None, None) => Err(RunError::usage(format!(
-            "the query pins no {key}; give it in the document or as --{flag_name}"
-        ))),
+        (Some(_), Some(_)) => Err(RunError::usage(
+            "work_tree is given both in the document and as --work-tree",
+        )),
+        (one, other) => Ok(one.or(other)),
     }
 }
 
 pub(crate) fn query(request: &PolicyRequest) -> Report {
     let deadline = Instant::now() + request.timeout;
     match answer(request, deadline) {
-        Ok((answer, why, _)) => {
-            let findings = why
-                .map(|why| {
-                    let message = format!("every path needs a person, since {why}");
-                    run_finding(Severity::Info, "policy-unreadable", message)
-                })
-                .into_iter()
-                .collect();
-            answer.into_report(findings)
-        }
-        Err(error) => Report::not_run(RunContext::default(), error),
+        Ok(Answered { answer, read, .. }) => answer.into_report(read.findings(request.offline)),
+        Err(report) => *report,
     }
 }
 
@@ -185,133 +158,162 @@ fn in_time(deadline: Instant) -> Result<(), RunError> {
     }
 }
 
-/// The answer, why the policy could not be read when it could not, and what was read.
-pub(super) fn answer(
-    request: &PolicyRequest,
-    deadline: Instant,
-) -> Result<(PolicyAnswer, Option<String>, Read), RunError> {
-    in_time(deadline)?;
-    let root_id = parse_root_id(&request.root_id)
-        .ok_or_else(|| RunError::usage("--root-id is the work tree root's `<st_dev>:<st_ino>`"))?;
-    let base: ObjectId = request.base.parse().map_err(|_| {
-        RunError::usage("--base is the target branch's tip as a full commit id, never a ref name")
-    })?;
-    git_recent_enough()?;
-    let read = read_policies(&request.git_dir, &base, deadline)?;
-    let root_pinned = root_is_pinned(&request.work_tree, root_id);
-    let mut found = Vec::with_capacity(request.paths.len());
-    for path in &request.paths {
-        in_time(deadline)?;
-        found.push(inspect(
-            root_pinned,
-            &request.work_tree,
-            path,
-            &read,
-            &base,
-            deadline,
-        )?);
-    }
-    refuse_unasked_links(&request.paths, &mut found);
-    let mut paths: Vec<PathAnswer> = request
-        .paths
-        .iter()
-        .zip(&found)
-        .map(|(path, found)| policy::answer(path, found.facts, read.judge(path)))
-        .collect();
-    strictest_per_link_group(&found, &mut paths);
-    let answer = PolicyAnswer::new(
-        base.as_str().to_string(),
-        request.person.clone(),
-        read.merge_base.as_ref().map(|m| m.as_str().to_string()),
-        paths,
+pub(super) fn not_run(error: RunError) -> Box<Report> {
+    Box::new(Report::not_run(RunContext::default(), error))
+}
+
+/// `dir` is in no work tree: `not-run`, `environment`, with a next action that finds one.
+fn outside_a_work_tree(dir: &Path) -> Box<Report> {
+    let mut report = Report::not_run(
+        RunContext::default(),
+        RunError::environment(format!("{} is not inside a git repository", dir.display())),
     );
-    let why = read.unreadable.clone();
-    Ok((answer, why, read))
+    let placeholder = "<dir>".to_string();
+    report.set_next(NextAction::run(
+        vec![
+            "git".into(),
+            "-C".into(),
+            placeholder.clone(),
+            "rev-parse".into(),
+            "--show-toplevel".into(),
+        ],
+        "garita answers only inside a git repository; ask again with --work-tree set to the top of the work tree that holds the paths, which this prints".into(),
+    ));
+    report.next_action_inputs = vec![NextActionInput {
+        placeholder,
+        flag: "-C".into(),
+        means: "a directory inside the repository that holds the paths".into(),
+    }];
+    Box::new(report)
 }
 
-fn parse_root_id(text: &str) -> Option<(u64, u64)> {
-    let (dev, ino) = text.split_once(':')?;
-    Some((dev.parse().ok()?, ino.parse().ok()?))
-}
-
-fn git_recent_enough() -> Result<(), RunError> {
-    let version = git::version().map_err(|e| RunError::environment(e.to_string()))?;
-    let numbers: Vec<u32> = version
-        .strip_prefix("git version ")
-        .unwrap_or_default()
-        .split(['.', ' '])
-        .take(2)
-        .map_while(|n| n.parse().ok())
-        .collect();
-    match numbers[..] {
-        [major, minor] if (major, minor) >= LEAST_GIT => Ok(()),
-        _ => Err(RunError::environment(format!(
-            "`{version}` is older than git {}.{}, which may fetch a missing object",
-            LEAST_GIT.0, LEAST_GIT.1
-        ))),
+/// The top of the work tree the request names, or the one holding the current directory.
+fn work_tree(request: &PolicyRequest, deadline: Instant) -> Result<PathBuf, Box<Report>> {
+    let dir = match &request.work_tree {
+        Some(dir) if !fs::metadata(dir).is_ok_and(|m| m.is_dir()) => {
+            return Err(not_run(RunError::usage(format!(
+                "--work-tree is the top of a work tree, and {} is no directory",
+                dir.display()
+            ))));
+        }
+        Some(dir) => dir.clone(),
+        None => std::env::current_dir()
+            .map_err(|e| not_run(RunError::environment(format!("no current directory: {e}"))))?,
+    };
+    let top = match git::top_level(&dir, deadline) {
+        Ok(Some(top)) => top,
+        Ok(None) => return Err(outside_a_work_tree(&dir)),
+        Err(GitError::TimedOut(_)) => return Err(not_run(timed_out())),
+        Err(e) => return Err(not_run(RunError::environment(e.to_string()))),
+    };
+    if request.work_tree.is_some() {
+        let same = matches!(
+            (fs::canonicalize(&dir), fs::canonicalize(&top)),
+            (Ok(a), Ok(b)) if a == b
+        );
+        if !same {
+            return Err(not_run(RunError::usage(format!(
+                "--work-tree is the top of a work tree, and {} is inside {}",
+                dir.display(),
+                top.display()
+            ))));
+        }
     }
+    Ok(top)
 }
 
-/// The policies at the merge base and the tip, and the object reader they came from.
+/// The answer, with what was read to give it.
+pub(super) struct Answered {
+    pub(super) answer: PolicyAnswer,
+    pub(super) read: Read,
+    pub(super) root: PathBuf,
+}
+
+pub(super) fn answer(request: &PolicyRequest, deadline: Instant) -> Result<Answered, Box<Report>> {
+    in_time(deadline).map_err(not_run)?;
+    if request.base.is_empty() {
+        return Err(not_run(RunError::usage(
+            "--base is the fetched target ref or its commit, and it is empty",
+        )));
+    }
+    let root = work_tree(request, deadline)?;
+    let read = read_policy(&root, &request.base, deadline)?;
+    let mut paths = Vec::with_capacity(request.paths.len());
+    for path in &request.paths {
+        in_time(deadline).map_err(not_run)?;
+        let facts = inspect(&root, path, &read, deadline).map_err(not_run)?;
+        paths.push(policy::answer(path, facts, read.judge(path)));
+    }
+    let answer = PolicyAnswer::new(read.tip.as_str().to_string(), request.person.clone(), paths);
+    Ok(Answered { answer, read, root })
+}
+
+/// How the policy at the target ref was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum State {
+    Read,
+    /// It is broken: RFC-12 row 3 refuses every path.
+    Broken(String),
+    /// It could not be read: rows 1, 2 and 4 apply and the rest is allowed.
+    NotRead(String),
+}
+
+/// The config at the target ref, and the reader it came from.
 pub(super) struct Read {
-    pub(super) merge_base: Option<ObjectId>,
-    policies: Option<(Config, Option<Config>)>,
-    /// Why the class is unreadable; set exactly when it is.
-    pub(super) unreadable: Option<String>,
-    pub(super) objects: Option<Arc<Objects>>,
+    pub(super) tip: ObjectId,
+    pub(super) state: State,
+    /// The config there, when it parses.
+    pub(super) config: Option<Config>,
+    pub(super) objects: Objects,
 }
 
 impl Read {
-    fn unreadable(why: String, objects: Option<Arc<Objects>>) -> Self {
-        Self {
-            merge_base: None,
-            policies: None,
-            unreadable: Some(why),
-            objects,
+    pub(super) fn findings(&self, offline: bool) -> Vec<Finding> {
+        let mut findings = Vec::new();
+        match &self.state {
+            State::Read => {}
+            State::Broken(why) => findings.push(run_finding(
+                Severity::Info,
+                "policy-unreadable",
+                format!("every path needs a person, since {why}"),
+            )),
+            State::NotRead(why) => findings.push(run_finding(
+                Severity::Warning,
+                "policy-not-read",
+                format!(
+                    "the policy at {} could not be read, so only the path's spelling and garita's built-in protected paths decide: {why}",
+                    self.tip.as_str()
+                ),
+            )),
         }
-    }
-
-    /// Whether a protected pattern covers every path under `dir` at either commit.
-    pub(super) fn protects_all_of(&self, dir: &str) -> bool {
-        let Some((base, tip)) = &self.policies else {
-            return false;
-        };
-        let whole = format!("{dir}/**");
-        [Some(base), tip.as_ref()]
-            .into_iter()
-            .flatten()
-            .filter_map(|c| c.risk.as_ref())
-            .any(|r| r.protected.iter().any(|p| *p == whole || p == "**"))
+        if offline {
+            let message = match self.state {
+                State::NotRead(_) => format!(
+                    "the target ref could not be fetched, and its commit as last fetched, {}, could not be read either",
+                    self.tip.as_str()
+                ),
+                _ => format!(
+                    "the target ref could not be fetched, so the policy is read at {}, as last fetched",
+                    self.tip.as_str()
+                ),
+            };
+            findings.push(run_finding(Severity::Info, "policy-stale", message));
+        }
+        findings
     }
 
     pub(super) fn judge(&self, path: &str) -> Judged {
-        if self.unreadable.is_some() {
-            return Judged::Unreadable;
+        match self.state {
+            State::Broken(_) => return Judged::Unreadable,
+            State::NotRead(_) => return Judged::NotRead,
+            State::Read => {}
         }
-        let Some((base, tip)) = &self.policies else {
+        let Some(policy) = self.config.as_ref().and_then(|c| c.risk.as_ref()) else {
             return Judged::NoPolicy;
         };
-        let mut exact = Vec::new();
-        let mut one = |config: &Config| {
-            let policy = config
-                .risk
-                .as_ref()
-                .expect("policies keeps only a declared policy");
-            let matched = policy.match_change(&[Touched::path(path)]);
-            exact.extend(matched.matched_by.iter().cloned());
-            policy.report(matched)
-        };
-        let mut risk = one(base);
-        if let Some(tip) = tip {
-            let order = tip
-                .risk
-                .as_ref()
-                .expect("policies keeps only a declared policy");
-            match stricter(order, one(tip), risk) {
-                Ok(combined) => risk = combined,
-                Err(_) => return Judged::Unreadable,
-            }
-        }
+        let matched = policy.match_change(&[Touched::path(path)]);
+        let exact = matched.matched_by.clone();
+        let risk = policy.report(matched);
         let Some(class) = risk.class else {
             return Judged::Unreadable;
         };
@@ -336,126 +338,141 @@ impl Read {
     }
 }
 
-/// Reads the policies through a private git dir; only running out of time is an error, every
-/// other failure leaves the class unreadable.
-fn read_policies(git_dir: &Path, base: &ObjectId, deadline: Instant) -> Result<Read, RunError> {
-    let pinned = match git::pinned(git_dir) {
-        Ok(pinned) => pinned,
-        Err(why) => return Ok(Read::unreadable(why, None)),
-    };
-    let format = if base.as_str().len() == 64 {
-        "sha256"
-    } else {
-        "sha1"
-    };
-    let objects = match Objects::new(&pinned.objects, format) {
-        Ok(objects) => Arc::new(objects),
-        Err(e) => return Ok(Read::unreadable(e.to_string(), None)),
-    };
-    let Some(head) = pinned.head else {
-        return Ok(Read::unreadable(
-            "HEAD has no commit, so there is no merge base".into(),
-            Some(objects),
-        ));
-    };
-    let merge_base = match objects.merge_base(&head, base, deadline) {
-        Ok(Some(merge_base)) => merge_base,
-        Ok(None) => {
-            let why = "HEAD shares no history with --base, so there is no merge base";
-            return Ok(Read::unreadable(why.into(), Some(objects)));
-        }
-        Err(GitError::TimedOut(_)) => return Err(timed_out()),
-        Err(e) => return Ok(Read::unreadable(e.to_string(), Some(objects))),
-    };
-    let late = Cell::new(false);
-    let read = |commit: &ObjectId| match objects.file(commit, config_file::PATH, deadline) {
-        Err(GitError::TimedOut(_)) => {
-            late.set(true);
-            Err("the query ran out of time".to_string())
-        }
-        other => other.map_err(|e| e.to_string()),
-    };
-    let at = ChangeBase {
-        merge_base: merge_base.clone(),
-        tip: Some(base.clone()),
-        local: None,
-    };
-    let found = policies(&read, &at);
-    if late.get() {
-        return Err(timed_out());
+/// What `--base` names: a full commit id, or a ref under `refs/remotes/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Base {
+    Commit(ObjectId),
+    Fetched(String),
+}
+
+/// `--base` as RFC-12 §1 takes it, or a usage error. A name passes only in the shape of a
+/// remote-tracking ref, so no revision syntax reaches git and none starts with `-`.
+fn parse_base(base: &str) -> Result<Base, Box<Report>> {
+    if let Ok(id) = base.parse::<ObjectId>() {
+        return Ok(Base::Commit(id));
     }
-    let (policies, unreadable) = match found {
-        Ok(policies) => (policies, None),
-        Err(why) => (None, Some(why)),
+    let segments: Vec<&str> = base.split('/').collect();
+    let named = segments.len() >= 2
+        && segments.iter().all(|s| {
+            !s.is_empty() && !s.starts_with(['.', '-']) && !s.ends_with(".lock") && *s != "@"
+        })
+        && !base.ends_with('.')
+        && !base.contains("..")
+        && !base.contains("@{")
+        && !base
+            .chars()
+            .any(|c| c.is_ascii_control() || " ~^:?*[\\".contains(c));
+    if named {
+        return Ok(Base::Fetched(base.to_string()));
+    }
+    Err(not_run(RunError::usage(format!(
+        "--base is a full commit id or a fetched remote-tracking branch without the refs/remotes/ prefix, such as origin/main, and {base} is neither"
+    ))))
+}
+
+/// The not-run answer for a fetched ref that names no commit, with the fetch that brings it.
+fn not_fetched(name: &str) -> Box<Report> {
+    let mut report = Report::not_run(
+        RunContext::default(),
+        RunError::environment(format!(
+            "--base {name} names no commit in this repository, so the policy cannot be read and no path is answered; fetch the target branch and ask again"
+        )),
+    );
+    if let Some((remote, branch)) = name.split_once('/') {
+        report.set_next(NextAction::run(
+            vec!["git".into(), "fetch".into(), remote.into(), branch.into()],
+            format!("this fetches {name}; ask again once it names a commit"),
+        ));
+    }
+    Box::new(report)
+}
+
+/// Reads `.garita/config.yaml` at `base` alone. Running out of time, a `--base` of the wrong
+/// shape and a fetched ref that names no commit end the query; an entry of another kind than a
+/// file there is a broken policy; a commit garita cannot read leaves the policy not read.
+fn read_policy(root: &Path, base: &str, deadline: Instant) -> Result<Read, Box<Report>> {
+    let base = parse_base(base)?;
+    let objects = Objects::new(root);
+    let tip = match base {
+        Base::Commit(id) => match objects.commit(id.as_str(), deadline) {
+            Ok(Some(commit)) => commit,
+            Err(GitError::TimedOut(_)) => return Err(not_run(timed_out())),
+            Ok(None) => {
+                let why = format!("{} is no commit in this repository", id.as_str());
+                return Ok(not_read(id, why, objects));
+            }
+            Err(e) => return Ok(not_read(id, e.to_string(), objects)),
+        },
+        Base::Fetched(name) => {
+            let found = |rev: &str| match objects.commit(rev, deadline) {
+                Ok(found) => Ok(found),
+                Err(GitError::TimedOut(_)) => Err(not_run(timed_out())),
+                Err(e) => Err(not_run(RunError::environment(e.to_string()))),
+            };
+            match found(&format!("refs/remotes/{name}"))? {
+                Some(commit) => commit,
+                None if found(&name)?.is_some() => {
+                    return Err(not_run(RunError::usage(format!(
+                        "--base {name} is not a fetched ref under refs/remotes/; give the target branch as its remote-tracking ref, such as origin/main, or a full commit id"
+                    ))));
+                }
+                None => return Err(not_fetched(&name)),
+            }
+        }
+    };
+    let at = &tip.as_str()[..12.min(tip.as_str().len())];
+    let text = match objects.file(&tip, config_file::PATH, deadline) {
+        Ok(text) => text,
+        Err(GitError::TimedOut(_)) => return Err(not_run(timed_out())),
+        Err(GitError::WrongKind(why)) => {
+            let why = format!("{} at {at} is not a config: {why}", config_file::PATH);
+            return Ok(Read {
+                tip,
+                state: State::Broken(why),
+                config: None,
+                objects,
+            });
+        }
+        Err(e) => return Ok(not_read(tip, e.to_string(), objects)),
+    };
+    let (state, config) = match text.map(|t| Config::parse(&t)) {
+        None => (State::Read, None),
+        Some(Ok(config)) => (State::Read, Some(config)),
+        Some(Err(e)) => {
+            let why = format!("{} at {at} is not a valid config: {e}", config_file::PATH);
+            (State::Broken(why), None)
+        }
     };
     Ok(Read {
-        merge_base: Some(merge_base),
-        policies,
-        unreadable,
-        objects: Some(objects),
+        tip,
+        state,
+        config,
+        objects,
     })
 }
 
-/// Absolute, the directory the harness pinned, and reached through no symbolic link.
-fn root_is_pinned(work_tree: &Path, pinned: (u64, u64)) -> bool {
-    let plain = work_tree
-        .components()
-        .all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
-    if !work_tree.is_absolute() || !plain {
-        return false;
+fn not_read(tip: ObjectId, why: String, objects: Objects) -> Read {
+    Read {
+        tip,
+        state: State::NotRead(why),
+        config: None,
+        objects,
     }
-    let root = fs::symlink_metadata(work_tree)
-        .ok()
-        .filter(fs::Metadata::is_dir)
-        .and_then(|m| identity(&m));
-    if root.map(|(dev, ino, _)| (dev, ino)) != Some(pinned) {
-        return false;
-    }
-    work_tree
-        .ancestors()
-        .all(|a| fs::symlink_metadata(a).is_ok_and(|m| !m.file_type().is_symlink()))
 }
 
-#[cfg(unix)]
-fn identity(meta: &fs::Metadata) -> Option<(u64, u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    Some((meta.dev(), meta.ino(), meta.nlink()))
-}
-
-#[cfg(not(unix))]
-fn identity(_: &fs::Metadata) -> Option<(u64, u64, u64)> {
-    None
-}
-
-/// What a path's spelling and the disk say, and the file it names when one exists.
-struct Found {
-    facts: Facts,
-    file: Option<(u64, u64, u64)>,
-}
-
-fn inspect(
-    root_pinned: bool,
-    root: &Path,
-    path: &str,
-    read: &Read,
-    tip: &ObjectId,
-    deadline: Instant,
-) -> Result<Found, RunError> {
-    let refused = |git_dir| Found {
-        facts: Facts {
-            canonical: false,
-            git_dir,
-        },
-        file: None,
+/// What a path's spelling and the disk say.
+fn inspect(root: &Path, path: &str, read: &Read, deadline: Instant) -> Result<Facts, RunError> {
+    let refused = |git_dir| Facts {
+        canonical: false,
+        git_dir,
     };
     let git_dir = path.split('/').any(names_git_dir);
-    if !root_pinned || !lexically_canonical(path) {
+    if !lexically_canonical(path) {
         return Ok(refused(git_dir));
     }
     let segments: Vec<&str> = path.split('/').collect();
     let mut at = root.to_path_buf();
     let mut nested_git = false;
-    let mut file = None;
     for (i, segment) in segments.iter().enumerate() {
         at.push(segment);
         let meta = match fs::symlink_metadata(&at) {
@@ -466,92 +483,25 @@ fn inspect(
         if meta.file_type().is_symlink() {
             return Ok(refused(git_dir));
         }
-        let last = i + 1 == segments.len();
-        if last {
-            if !meta.is_dir() {
-                match identity(&meta) {
-                    Some(id) => file = Some(id),
-                    None => return Ok(refused(git_dir)),
-                }
-            }
-            break;
-        }
-        if !meta.is_dir() {
+        if i + 1 == segments.len() || !meta.is_dir() {
             break;
         }
         if !git_dir && fs::symlink_metadata(at.join(".git")).is_ok() {
             let dir = segments[..=i].join("/");
-            nested_git |= !is_submodule(read, tip, &dir, deadline)?;
+            nested_git |= !is_submodule(read, &dir, deadline)?;
         }
     }
-    Ok(Found {
-        facts: Facts {
-            canonical: true,
-            git_dir: git_dir || nested_git,
-        },
-        file,
+    Ok(Facts {
+        canonical: true,
+        git_dir: git_dir || nested_git,
     })
 }
 
-fn is_submodule(
-    read: &Read,
-    tip: &ObjectId,
-    dir: &str,
-    deadline: Instant,
-) -> Result<bool, RunError> {
-    let Some(objects) = &read.objects else {
-        return Ok(false);
-    };
-    match objects.gitlink(tip, dir, deadline) {
+fn is_submodule(read: &Read, dir: &str, deadline: Instant) -> Result<bool, RunError> {
+    match read.objects.gitlink(&read.tip, dir, deadline) {
         Ok(found) => Ok(found),
         Err(GitError::TimedOut(_)) => Err(timed_out()),
         Err(_) => Ok(false),
-    }
-}
-
-/// Refuses a file with more hard links than the distinct paths asked for it.
-fn refuse_unasked_links(paths: &[String], found: &mut [Found]) {
-    let mut asked: BTreeMap<(u64, u64), Vec<&str>> = BTreeMap::new();
-    for (path, found) in paths.iter().zip(found.iter()) {
-        if let Some((dev, ino, _)) = found.file {
-            let names = asked.entry((dev, ino)).or_default();
-            if !names.contains(&path.as_str()) {
-                names.push(path);
-            }
-        }
-    }
-    for found in found.iter_mut() {
-        if let Some((dev, ino, links)) = found.file {
-            let named = asked.get(&(dev, ino)).map_or(0, Vec::len) as u64;
-            if links > named {
-                found.facts.canonical = false;
-            }
-        }
-    }
-}
-
-/// Gives every path naming one file the strictest answer among them, since a write through any
-/// of them lands in all.
-fn strictest_per_link_group(found: &[Found], paths: &mut [PathAnswer]) {
-    let mut strictest: BTreeMap<(u64, u64), usize> = BTreeMap::new();
-    for (i, found) in found.iter().enumerate() {
-        if let Some((dev, ino, _)) = found.file {
-            let held = strictest.entry((dev, ino)).or_insert(i);
-            if paths[i].kind > paths[*held].kind {
-                *held = i;
-            }
-        }
-    }
-    for (i, found) in found.iter().enumerate() {
-        if let Some((dev, ino, _)) = found.file {
-            let held = strictest[&(dev, ino)];
-            if held != i {
-                paths[i].kind = paths[held].kind;
-                paths[i].reason = paths[held].reason;
-                paths[i].whom = paths[held].whom.clone();
-                paths[i].needs_person |= paths[held].needs_person;
-            }
-        }
     }
 }
 

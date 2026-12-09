@@ -9,7 +9,5 @@
       "content": "LS0tClN0YXR1czogQWNjZXB0ZWQK"
     }
   ],
-  "git_dir": "/work/repo/.git",
-  "work_tree": "/work/repo",
-  "root_id": "64769:1234"
+  "work_tree": "/work/repo"
 }

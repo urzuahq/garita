@@ -15,11 +15,11 @@ use thiserror::Error;
 
 mod isolated;
 mod object;
-mod pinned;
+mod objects;
 mod tree;
 
-pub use isolated::{Isolated, Objects, autocrlf, object_format, objects_dir, version};
-pub use pinned::{Pinned, pinned};
+pub use isolated::{Isolated, autocrlf, object_format, objects_dir, version};
+pub use objects::{Objects, top_level};
 pub use tree::{EntryKind, TreeEntry, cat_blobs, diff_files, ls_tree};
 
 const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
@@ -46,6 +46,10 @@ pub enum GitError {
     },
     #[error("`git {args}` printed something unexpected: {output}")]
     Unexpected { args: String, output: String },
+    /// A path at a commit holds an entry of another kind than the one asked for: a symlink,
+    /// directory or submodule where a file was asked for, or a non-tree where a directory was.
+    #[error("{0}")]
+    WrongKind(String),
     #[error("`git {0}` ran past its deadline and was killed")]
     TimedOut(String),
     #[error("{0}")]
