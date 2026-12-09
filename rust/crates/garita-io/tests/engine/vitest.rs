@@ -97,6 +97,12 @@ fn vitest_runs_per_package_and_maps_failed_tests_back_to_the_repository() {
     }
     assert_eq!(reports.len(), 2);
     assert_ne!(reports[0], reports[1], "each unit has its own report");
+    let command = repo.receipt_of(&out.report).checks[0].command.clone();
+    assert!(command.contains("--reporter=json"), "{command}");
+    assert!(
+        !command.contains("--outputFile"),
+        "garita's own report path is not recorded: {command}"
+    );
     let entry = check(&out.report, "test");
     assert_eq!(entry.status, CheckStatus::Fail);
     assert_eq!(entry.kind, CheckKind::Test);
@@ -172,20 +178,41 @@ fn a_report_that_is_not_a_regular_file_is_not_read() {
 }
 
 #[test]
-fn a_report_older_than_the_run_is_not_read() {
-    let repo = vitest_repo("exit 0", "--outputFile=report.json", false);
-    repo.write(
-        "report.json",
-        &PASSING.replace(r#"'"$PWD"'"#, &repo.root().display().to_string()),
+fn a_unit_that_writes_nothing_to_a_shared_report_file_did_not_pass() {
+    let repo = vitest_repo(
+        &format!(
+            "case \"$PWD\" in\n\
+             */packages/app) printf '%s\\n' '{PASSING}' > \"$out\";;\n\
+             esac"
+        ),
+        "--outputFile=../../shared.json",
+        true,
     );
-    let file = std::fs::File::options()
-        .write(true)
-        .open(repo.root().join("report.json"))
-        .unwrap();
-    file.set_modified(SystemTime::now() - Duration::from_secs(3600))
-        .unwrap();
     let message = crash_message(&repo);
-    assert!(message.contains("older than this run"), "{message}");
+    assert!(message.contains("wrote no JSON report"), "{message}");
+    assert!(message.contains("shared.json"), "{message}");
+}
+
+#[test]
+fn a_report_left_from_before_the_run_is_not_read() {
+    let hour = Duration::from_secs(3600);
+    for mtime in [SystemTime::now() - hour, SystemTime::now() + hour] {
+        let repo = vitest_repo("exit 0", "--outputFile=report.json", false);
+        repo.write(
+            "report.json",
+            &PASSING.replace(r#"'"$PWD"'"#, &repo.root().display().to_string()),
+        );
+        let file = std::fs::File::options()
+            .write(true)
+            .open(repo.root().join("report.json"))
+            .unwrap();
+        file.set_modified(mtime).unwrap();
+        let message = crash_message(&repo);
+        assert!(
+            message.contains("unchanged since before"),
+            "{mtime:?}: {message}"
+        );
+    }
 }
 
 #[test]

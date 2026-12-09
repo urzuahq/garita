@@ -253,15 +253,18 @@ fn run_unit(
             .map(|named| cwd.join(named)),
     };
     let before = plan.turbo.then(|| turbo::snapshot(&cwd));
+    let report = report.map(|path| {
+        let stamp = fs::symlink_metadata(&path).ok().map(|m| Stamp::of(&m));
+        (path, stamp)
+    });
     let mut invocation = Invocation::new(
-        argv.clone(),
+        argv,
         &cwd,
         plan.timeout,
         output.unwrap_or(Path::new(NULL_DEVICE)),
     );
     invocation.env.clone_from(&plan.env);
     invocation.root = Some(root.to_path_buf());
-    let started = SystemTime::now();
     let outcome = process::run(&invocation).map_err(|e| RunError::environment(e.to_string()));
     let turbo = match (&outcome, before) {
         (Ok(Outcome::Ran(_)), Some(before)) => {
@@ -271,23 +274,54 @@ fn run_unit(
     };
     // Read before the next unit runs, since units may name the same file.
     let report = match (&outcome, report) {
-        (Ok(Outcome::Ran(_)), Some(path)) => Some(read_report(root, &path, started)),
+        (Ok(Outcome::Ran(_)), Some((path, stamp))) => {
+            Some(read_report(root, &path, stamp.as_ref()))
+        }
         _ => None,
     };
     UnitRun {
-        unit: Unit {
-            argv,
-            ..unit.clone()
-        },
+        unit: unit.clone(),
         outcome,
         turbo,
         report,
     }
 }
 
+/// What tells one file at a path from another, or from itself before a write.
+#[derive(Debug, PartialEq, Eq)]
+struct Stamp {
+    id: (u64, u64),
+    changed: (i64, i64),
+    modified: Option<SystemTime>,
+    len: u64,
+}
+
+impl Stamp {
+    #[cfg(unix)]
+    fn of(m: &fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            id: (m.dev(), m.ino()),
+            changed: (m.ctime(), m.ctime_nsec()),
+            modified: m.modified().ok(),
+            len: m.len(),
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn of(m: &fs::Metadata) -> Self {
+        Self {
+            id: (0, 0),
+            changed: (0, 0),
+            modified: m.modified().ok(),
+            len: m.len(),
+        }
+    }
+}
+
 /// The report a tool wrote during this unit: a regular file, not reached through a symlink,
-/// written no earlier than the second the unit started, and at most [`REPORT_CAP`] bytes.
-fn read_report(root: &Path, path: &Path, started: SystemTime) -> Result<String, String> {
+/// created or changed since `before` was taken, and at most [`REPORT_CAP`] bytes.
+fn read_report(root: &Path, path: &Path, before: Option<&Stamp>) -> Result<String, String> {
     let place = shown(root, path);
     let mut file = open_no_follow(path).map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
@@ -303,13 +337,9 @@ fn read_report(root: &Path, path: &Path, started: SystemTime) -> Result<String, 
     if !metadata.is_file() {
         return Err(format!("its JSON report {place} is not a regular file"));
     }
-    let floor = started
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|d| SystemTime::UNIX_EPOCH + Duration::from_secs(d.as_secs()))
-        .unwrap_or(started);
-    if metadata.modified().map_err(unreadable)? < floor {
+    if before == Some(&Stamp::of(&metadata)) {
         return Err(format!(
-            "its JSON report {place} is older than this run, so it is not this run's"
+            "it wrote no JSON report to {place}: the file there is unchanged since before this run"
         ));
     }
     let mut bytes = Vec::new();

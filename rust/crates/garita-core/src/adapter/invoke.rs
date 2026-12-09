@@ -133,6 +133,17 @@ fn vitest_argv(argv: &mut Vec<String>) -> Result<(), String> {
             return Err(format!("the command passes `{name}` without a path"));
         }
     }
+    if let Some(named) = vitest_output_file(args).filter(|p| std::path::Path::new(p).is_relative())
+    {
+        let root = ["--root", "-r", "--dir"]
+            .into_iter()
+            .find(|flag| option_value(args, flag).is_some());
+        if let Some(root) = root {
+            return Err(format!(
+                "the command names the relative report path `{named}` with `{root}`, and Vitest resolves it against its root, not the check's directory; give an absolute path or drop `{root}`"
+            ));
+        }
+    }
     if reporters.is_empty() {
         insert(argv, &["--reporter=json"]);
     } else if !reporters.contains(&"json") {
@@ -388,6 +399,43 @@ mod tests {
         ] {
             let err = completed(Adapter::Vitest, words, false).unwrap_err();
             assert!(err.contains(said), "{words:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn vitest_relative_report_path_with_another_root_is_refused() {
+        for words in [
+            &["vitest", "run", "--root", "pkg", "--outputFile=r.json"][..],
+            &["vitest", "run", "-r=pkg", "--outputFile.json", "out/r.json"],
+            &["vitest", "run", "--outputFile=./r.json", "--dir", "src"],
+        ] {
+            let err = completed(Adapter::Vitest, words, false).unwrap_err();
+            assert!(err.contains("relative report path"), "{words:?}: {err}");
+        }
+        for words in [
+            &["vitest", "run", "--root=pkg", "--outputFile=/tmp/r.json"][..],
+            &["vitest", "run", "--root=pkg"],
+            &[
+                "vitest",
+                "run",
+                "--outputFile=r.json",
+                "--",
+                "--root",
+                "pkg",
+            ],
+            &[
+                "vitest",
+                "run",
+                "-r",
+                "pkg",
+                "--outputFile=all.json",
+                "--outputFile.json=/tmp/j.json",
+            ],
+        ] {
+            assert!(
+                completed(Adapter::Vitest, words, false).is_ok(),
+                "{words:?}"
+            );
         }
     }
 
