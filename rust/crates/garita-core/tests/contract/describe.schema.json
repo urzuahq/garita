@@ -64,7 +64,12 @@
             }
           },
           "example": {"type": "array", "items": {"type": "string"}},
-          "protocol": {"type": "string", "minLength": 1}
+          "protocol": {"type": "string", "minLength": 1},
+          "queries": {
+            "description": "The RFC-7 queries the command answers (§9).",
+            "type": "array",
+            "items": {"enum": ["policy", "judge"]}
+          }
         }
       }
     }

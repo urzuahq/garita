@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/urzuahq/agent-cli-kit/main/schemas/query.schema.json",
-  "title": "Query (draft)",
+  "title": "Query",
   "description": "The document a harness sends a judge on stdin: the policy query or the judge query (RFC-7 §3).",
   "type": "object",
   "required": [

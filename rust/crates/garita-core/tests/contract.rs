@@ -1035,6 +1035,13 @@ fn describe_declares_the_vendored_contract_version() {
     let tag = text.split_whitespace().next().unwrap();
     let release = tag.trim_start_matches('v');
     let mut parts = release.split('.');
-    let major_minor = format!("{}.{}", parts.next().unwrap(), parts.next().unwrap());
-    assert_eq!(CONTRACT_VERSION, major_minor);
+    let major = parts.next().unwrap();
+    let minor = parts.next().unwrap();
+    let candidate = format!("{major}.{minor}");
+    // RFC-8 §5: a tool prints a minor only once it passes that minor's runner, so a candidate is not it yet.
+    if release.contains('-') {
+        assert_ne!(CONTRACT_VERSION, candidate);
+    } else {
+        assert_eq!(CONTRACT_VERSION, candidate);
+    }
 }

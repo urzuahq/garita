@@ -29,3 +29,6 @@ if ! (cd "$repo" && garita doctor) | grep -q '"status":"pass"'; then
   echo "conform-fixture.sh: garita doctor does not pass in $repo, so the runner would test a not-run" >&2
   exit 2
 fi
+# The runner sends HEAD as the queries' base, so the fixture needs a commit there.
+git -C "$repo" add -A
+git -C "$repo" -c user.name=fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -q --no-verify -m fixture

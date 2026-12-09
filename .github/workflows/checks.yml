@@ -92,6 +92,7 @@ jobs:
           schemas-dir: rust/crates/garita-core/tests/contract
           version-file: rust/crates/garita-core/tests/contract/VERSION
           working-directory: ${{ runner.temp }}/garita-fixture/repo
+          allow-prerelease: true
 
   result:
     name: result
