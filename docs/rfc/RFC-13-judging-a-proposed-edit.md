@@ -346,6 +346,9 @@ settled (Decided so far). Only (a) is open.
 - Keeping session state: answers, receipts and retries are the harness's.
 - Judging Bash writes before they land (RFC-12).
 - Counting approvals, or reading a chat answer in CI (RFC-11).
+- Judging a pull request's decider verdict through `garita run`: a change can add a check that
+  alters what a native check reads, so that verdict belongs in a CI job that runs no code from the
+  change.
 
 ## References
 
