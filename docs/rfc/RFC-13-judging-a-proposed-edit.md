@@ -277,11 +277,11 @@ cannot read its output.
 | Failure | Rule |
 |---|---|
 | The tool's binary is missing or cannot start | `check-missing` |
-| It crashed, or was killed (RFC-2 §3) | `check-crashed` |
+| It was killed or timed out (RFC-2 §3) | `check-crashed` |
 | It exceeded its timeout | `check-timeout` |
 | It exited zero and its output cannot be parsed | `check-unreadable` |
 | A native tool exited 2: it could not run, `not-run` under RFC-2 §6 | `check-not-run` |
-| A finding of a kind garita does not know, or a `contract_version` major it does not speak | `check-unknown` |
+| It exited zero, and a finding is of a kind garita does not know, or a `contract_version` major it does not speak | `check-unknown` |
 | It examined nothing, or fewer paths than it was given (§2) | `check-quiet` |
 
 RFC-2 §3's `<tool>/unrecognized-output` finding is a `warning` the same way when the tool exited

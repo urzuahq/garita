@@ -470,14 +470,14 @@ From Phase 1, `doctor` also reports a target branch that does not require garita
 merging, and a merge queue whose CI does not run on the queue's merged result. In both cases a check
 that looks required never gates.
 
-`merge.mode` decides what a green merge gate does. `status` posts a `garita/merge` commit status on the
-PR's head, which branch protection can require, and merges nothing. `auto` posts the status and turns on
-the forge's auto-merge, so the PR merges once every required check is green. `admin` merges the PR
-with admin rights, bypassing required checks: for a repository whose CI is unavailable and whose
-maintainers accept the local gate in its place. It gives garita's identity an admin role, so the
-forge's required review stops being a boundary against that identity (§1, "Threat model").
-`status` is the default, because it is the only mode
-that grants garita no authority the repository did not give it.
+`merge.mode` decides what a green merge gate does. `status` posts a `garita/merge` commit status on
+the PR's head, which branch protection can require, and merges nothing. `auto` posts the status and
+turns on the forge's auto-merge, so the PR merges once every required check is green. `admin` merges
+the PR with admin rights, bypassing required checks: for a repository whose CI is unavailable and
+whose maintainers accept the local gate in its place. It gives garita's identity an admin role, so
+the forge's required review stops being a boundary against that identity (§1, "Threat model").
+`status` is the default, because it is the only mode that grants garita no authority the repository
+did not give it.
 
 ### 8. Receipts
 
