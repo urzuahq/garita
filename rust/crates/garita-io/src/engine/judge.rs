@@ -195,7 +195,11 @@ impl Tally<'_> {
     }
 
     fn parsed(&mut self, output: &ToolOutput<'_>, cwd: &str, given: Option<u64>) {
-        let context = ParseContext { cwd, files: given };
+        let context = ParseContext {
+            cwd,
+            files: given,
+            root: &self.plan.root,
+        };
         let parsed = self.plan.parser.parse(output, &context);
         self.units += 1;
         for (unit, count) in parsed.examined {

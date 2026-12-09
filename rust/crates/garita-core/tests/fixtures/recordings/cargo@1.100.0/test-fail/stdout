@@ -1,0 +1,39 @@
+{"reason":"compiler-artifact","package_id":"path+file://<WORKSPACE>/crates/lib#0.1.0","manifest_path":"<WORKSPACE>/crates/lib/Cargo.toml","target":{"kind":["lib"],"crate_types":["lib"],"name":"lib","src_path":"<WORKSPACE>/crates/lib/src/lib.rs","edition":"2021","doc":true,"doctest":true,"test":true},"profile":{"opt_level":"0","debuginfo":2,"debug_assertions":true,"overflow_checks":true,"test":false},"features":[],"filenames":["<WORKSPACE>/target/debug/build/lib/8f13b995b8fabb20/out/liblib-8f13b995b8fabb20.rlib","<WORKSPACE>/target/debug/build/lib/8f13b995b8fabb20/out/liblib-8f13b995b8fabb20.rmeta"],"executable":null,"fresh":false}
+{"reason":"compiler-artifact","package_id":"path+file://<WORKSPACE>/crates/app#0.1.0","manifest_path":"<WORKSPACE>/crates/app/Cargo.toml","target":{"kind":["lib"],"crate_types":["lib"],"name":"app","src_path":"<WORKSPACE>/crates/app/src/lib.rs","edition":"2021","doc":true,"doctest":true,"test":true},"profile":{"opt_level":"0","debuginfo":2,"debug_assertions":true,"overflow_checks":true,"test":false},"features":[],"filenames":["<WORKSPACE>/target/debug/build/app/2c828e6f8467f767/out/libapp-2c828e6f8467f767.rlib","<WORKSPACE>/target/debug/build/app/2c828e6f8467f767/out/libapp-2c828e6f8467f767.rmeta"],"executable":null,"fresh":false}
+{"reason":"compiler-artifact","package_id":"path+file://<WORKSPACE>/crates/lib#0.1.0","manifest_path":"<WORKSPACE>/crates/lib/Cargo.toml","target":{"kind":["lib"],"crate_types":["lib"],"name":"lib","src_path":"<WORKSPACE>/crates/lib/src/lib.rs","edition":"2021","doc":true,"doctest":true,"test":true},"profile":{"opt_level":"0","debuginfo":2,"debug_assertions":true,"overflow_checks":true,"test":true},"features":[],"filenames":["<WORKSPACE>/target/debug/build/lib/54621edb0e0428c2/out/lib-54621edb0e0428c2"],"executable":"<WORKSPACE>/target/debug/build/lib/54621edb0e0428c2/out/lib-54621edb0e0428c2","fresh":false}
+{"reason":"compiler-artifact","package_id":"path+file://<WORKSPACE>/crates/app#0.1.0","manifest_path":"<WORKSPACE>/crates/app/Cargo.toml","target":{"kind":["lib"],"crate_types":["lib"],"name":"app","src_path":"<WORKSPACE>/crates/app/src/lib.rs","edition":"2021","doc":true,"doctest":true,"test":true},"profile":{"opt_level":"0","debuginfo":2,"debug_assertions":true,"overflow_checks":true,"test":true},"features":[],"filenames":["<WORKSPACE>/target/debug/build/app/982f57be21841083/out/app-982f57be21841083"],"executable":"<WORKSPACE>/target/debug/build/app/982f57be21841083/out/app-982f57be21841083","fresh":false}
+{"reason":"build-finished","success":true}
+
+running 1 test
+test tests::quadruples ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 3 tests
+test more::breaks ... FAILED
+test more::panics ... FAILED
+test tests::doubles ... ok
+
+failures:
+
+---- more::breaks stdout ----
+
+thread 'more::breaks' (1368954) panicked at crates/lib/src/lib.rs:18:9:
+assertion `left == right` failed: two doubled
+  left: 4
+ right: 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- more::panics stdout ----
+
+thread 'more::panics' (1368955) panicked at crates/lib/src/lib.rs:23:9:
+on purpose
+
+
+failures:
+    more::breaks
+    more::panics
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
