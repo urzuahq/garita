@@ -268,13 +268,7 @@ fn policy_judged(path: &str) -> Judged {
 }
 
 fn policy_answers(paths: Vec<PathAnswer>, person: Option<&str>) -> Report {
-    PolicyAnswer::new(
-        COMMIT.into(),
-        person.map(String::from),
-        Some(TREE.into()),
-        paths,
-    )
-    .into_report(Vec::new())
+    PolicyAnswer::new(COMMIT.into(), person.map(String::from), paths).into_report(Vec::new())
 }
 
 /// What `garita policy` prints: one answer per path asked, blocking since one is refused.
@@ -335,7 +329,6 @@ fn judge_report(paths: &[(&str, &[u8])], causes: Vec<Cause>, findings: Vec<Findi
     let (verdict, judged) = decide(&base, None, &asked, causes);
     let detail = JudgeAnswer {
         tip: COMMIT.into(),
-        merge_base: Some(TREE.into()),
         paths: judged,
     };
     let mut entry = CheckEntry::new("records", CheckKind::Records, CheckStatus::NotRun);
@@ -776,9 +769,9 @@ fn policy_and_judge_cases() -> Vec<(&'static str, serde_json::Value)> {
 
 /// Query documents under `examples`, written by hand: garita reads them, never prints them.
 const QUERIES: &[&str] = &[
-    "query.judge-own-pins.json",
+    "query.judge-work-tree.json",
     "query.policy.json",
-    "query.policy-garita-pins.json",
+    "query.policy-work-tree.json",
 ];
 
 /// Goldens that the garita-cli tests write and compare, from the real command output.

@@ -15,11 +15,11 @@ use thiserror::Error;
 
 mod isolated;
 mod object;
-mod pinned;
+mod objects;
 mod tree;
 
-pub use isolated::{Isolated, Objects, autocrlf, object_format, objects_dir, version};
-pub use pinned::{Pinned, pinned};
+pub use isolated::{Isolated, autocrlf, object_format, objects_dir, version};
+pub use objects::{Objects, top_level};
 pub use tree::{EntryKind, TreeEntry, cat_blobs, diff_files, ls_tree};
 
 const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };

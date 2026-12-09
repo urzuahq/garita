@@ -1,5 +1,5 @@
 //! `garita policy`'s answer for each path asked: what a write to it needs before it lands (RFC-12
-//! §1).
+//! §1). The answer steers the session; the forge's required review is the boundary.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +21,7 @@ pub enum Reason {
     BuiltInProtected,
     NeedsPerson,
     Ask,
+    NotRead,
     NoPersonNeeded,
 }
 
@@ -32,6 +33,7 @@ pub enum PathSource {
     Default,
     BaseUnreadable,
     NoPolicy,
+    NotRead,
 }
 
 /// A pattern that set a path's class.
@@ -59,28 +61,21 @@ pub struct PathAnswer {
     pub matched_by: Vec<PolicyMatch>,
 }
 
-/// The report's `policy` key; `merge_base` is garita's own.
+/// The report's `policy` key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyAnswer {
     pub schema: u32,
     pub base: String,
     pub person: Option<String>,
-    pub merge_base: Option<String>,
     pub paths: Vec<PathAnswer>,
 }
 
 impl PolicyAnswer {
-    pub fn new(
-        base: String,
-        person: Option<String>,
-        merge_base: Option<String>,
-        paths: Vec<PathAnswer>,
-    ) -> Self {
+    pub fn new(base: String, person: Option<String>, paths: Vec<PathAnswer>) -> Self {
         Self {
             schema: SCHEMA,
             base,
             person,
-            merge_base,
             paths,
         }
     }
@@ -107,10 +102,13 @@ impl PolicyAnswer {
     }
 }
 
-/// A path's class under the two policies combined.
+/// A path's class under the policy at the target ref.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Judged {
+    /// The policy is broken: it does not parse, fails its schema or holds an unknown key.
     Unreadable,
+    /// The policy could not be read: no commit, a missing object, or git failing.
+    NotRead,
     NoPolicy,
     Class {
         class: String,
@@ -123,7 +121,7 @@ pub enum Judged {
 /// What garita found on disk and in the path's spelling, before any policy is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Facts {
-    /// Row 1: the path is canonical, its components hold no link, and the root is the pinned one.
+    /// Row 1: the path is canonical, and its components hold no link.
     pub canonical: bool,
     /// Row 2: a segment names the git dir, or the path is under a `.git` that is no submodule.
     pub git_dir: bool,
@@ -135,6 +133,7 @@ pub struct Facts {
 pub fn answer(path: &str, facts: Facts, judged: Judged) -> PathAnswer {
     let (class, source, needs_person, matched_by) = match judged {
         Judged::Unreadable => (None, PathSource::BaseUnreadable, true, Vec::new()),
+        Judged::NotRead => (None, PathSource::NotRead, false, Vec::new()),
         Judged::NoPolicy => (None, PathSource::NoPolicy, false, Vec::new()),
         Judged::Class {
             class,
@@ -153,11 +152,13 @@ pub fn answer(path: &str, facts: Facts, judged: Judged) -> PathAnswer {
         Reason::BuiltInProtected
     } else if needs_person {
         Reason::NeedsPerson
+    } else if source == PathSource::NotRead {
+        Reason::NotRead
     } else {
         Reason::NoPersonNeeded
     };
     let kind = match reason {
-        Reason::NoPersonNeeded => Kind::Allow,
+        Reason::NoPersonNeeded | Reason::NotRead => Kind::Allow,
         _ => Kind::Refuse,
     };
     PathAnswer {
@@ -313,8 +314,7 @@ mod tests {
         let allow = answer("src/a", CANONICAL, class(false));
         let refuse = answer("src/b", CANONICAL, class(true));
         let report = |paths: Vec<PathAnswer>| {
-            PolicyAnswer::new(base.clone(), Some("alice".into()), None, paths)
-                .into_report(Vec::new())
+            PolicyAnswer::new(base.clone(), Some("alice".into()), paths).into_report(Vec::new())
         };
         let all_allow = report(vec![allow.clone(), allow.clone()]);
         assert_eq!(
@@ -353,6 +353,36 @@ mod tests {
         let json = serde_json::to_value(answer("src/a", CANONICAL, class(true))).unwrap();
         assert_eq!(json["kind"], "refuse");
         assert!(json.get("mode").is_none() && json.get("whom").is_none());
+    }
+
+    #[test]
+    fn a_policy_not_read_allows_after_rows_one_two_and_four() {
+        assert_eq!(
+            decided("src/a", CANONICAL, Judged::NotRead),
+            (Kind::Allow, Reason::NotRead)
+        );
+        assert_eq!(
+            decided(".garita/config.yaml", CANONICAL, Judged::NotRead),
+            (Kind::Refuse, Reason::BuiltInProtected)
+        );
+        let git_dir = Facts {
+            canonical: true,
+            git_dir: true,
+        };
+        assert_eq!(
+            decided("src/a", git_dir, Judged::NotRead),
+            (Kind::Refuse, Reason::GitDir)
+        );
+        let a = answer("src/a", CANONICAL, Judged::NotRead);
+        assert_eq!(
+            (a.class, a.source, a.needs_person),
+            (None, PathSource::NotRead, false)
+        );
+        let json = serde_json::to_value(answer("src/a", CANONICAL, Judged::NotRead)).unwrap();
+        assert_eq!(
+            (json["reason"].as_str(), json["source"].as_str()),
+            (Some("not-read"), Some("not-read"))
+        );
     }
 
     #[test]

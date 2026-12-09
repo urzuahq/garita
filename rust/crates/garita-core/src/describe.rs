@@ -185,24 +185,18 @@ fn policy_args() -> Vec<Arg> {
     let option = |name, value_type, means| valued(ArgKind::Option, name, value_type, means);
     vec![
         option(
-            "--git-dir",
-            ArgType::Path,
-            "The repository's git dir, pinned at the session's first query in it; required unless the stdin document gives git_dir.",
-        ),
-        option(
             "--work-tree",
             ArgType::Path,
-            "The work tree root, absolute, pinned with the git dir; required unless the stdin document gives work_tree.",
-        ),
-        option(
-            "--root-id",
-            ArgType::String,
-            "The work tree root's `<st_dev>:<st_ino>`; every path is refused when the root's differs. Required unless the stdin document gives root_id.",
+            "The top of the work tree that holds the paths; git finds its git dir. Given once, here or as the stdin document's work_tree; without either, the work tree holding the current directory.",
         ),
         option(
             "--base",
             ArgType::String,
-            "The target branch's tip as a full commit id; a ref name is refused. With --path, in place of the stdin document.",
+            "The fetched target ref, such as origin/main, or its commit; the policy is read from .garita/config.yaml there alone. With --path, in place of the stdin document, whose base is a commit.",
+        ),
+        flag(
+            "--offline",
+            "The fetch of the target ref failed, so --base is the ref as last fetched; the answer carries an info finding, policy-stale.",
         ),
         Arg {
             repeatable: true,
@@ -218,7 +212,7 @@ fn policy_args() -> Vec<Arg> {
 fn policy_stdin() -> Stdin {
     Stdin {
         format: "json",
-        means: "The agent-cli-kit RFC-7 query document, read when neither --base nor --path is given. garita answers query policy; judge is not-run. It also takes its own keys git_dir, work_tree and root_id, each given once, there or as a flag.",
+        means: "The agent-cli-kit RFC-7 query document, read when neither --base nor --path is given. garita answers query policy; judge is not-run. It also takes its own key work_tree, given once, there or as --work-tree.",
     }
 }
 
@@ -242,7 +236,7 @@ fn judge_args() -> Vec<Arg> {
 fn judge_stdin() -> Stdin {
     Stdin {
         format: "json",
-        means: "The agent-cli-kit RFC-7 query document, read when neither --base nor --path is given. garita answers query judge; policy is not-run. Each path carries its content as base64. It also takes its own keys git_dir, work_tree and root_id, each given once, there or as a flag.",
+        means: "The agent-cli-kit RFC-7 query document, read when neither --base nor --path is given. garita answers query judge; policy is not-run. Each path carries its content as base64. It also takes its own key work_tree, given once, there or as --work-tree.",
     }
 }
 

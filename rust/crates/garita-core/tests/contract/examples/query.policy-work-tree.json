@@ -11,7 +11,5 @@
       "path": "docs/a.md"
     }
   ],
-  "git_dir": "/work/repo/.git",
-  "work_tree": "/work/repo",
-  "root_id": "64769:1234"
+  "work_tree": "/work/repo"
 }

@@ -1,17 +1,15 @@
 //! The session runner (RFC-13 §2): a native tool's gate command on one path's proposed bytes,
-//! given on stdin with `--stdin-path`, at the work tree's root and only while the tool's
-//! configuration there is what the job's commit holds.
+//! given on stdin with `--stdin-path`, at the work tree's root, where the tool finds its own
+//! configuration.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
 use garita_core::config::CheckForm;
 use garita_core::judge::{Failure, Raw};
-use garita_core::native::{self, CONFIG_OPTION, Description, STDIN_PATH};
+use garita_core::native::{self, STDIN_PATH};
 
 use super::exec::NULL_DEVICE;
 use super::judge_query::{SessionJob, SessionRunner};
@@ -67,29 +65,11 @@ impl SessionRunner for NativeRunner {
                 ),
             );
         }
-        if let Err(why) = pinned(job, &description, deadline) {
-            return Raw::Failed(Failure::NotRun, why);
-        }
-        let config = match description.config.as_slice() {
-            [] => None,
-            [one] if gate.takes(CONFIG_OPTION) => {
-                Some(job.work_tree.join(one).to_string_lossy().into_owned())
-            }
-            _ => {
-                return Raw::Failed(
-                    Failure::NotRun,
-                    format!(
-                        "{}'s configuration cannot be pinned as one {CONFIG_OPTION}, and it is not left to discover it",
-                        description.name
-                    ),
-                );
-            }
-        };
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Raw::TimedOut;
         }
-        let argv = native::stdin_argv(&program, gate, config.as_deref(), &job.path);
+        let argv = native::stdin_argv(&program, gate, None, &job.path);
         let mut invocation = Invocation::new(argv, &job.work_tree, left, Path::new(NULL_DEVICE));
         invocation.root = Some(job.work_tree.clone());
         invocation.stdin = Some(Arc::clone(&job.content));
@@ -121,40 +101,4 @@ fn refused(refusal: Refusal) -> Raw {
         Failure::Timeout => Raw::TimedOut,
         failure => Raw::Failed(failure, refusal.error.message),
     }
-}
-
-/// Errs unless every configuration file the tool declares is, in the work tree, byte for byte
-/// what the job's commit holds: the tool reads it from the work tree (RFC-13 open question a).
-fn pinned(job: &SessionJob, description: &Description, deadline: Instant) -> Result<(), String> {
-    let commit = job.commit.as_str();
-    for path in &description.config {
-        let at = job
-            .files
-            .bytes(&job.commit, path, deadline)
-            .map_err(|e| format!("{path} cannot be read at {commit}: {e}"))?;
-        let same = same_on_disk(&job.work_tree.join(path), at.as_deref())
-            .map_err(|e| format!("{path} cannot be read in the work tree: {e}"))?;
-        if !same {
-            return Err(format!(
-                "{} reads {path} from the work tree, where it is not what {commit} holds",
-                description.name
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Whether `path` is a regular file holding exactly `expected`, or is absent as `expected` is.
-fn same_on_disk(path: &Path, expected: Option<&[u8]>) -> io::Result<bool> {
-    let meta = match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(expected.is_none()),
-        other => other?,
-    };
-    if !meta.file_type().is_file() {
-        return Err(io::Error::other("it is not a regular file"));
-    }
-    let Some(expected) = expected else {
-        return Ok(false);
-    };
-    Ok(meta.len() == expected.len() as u64 && fs::read(path)? == expected)
 }

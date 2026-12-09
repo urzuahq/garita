@@ -9,7 +9,7 @@ use clap::error::ErrorKind;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use garita_core::report::{Report, RunContext, RunError, Trigger};
 use garita_io::engine::{
-    self, FlagPins, JudgeRequest, POLICY_TIMEOUT, PolicyRequest, Request, SystemClock,
+    self, FlagInputs, JudgeRequest, POLICY_TIMEOUT, PolicyRequest, Request, SystemClock,
 };
 use garita_io::{doctor, hooks};
 
@@ -69,18 +69,15 @@ struct RunArgs {
 /// With neither `--base` nor `--path`, the query is the JSON document on stdin.
 #[derive(Args)]
 struct PolicyArgs {
-    /// The repository's git dir, as pinned at the session's first query
-    #[arg(long)]
-    git_dir: Option<PathBuf>,
-    /// The work tree root, as pinned
+    /// The top of the work tree that holds the paths; else the one holding the current directory
     #[arg(long)]
     work_tree: Option<PathBuf>,
-    /// The work tree root's `<st_dev>:<st_ino>`, as pinned
-    #[arg(long)]
-    root_id: Option<String>,
-    /// The target branch's tip, as a full commit id
+    /// The fetched target ref, such as origin/main, or its commit
     #[arg(long)]
     base: Option<String>,
+    /// The target ref could not be fetched, so --base is as last fetched
+    #[arg(long)]
+    offline: bool,
     /// A repository-relative path to judge; repeat it for several
     #[arg(long = "path")]
     paths: Vec<String>,
@@ -89,18 +86,15 @@ struct PolicyArgs {
 /// With neither `--base` nor `--path`, the query is the JSON document on stdin.
 #[derive(Args)]
 struct JudgeArgs {
-    /// The repository's git dir, as pinned at the session's first query
-    #[arg(long)]
-    git_dir: Option<PathBuf>,
-    /// The work tree root, as pinned
+    /// The top of the work tree that holds the paths; else the one holding the current directory
     #[arg(long)]
     work_tree: Option<PathBuf>,
-    /// The work tree root's `<st_dev>:<st_ino>`, as pinned
-    #[arg(long)]
-    root_id: Option<String>,
-    /// The target branch's tip, as a full commit id
+    /// The fetched target ref, such as origin/main, or its commit
     #[arg(long)]
     base: Option<String>,
+    /// The target ref could not be fetched, so --base is as last fetched
+    #[arg(long)]
+    offline: bool,
     /// A repository-relative path to judge; each is followed by its --content
     #[arg(long = "path")]
     paths: Vec<String>,
@@ -220,24 +214,17 @@ fn policy(args: PolicyArgs) -> Report {
                 RunError::usage("give the query document on stdin, or --base and --path"),
             );
         }
-        let pins = FlagPins {
-            git_dir: args.git_dir,
+        let flags = FlagInputs {
             work_tree: args.work_tree,
-            root_id: args.root_id,
+            offline: args.offline,
         };
-        return engine::policy_document(stdin, pins);
+        return engine::policy_document(stdin, flags);
     }
-    let (Some(git_dir), Some(work_tree), Some(root_id), Some(base), false) = (
-        args.git_dir,
-        args.work_tree,
-        args.root_id,
-        args.base,
-        args.paths.is_empty(),
-    ) else {
+    let (Some(base), false) = (args.base, args.paths.is_empty()) else {
         return Report::not_run(
             RunContext::default(),
             RunError::usage(
-                "without a query document, policy takes --git-dir, --work-tree, --root-id, --base and at least one --path",
+                "without a query document, policy takes --base and at least one --path",
             ),
         );
     };
@@ -249,10 +236,9 @@ fn policy(args: PolicyArgs) -> Report {
         );
     }
     engine::policy(&PolicyRequest {
-        git_dir,
-        work_tree,
-        root_id,
+        work_tree: args.work_tree,
         base,
+        offline: args.offline,
         person: None,
         paths: args.paths,
         timeout: POLICY_TIMEOUT,
@@ -277,10 +263,9 @@ fn paired_in_order(matches: &ArgMatches) -> bool {
 }
 
 fn judge(args: JudgeArgs, paired: bool) -> Report {
-    let pins = FlagPins {
-        git_dir: args.git_dir,
+    let flags = FlagInputs {
         work_tree: args.work_tree,
-        root_id: args.root_id,
+        offline: args.offline,
     };
     if args.base.is_none() && args.paths.is_empty() && args.contents.is_empty() {
         let stdin = std::io::stdin();
@@ -292,31 +277,24 @@ fn judge(args: JudgeArgs, paired: bool) -> Report {
                 ),
             );
         }
-        return engine::judge_document(stdin, pins);
+        return engine::judge_document(stdin, flags);
     }
     let usage = |message: &str| Report::not_run(RunContext::default(), RunError::usage(message));
     if !paired {
         return usage("each --path is followed by its own --content, before the next --path");
     }
-    let (Some(git_dir), Some(work_tree), Some(root_id), Some(base), false) = (
-        pins.git_dir,
-        pins.work_tree,
-        pins.root_id,
-        args.base,
-        args.paths.is_empty(),
-    ) else {
+    let (Some(base), false) = (args.base, args.paths.is_empty()) else {
         return usage(
-            "without a query document, judge takes --git-dir, --work-tree, --root-id, --base and at least one --path with its --content",
+            "without a query document, judge takes --base and at least one --path with its --content",
         );
     };
     let started = std::time::Instant::now();
     let pairs = args.paths.into_iter().zip(args.contents).collect();
     match engine::read_contents(pairs, std::io::stdin()) {
         Ok(paths) => engine::judge(&JudgeRequest {
-            git_dir,
-            work_tree,
-            root_id,
+            work_tree: flags.work_tree,
             base,
+            offline: flags.offline,
             person: None,
             paths,
             timeout: garita_core::judge::CALL_TIMEOUT.saturating_sub(started.elapsed()),

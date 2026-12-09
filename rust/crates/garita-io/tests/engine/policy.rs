@@ -1,13 +1,12 @@
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use garita_core::policy::{PathAnswer, PathSource, Reason};
-use garita_core::report::{ErrorKind, Report, RunStatus};
+use garita_core::report::{ErrorKind, Report, RunStatus, Severity};
 use garita_core::verdict::Kind;
-use garita_io::engine::{self, FlagPins, POLICY_TIMEOUT, PolicyRequest};
+use garita_io::engine::{self, FlagInputs, POLICY_TIMEOUT, PolicyRequest};
 
 const POLICY: &str = "schema_version: 1
 risk:
@@ -94,38 +93,14 @@ impl Fixture {
     }
 
     fn request(&self, paths: &[&str]) -> PolicyRequest {
-        let meta = fs::symlink_metadata(self.root()).unwrap();
         PolicyRequest {
-            git_dir: self.root().join(".git"),
-            work_tree: self.root(),
-            root_id: format!("{}:{}", meta.dev(), meta.ino()),
+            work_tree: Some(self.root()),
             base: self.main(),
+            offline: false,
             person: None,
             paths: paths.iter().map(|p| (*p).to_string()).collect(),
             timeout: POLICY_TIMEOUT,
         }
-    }
-
-    fn loose(&self, oid: &str) -> PathBuf {
-        self.root()
-            .join(".git/objects")
-            .join(&oid[..2])
-            .join(&oid[2..])
-    }
-
-    /// Puts the loose object stored as `from` in the file git reads for `oid`.
-    fn forge(&self, oid: &str, from: &str) {
-        let at = self.loose(oid);
-        fs::remove_file(&at).unwrap();
-        fs::copy(self.loose(from), at).unwrap();
-    }
-
-    fn lenient_blob(&self) -> String {
-        let lenient = self.root().join("lenient.yaml");
-        fs::write(&lenient, LENIENT).unwrap();
-        let oid = self.git(&["hash-object", "-w", "lenient.yaml"]);
-        fs::remove_file(lenient).unwrap();
-        oid
     }
 
     fn ask(&self, paths: &[&str]) -> Vec<PathAnswer> {
@@ -165,6 +140,7 @@ fn one(fixture: &Fixture, path: &str) -> (Kind, Reason) {
 }
 
 const ALLOW: (Kind, Reason) = (Kind::Allow, Reason::NoPersonNeeded);
+const NOT_READ: (Kind, Reason) = (Kind::Allow, Reason::NotRead);
 const NOT_CANONICAL: (Kind, Reason) = (Kind::Refuse, Reason::NotCanonical);
 const GIT_DIR: (Kind, Reason) = (Kind::Refuse, Reason::GitDir);
 const UNREADABLE: (Kind, Reason) = (Kind::Refuse, Reason::Unreadable);
@@ -172,14 +148,14 @@ const BUILT_IN: (Kind, Reason) = (Kind::Refuse, Reason::BuiltInProtected);
 const NEEDS_PERSON: (Kind, Reason) = (Kind::Refuse, Reason::NeedsPerson);
 
 #[test]
-fn the_answer_names_the_tip_and_merge_base_and_each_path_in_order() {
+fn the_answer_names_the_tip_and_each_path_in_order() {
     let f = Fixture::new(POLICY);
     let report = engine::policy(&f.request(&["src/a.rs", "docs/a.md"]));
     let policy = report.policy.clone().unwrap();
     assert_eq!(policy.schema, 1);
     assert_eq!(policy.base, f.main());
     assert_eq!(policy.person, None);
-    assert_eq!(policy.merge_base.as_deref(), Some(f.main().as_str()));
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
     let a = answers(&report);
     assert_eq!(
         decided(&a),
@@ -221,7 +197,7 @@ fn folding_a_case_variant_of_a_protected_path_is_refused_and_marked_folded() {
 }
 
 #[test]
-fn pins_a_config_changed_in_the_work_tree_or_on_head_changes_no_answer() {
+fn a_config_changed_in_the_work_tree_or_on_head_changes_no_answer() {
     let f = Fixture::new(POLICY);
     let stricter = POLICY.replace("approvals: 0", "approvals: 1");
     f.write(".garita/config.yaml", &stricter);
@@ -237,7 +213,7 @@ fn pins_a_config_changed_in_the_work_tree_or_on_head_changes_no_answer() {
 }
 
 #[test]
-fn pins_the_tip_is_read_as_well_as_the_merge_base_and_the_stricter_holds() {
+fn the_policy_is_read_at_the_target_ref_alone_with_no_merge_base() {
     let f = Fixture::new(POLICY);
     f.git(&["switch", "-q", "main"]);
     f.write(
@@ -246,62 +222,194 @@ fn pins_the_tip_is_read_as_well_as_the_merge_base_and_the_stricter_holds() {
     );
     f.commit("guard docs on main");
     f.git(&["switch", "-q", "feature"]);
-    let a = f.ask(&["docs/a.md"]);
-    assert_eq!((a[0].kind, a[0].reason), NEEDS_PERSON);
+    assert_eq!(one(&f, "docs/a.md"), NEEDS_PERSON);
+    f.git(&["switch", "-q", "main"]);
+    f.write(".garita/config.yaml", LENIENT);
+    f.commit("loosen on main");
+    f.git(&["switch", "-q", "feature"]);
+    assert_eq!(
+        one(&f, "src/a.rs"),
+        ALLOW,
+        "the target's policy, not the stricter of two"
+    );
 }
 
 #[test]
-fn pins_a_base_that_is_not_a_full_commit_id_is_not_run() {
+fn the_target_refs_policy_applies_though_the_branch_was_cut_before_it() {
+    let f = Fixture::new("");
+    f.git(&["switch", "-q", "main"]);
+    f.write(".garita/config.yaml", POLICY);
+    f.commit("adopt garita");
+    f.git(&["switch", "-q", "feature"]);
+    assert_eq!(one(&f, "docs/a.md"), ALLOW);
+    assert_eq!(one(&f, "src/a.rs"), NEEDS_PERSON);
+}
+
+#[test]
+fn base_a_fetched_ref_name_is_read_and_answered_by_its_commit() {
     let f = Fixture::new(POLICY);
     let main = f.main();
-    for base in ["main", "HEAD", &main[..12], "zz"] {
+    f.git(&["update-ref", "refs/remotes/origin/main", &main]);
+    for base in ["origin/main", "main", &main[..12]] {
+        let request = PolicyRequest {
+            base: base.to_string(),
+            ..f.request(&["src/a.rs", "docs/a.md"])
+        };
+        let report = engine::policy(&request);
+        assert_eq!(report.policy.as_ref().unwrap().base, main, "{base}");
+        assert_eq!(
+            decided(&answers(&report)),
+            [
+                ("src/a.rs", NEEDS_PERSON.0, NEEDS_PERSON.1),
+                ("docs/a.md", ALLOW.0, ALLOW.1),
+            ],
+            "{base}"
+        );
+    }
+}
+
+#[test]
+fn base_a_ref_name_that_names_no_commit_is_not_run_for_the_environment() {
+    let f = Fixture::new(POLICY);
+    for base in ["origin/main", "zz", "main^{tree}"] {
         let request = PolicyRequest {
             base: base.to_string(),
             ..f.request(&["docs/a.md"])
         };
         let report = engine::policy(&request);
         assert_eq!(report.status, RunStatus::NotRun, "{base}");
+        assert_eq!(report.error_kinds, Some(vec![ErrorKind::Environment]));
         assert!(report.policy.is_none());
     }
+    let request = PolicyRequest {
+        base: String::new(),
+        ..f.request(&["docs/a.md"])
+    };
+    assert_eq!(
+        engine::policy(&request).error_kinds,
+        Some(vec![ErrorKind::Usage])
+    );
+}
+
+fn finding<'a>(report: &'a Report, rule: &str) -> Option<&'a garita_core::report::Finding> {
+    report.findings.iter().find(|f| f.rule == rule)
 }
 
 #[test]
-fn pins_a_base_naming_no_commit_is_unreadable() {
+fn row_7_a_commit_that_is_not_here_leaves_the_policy_not_read_and_allows_with_a_warning() {
     let f = Fixture::new(POLICY);
     let tree = f.git(&["rev-parse", "main^{tree}"]);
     for base in [tree, "0".repeat(40)] {
         let request = PolicyRequest {
-            base,
-            ..f.request(&["docs/a.md"])
+            base: base.clone(),
+            ..f.request(&["src/a.rs", ".garita/config.yaml", ".git/config"])
         };
-        let a = answers(&engine::policy(&request));
-        assert_eq!((a[0].kind, a[0].reason), UNREADABLE);
-    }
-}
-
-#[test]
-fn pins_a_malformed_root_id_is_not_run() {
-    let f = Fixture::new(POLICY);
-    for root_id in ["", "1", "a:b", "1:2:3"] {
-        let request = PolicyRequest {
-            root_id: root_id.to_string(),
-            ..f.request(&["docs/a.md"])
-        };
+        let report = engine::policy(&request);
+        assert_eq!(report.policy.as_ref().unwrap().base, base);
+        let a = answers(&report);
         assert_eq!(
-            engine::policy(&request).status,
-            RunStatus::NotRun,
-            "{root_id}"
+            decided(&a),
+            [
+                ("src/a.rs", NOT_READ.0, NOT_READ.1),
+                (".garita/config.yaml", BUILT_IN.0, BUILT_IN.1),
+                (".git/config", GIT_DIR.0, GIT_DIR.1),
+            ]
         );
+        assert_eq!(
+            (a[0].class.as_deref(), a[0].source),
+            (None, PathSource::NotRead)
+        );
+        assert!(!a[0].needs_person);
+        let warning = finding(&report, "policy-not-read").expect("a policy-not-read finding");
+        assert_eq!(warning.severity, Severity::Warning);
+        assert!(finding(&report, "policy-unreadable").is_none());
     }
 }
 
 #[test]
-fn pins_the_repository_config_is_not_read() {
+fn row_7_a_missing_object_leaves_the_policy_not_read() {
     let f = Fixture::new(POLICY);
-    let request = f.request(&["docs/a.md"]);
-    fs::write(f.root().join(".git/config"), "this is not a git config [").unwrap();
-    let a = answers(&engine::policy(&request));
-    assert_eq!((a[0].kind, a[0].reason), ALLOW);
+    let blob = f.git(&["rev-parse", "main:.garita/config.yaml"]);
+    fs::remove_file(
+        f.root()
+            .join(".git/objects")
+            .join(&blob[..2])
+            .join(&blob[2..]),
+    )
+    .unwrap();
+    let report = engine::policy(&f.request(&["src/a.rs"]));
+    assert_eq!(
+        decided(&answers(&report)),
+        [("src/a.rs", NOT_READ.0, NOT_READ.1)]
+    );
+    assert_eq!(
+        finding(&report, "policy-not-read").map(|f| f.severity),
+        Some(Severity::Warning)
+    );
+}
+
+#[test]
+fn offline_the_last_fetch_is_read_with_an_info_finding() {
+    let f = Fixture::new(POLICY);
+    let request = PolicyRequest {
+        offline: true,
+        ..f.request(&["src/a.rs"])
+    };
+    let report = engine::policy(&request);
+    assert_eq!(
+        decided(&answers(&report)),
+        [("src/a.rs", NEEDS_PERSON.0, NEEDS_PERSON.1)]
+    );
+    let stale = finding(&report, "policy-stale").expect("a policy-stale finding");
+    assert_eq!(stale.severity, Severity::Info);
+    assert!(stale.message.contains(&f.main()), "{}", stale.message);
+    assert!(finding(&engine::policy(&f.request(&["src/a.rs"])), "policy-stale").is_none());
+}
+
+#[test]
+fn work_tree_a_link_to_the_top_is_the_top_and_a_subdirectory_is_a_usage_error() {
+    let f = Fixture::new(POLICY);
+    let link = f.base.join("link");
+    std::os::unix::fs::symlink(f.root(), &link).unwrap();
+    let request = PolicyRequest {
+        work_tree: Some(link),
+        ..f.request(&["docs/a.md"])
+    };
+    assert_eq!(one_kind(&engine::policy(&request)), Kind::Allow);
+    let request = PolicyRequest {
+        work_tree: Some(f.root().join("docs")),
+        ..f.request(&["docs/a.md"])
+    };
+    let report = engine::policy(&request);
+    assert_eq!(
+        report.error_kinds,
+        Some(vec![ErrorKind::Usage]),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn work_tree_a_directory_outside_any_repository_is_not_run_with_a_next_action() {
+    let f = Fixture::new(POLICY);
+    let outside = f.base.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let request = PolicyRequest {
+        work_tree: Some(outside),
+        ..f.request(&["docs/a.md"])
+    };
+    let report = engine::policy(&request);
+    assert_eq!(report.status, RunStatus::NotRun);
+    assert_eq!(report.error_kinds, Some(vec![ErrorKind::Environment]));
+    assert!(
+        report
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("not inside a git repository")
+    );
+    let argv = report.next_action_argv.clone().unwrap();
+    assert_eq!(argv[..2], ["git", "-C"]);
+    assert_eq!(report.next_action_inputs[0].placeholder, argv[2]);
 }
 
 #[test]
@@ -328,74 +436,6 @@ fn row_1_a_symbolic_link_in_any_existing_component_is_refused() {
     assert_eq!(one(&f, "docs/code/new/x.rs"), NOT_CANONICAL);
     assert_eq!(one(&f, "docs/b.md"), NOT_CANONICAL);
     assert_eq!(one(&f, "docs/new/x.md"), ALLOW);
-}
-
-#[test]
-fn row_1_a_file_with_more_links_than_paths_asked_is_refused() {
-    let f = Fixture::new(POLICY);
-    fs::hard_link(f.root().join("src/a.rs"), f.root().join("docs/b.md")).unwrap();
-    assert_eq!(one(&f, "docs/b.md"), NOT_CANONICAL);
-    let a = f.ask(&["docs/b.md", "docs/b.md"]);
-    assert!(
-        a.iter().all(|a| (a.kind, a.reason) == NOT_CANONICAL),
-        "{a:?}"
-    );
-}
-
-#[test]
-fn row_1_a_root_whose_identity_changed_refuses_every_path() {
-    let f = Fixture::new(POLICY);
-    let request = PolicyRequest {
-        root_id: "1:1".to_string(),
-        ..f.request(&["docs/a.md", "docs/new.md"])
-    };
-    let a = answers(&engine::policy(&request));
-    assert!(
-        a.iter().all(|a| (a.kind, a.reason) == NOT_CANONICAL),
-        "{a:?}"
-    );
-    let moved = f.base.join("moved");
-    let request = f.request(&["docs/a.md"]);
-    fs::rename(f.root(), &moved).unwrap();
-    fs::create_dir_all(f.root().join("docs")).unwrap();
-    fs::rename(moved.join(".git"), f.root().join(".git")).unwrap();
-    let a = answers(&engine::policy(&request));
-    assert_eq!((a[0].kind, a[0].reason), NOT_CANONICAL);
-}
-
-#[test]
-fn row_1_a_root_reached_through_a_symbolic_link_refuses_every_path() {
-    let f = Fixture::new(POLICY);
-    let link = f.base.join("link");
-    std::os::unix::fs::symlink(f.root(), &link).unwrap();
-    let request = PolicyRequest {
-        work_tree: link.clone(),
-        ..f.request(&["docs/a.md"])
-    };
-    let a = answers(&engine::policy(&request));
-    assert_eq!((a[0].kind, a[0].reason), NOT_CANONICAL);
-    let request = PolicyRequest {
-        work_tree: PathBuf::from("repo"),
-        ..f.request(&["docs/a.md"])
-    };
-    let a = answers(&engine::policy(&request));
-    assert_eq!((a[0].kind, a[0].reason), NOT_CANONICAL);
-}
-
-#[test]
-fn row_1_every_path_of_a_hard_linked_file_takes_the_strictest_answer_among_them() {
-    let f = Fixture::new(POLICY);
-    fs::hard_link(f.root().join("src/a.rs"), f.root().join("docs/b.md")).unwrap();
-    let a = f.ask(&["docs/b.md", "src/a.rs", "docs/a.md"]);
-    assert_eq!(
-        decided(&a),
-        [
-            ("docs/b.md", NEEDS_PERSON.0, NEEDS_PERSON.1),
-            ("src/a.rs", NEEDS_PERSON.0, NEEDS_PERSON.1),
-            ("docs/a.md", ALLOW.0, ALLOW.1),
-        ]
-    );
-    assert!(a[0].needs_person);
 }
 
 #[test]
@@ -447,89 +487,19 @@ fn row_3_an_unknown_key_in_a_class_makes_the_policy_unreadable() {
 }
 
 #[test]
-fn row_3_a_loose_blob_whose_bytes_do_not_hash_to_its_id_is_unreadable() {
-    let f = Fixture::new(POLICY);
-    assert_eq!(one(&f, "src/a.rs"), NEEDS_PERSON);
-    let config = f.git(&["rev-parse", "main:.garita/config.yaml"]);
-    let lenient = f.lenient_blob();
-    f.forge(&config, &lenient);
-    assert_eq!(f.git(&["cat-file", "blob", &config]), LENIENT.trim_end());
-    assert_eq!(one(&f, "src/a.rs"), UNREADABLE);
-    assert_eq!(one(&f, "docs/a.md"), UNREADABLE);
-}
-
-#[test]
-fn row_3_a_loose_subtree_whose_bytes_do_not_hash_to_its_id_is_unreadable() {
-    let f = Fixture::new(POLICY);
-    let subtree = f.git(&["rev-parse", "main:.garita"]);
-    let lenient = f.lenient_blob();
-    let forged = Command::new("git")
-        .arg("-C")
-        .arg(f.root())
-        .arg("mktree")
-        .env("GIT_CEILING_DIRECTORIES", &f.base)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .and_then(|mut child| {
-            use std::io::Write;
-            let line = format!("100644 blob {lenient}\tconfig.yaml\n");
-            child.stdin.take().unwrap().write_all(line.as_bytes())?;
-            child.wait_with_output()
-        })
-        .unwrap();
-    assert!(forged.status.success());
-    let forged = String::from_utf8(forged.stdout).unwrap().trim().to_string();
-    f.forge(&subtree, &forged);
-    let read = f.git(&["show", "main:.garita/config.yaml"]);
-    assert_eq!(read, LENIENT.trim_end());
-    assert_eq!(one(&f, "src/a.rs"), UNREADABLE);
-}
-
-#[test]
-fn row_3_a_forged_ancestor_cannot_move_the_merge_base_past_the_policy() {
-    let f = Fixture::new(POLICY);
-    let strict = f.main();
-    f.git(&["switch", "-q", "main"]);
-    f.git(&["rm", "-q", "-r", ".garita"]);
-    f.commit("drop the policy");
-    f.git(&["switch", "-q", "feature"]);
-    assert_eq!(one(&f, "src/a.rs"), NEEDS_PERSON);
-    let empty = f.git(&["mktree"]);
-    let root = f.git(&["commit-tree", &empty, "-m", "root"]);
-    let tree = f.git(&["rev-parse", &format!("{strict}^{{tree}}")]);
-    let body = format!(
-        "tree {tree}\nparent {root}\nauthor t <t@example.com> 0 +0000\ncommitter t <t@example.com> 0 +0000\n\nbase\n"
+fn row_3_a_config_that_does_not_parse_refuses_every_path_though_it_declares_no_policy() {
+    let f = Fixture::new(
+        "schema_version: 1
+checks: [
+",
     );
-    f.write("forged", &body);
-    let forged = f.git(&["hash-object", "-t", "commit", "-w", "forged"]);
-    fs::remove_file(f.root().join("forged")).unwrap();
-    f.forge(&strict, &forged);
-    f.git(&["update-ref", "refs/heads/feature", &root]);
-    assert_eq!(f.git(&["merge-base", "feature", "main"]), root);
-    assert_eq!(one(&f, "src/a.rs"), UNREADABLE);
-}
-
-#[test]
-fn row_3_no_merge_base_refuses_every_path() {
-    let f = Fixture::new(POLICY);
-    f.git(&["switch", "-q", "--orphan", "lone"]);
-    f.write("docs/a.md", "a\n");
-    f.commit("lone");
     let report = engine::policy(&f.request(&["docs/a.md"]));
-    assert_eq!(report.policy.as_ref().unwrap().merge_base, None);
-    let a = answers(&report);
-    assert_eq!((a[0].kind, a[0].reason), UNREADABLE);
-}
-
-#[test]
-fn row_3_a_tip_that_declares_a_policy_the_merge_base_lacks_is_unreadable() {
-    let f = Fixture::new("");
-    f.git(&["switch", "-q", "main"]);
-    f.write(".garita/config.yaml", POLICY);
-    f.commit("adopt garita");
-    f.git(&["switch", "-q", "feature"]);
-    assert_eq!(one(&f, "docs/a.md"), UNREADABLE);
+    assert_eq!(
+        decided(&answers(&report)),
+        [("docs/a.md", UNREADABLE.0, UNREADABLE.1)]
+    );
+    assert!(finding(&report, "policy-unreadable").is_some());
+    assert!(finding(&report, "policy-not-read").is_none());
 }
 
 #[test]
@@ -594,32 +564,29 @@ fn a_query_past_its_deadline_is_not_run() {
     };
     let report = engine::policy(&request);
     assert_eq!(report.status, RunStatus::NotRun);
+    assert_eq!(report.error_kinds, Some(vec![ErrorKind::Environment]));
     assert!(report.policy.is_none());
     assert_eq!(POLICY_TIMEOUT, Duration::from_secs(10));
 }
 
 impl Fixture {
-    fn pins(&self) -> (String, String, String) {
-        let r = self.request(&[]);
-        (
-            r.git_dir.to_string_lossy().into_owned(),
-            r.work_tree.to_string_lossy().into_owned(),
-            r.root_id,
-        )
-    }
-
-    /// A policy query document with garita's pins in it.
-    fn document(&self, person: &str, paths: &str) -> String {
-        let (git_dir, work_tree, root_id) = self.pins();
+    /// A policy query document carrying `rest` after its paths.
+    fn document_with(&self, person: &str, paths: &str, rest: &str) -> String {
         format!(
-            r#"{{"schema":1,"query":"policy","base":"{}","person":{person},"paths":{paths},"git_dir":"{git_dir}","work_tree":"{work_tree}","root_id":"{root_id}"}}"#,
+            r#"{{"schema":1,"query":"policy","base":"{}","person":{person},"paths":{paths}{rest}}}"#,
             self.main()
         )
     }
+
+    /// A policy query document naming the work tree.
+    fn document(&self, person: &str, paths: &str) -> String {
+        let work_tree = self.root().to_string_lossy().into_owned();
+        self.document_with(person, paths, &format!(r#","work_tree":"{work_tree}""#))
+    }
 }
 
-fn from_stdin(text: &str, pins: FlagPins) -> Report {
-    engine::policy_document(std::io::Cursor::new(text.as_bytes().to_vec()), pins)
+fn from_stdin(text: &str, flags: FlagInputs) -> Report {
+    engine::policy_document(std::io::Cursor::new(text.as_bytes().to_vec()), flags)
 }
 
 fn usage_error(report: &Report) {
@@ -640,7 +607,7 @@ fn rfc_7_s3_the_document_on_stdin_answers_as_the_flags_do_and_echoes_person() {
         r#""alice""#,
         r#"[{"path":"src/a.rs"},{"path":"docs/a.md"}]"#,
     );
-    let report = from_stdin(&doc, FlagPins::default());
+    let report = from_stdin(&doc, FlagInputs::default());
     let by_flags = engine::policy(&f.request(&["src/a.rs", "docs/a.md"]));
     assert_eq!(answers(&report), answers(&by_flags));
     let policy = report.policy.unwrap();
@@ -648,35 +615,58 @@ fn rfc_7_s3_the_document_on_stdin_answers_as_the_flags_do_and_echoes_person() {
     assert_eq!(policy.person.as_deref(), Some("alice"));
     let doc = f.document("null", r#"[{"path":"docs/a.md"}]"#);
     assert_eq!(
-        from_stdin(&doc, FlagPins::default()).policy.unwrap().person,
+        from_stdin(&doc, FlagInputs::default())
+            .policy
+            .unwrap()
+            .person,
         None
     );
 }
 
 #[test]
-fn rfc_7_s3_pins_may_come_from_flags_but_never_from_both_or_neither() {
+fn rfc_7_s3_the_work_tree_comes_from_the_document_or_a_flag_never_both() {
     let f = Fixture::new(POLICY);
-    let (git_dir, work_tree, root_id) = f.pins();
-    let bare = format!(
-        r#"{{"schema":1,"query":"policy","base":"{}","person":null,"paths":[{{"path":"docs/a.md"}}]}}"#,
-        f.main()
-    );
-    let flags = FlagPins {
-        git_dir: Some(git_dir.into()),
-        work_tree: Some(work_tree.into()),
-        root_id: Some(root_id),
+    let bare = f.document_with("null", r#"[{"path":"docs/a.md"}]"#, "");
+    let flags = FlagInputs {
+        work_tree: Some(f.root()),
+        offline: false,
     };
     assert_eq!(one_kind(&from_stdin(&bare, flags.clone())), Kind::Allow);
-    usage_error(&from_stdin(&bare, FlagPins::default()));
     let doc = f.document("null", r#"[{"path":"docs/a.md"}]"#);
-    usage_error(&from_stdin(
-        &doc,
-        FlagPins {
-            git_dir: None,
-            work_tree: None,
-            ..flags
-        },
-    ));
+    assert_eq!(
+        one_kind(&from_stdin(&doc, FlagInputs::default())),
+        Kind::Allow
+    );
+    usage_error(&from_stdin(&doc, flags));
+}
+
+#[test]
+fn rfc_7_s3_a_document_with_only_base_and_paths_runs_and_offline_comes_as_a_flag() {
+    let f = Fixture::new(POLICY);
+    let bare = f.document_with("null", r#"[{"path":"src/a.rs"}]"#, "");
+    let flags = FlagInputs {
+        work_tree: Some(f.root()),
+        offline: true,
+    };
+    let report = from_stdin(&bare, flags);
+    assert_eq!(one_kind(&report), Kind::Refuse);
+    assert!(finding(&report, "policy-stale").is_some());
+}
+
+#[test]
+fn rfc_7_s3_the_dropped_pins_are_refused_so_none_is_silently_ignored() {
+    let f = Fixture::new(POLICY);
+    for key in [r#","root_id":"1:2""#, r#","git_dir":"/r/.git""#] {
+        let doc = f.document_with("null", r#"[{"path":"docs/a.md"}]"#, key);
+        let report = from_stdin(
+            &doc,
+            FlagInputs {
+                work_tree: Some(f.root()),
+                offline: false,
+            },
+        );
+        usage_error(&report);
+    }
 }
 
 fn one_kind(report: &Report) -> Kind {
@@ -691,7 +681,7 @@ fn rfc_7_s3_a_judge_query_content_a_repeated_path_or_an_unknown_key_is_not_run()
     let judge = f
         .document("null", r#"[{"path":"docs/a.md","content":"YQ=="}]"#)
         .replace(r#""query":"policy""#, r#""query":"judge""#);
-    let report = from_stdin(&judge, FlagPins::default());
+    let report = from_stdin(&judge, FlagInputs::default());
     usage_error(&report);
     assert!(report.error.unwrap().contains("judge"));
     for doc in [
@@ -706,7 +696,7 @@ fn rfc_7_s3_a_judge_query_content_a_repeated_path_or_an_unknown_key_is_not_run()
         String::new(),
         "not json".into(),
     ] {
-        usage_error(&from_stdin(&doc, FlagPins::default()));
+        usage_error(&from_stdin(&doc, FlagInputs::default()));
     }
 }
 
@@ -718,7 +708,7 @@ fn a_document_over_the_size_limit_is_not_run() {
         "{doc}{}",
         " ".repeat(garita_core::query::MAX_BYTES as usize)
     );
-    usage_error(&from_stdin(&padded, FlagPins::default()));
+    usage_error(&from_stdin(&padded, FlagInputs::default()));
 }
 
 /// `cargo test --release -p garita-io --test engine -- --ignored --nocapture policy_bench`
@@ -755,49 +745,4 @@ fn policy_bench_100_paths_under_100ms() {
         times[times.len() - 1]
     );
     assert!(median < Duration::from_millis(100), "{median:?}");
-}
-
-/// `cargo test --release -p garita-io --test engine -- --ignored --nocapture policy_bench_stale`
-#[test]
-#[ignore = "a benchmark; run with --release"]
-fn policy_bench_stale_branch_5000_commits_behind_base() {
-    use std::io::Write;
-    use std::process::Stdio;
-
-    let f = Fixture::new(POLICY);
-    let mut stream = String::from(
-        "commit refs/heads/main\ncommitter t <t@example.com> 1 +0000\ndata 2\nc0\nfrom refs/heads/main^0\n\n",
-    );
-    for i in 1..5000 {
-        let msg = format!("c{i}");
-        stream.push_str(&format!(
-            "commit refs/heads/main\ncommitter t <t@example.com> {} +0000\ndata {}\n{msg}\n\n",
-            i + 1,
-            msg.len()
-        ));
-    }
-    let mut import = Command::new("git")
-        .arg("-C")
-        .arg(f.root())
-        .args(["fast-import", "--quiet"])
-        .env("GIT_CEILING_DIRECTORIES", &f.base)
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    import
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stream.as_bytes())
-        .unwrap();
-    assert!(import.wait().unwrap().success());
-    assert_eq!(f.git(&["rev-list", "--count", "feature..main"]), "5000");
-    let request = f.request(&["docs/a.md"]);
-    let start = Instant::now();
-    let report = engine::policy(&request);
-    let took = start.elapsed();
-    eprintln!("garita policy, merge base 5000 commits behind --base: {took:?}");
-    assert_eq!(report.status, RunStatus::Pass);
-    assert_eq!(answers(&report).len(), 1);
-    assert!(took < Duration::from_secs(1), "{took:?}");
 }

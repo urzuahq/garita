@@ -13,7 +13,7 @@ fn urzua(globs: &str) -> SessionCheck {
     let c = config(&format!(
         "  records:\n    native: urzua\n    globs: {globs}\n"
     ));
-    combine(Some(&c), None).remove(0)
+    session_checks(&c).remove(0)
 }
 
 fn exited(code: i32, stdout: &str) -> Raw {
@@ -29,8 +29,64 @@ fn report(findings: &str, examined: u64) -> String {
     )
 }
 
+fn failed(raw: Raw) -> Failed {
+    read_run(&urzua("[\"docs/**\"]"), 1, raw).unwrap_err()
+}
+
 fn failure(raw: Raw) -> Failure {
-    read_run(&urzua("[\"docs/**\"]"), 1, raw).unwrap_err().0
+    failed(raw).failure
+}
+
+#[test]
+fn rfc_13_s5_a_check_that_cannot_run_is_a_warning_and_gives_no_cause() {
+    let check = urzua("[\"docs/**\"]");
+    for raw in [
+        Raw::Missing("no such file".into()),
+        Raw::Killed("was killed by signal 9".into()),
+        Raw::TimedOut,
+        Raw::Unavailable("no runner".into()),
+        Raw::Failed(Failure::NotRun, "no describe".into()),
+        exited(2, &report("", 1)),
+        exited(0, "not json"),
+        exited(0, &report("", 0)),
+        exited(0, &report("", 1).replacen('{', "{\"schema_version\":2,", 1)),
+        exited(0, &report("", 1).replace("\"pass\"", "\"not-run\"")),
+    ] {
+        let read = read_run(&check, 1, raw.clone());
+        let failed = read.as_ref().unwrap_err();
+        assert_eq!(failed.severity, Severity::Warning, "{raw:?}");
+        assert!(!failed.refuses(), "{raw:?}");
+        assert!(causes_of(&check, "docs/a.md", &read, &["docs/a.md"]).is_empty());
+    }
+}
+
+#[test]
+fn rfc_1_s1_a_non_zero_exit_garita_cannot_read_refuses() {
+    let check = urzua("[\"docs/**\"]");
+    let error = r#"{"rule":"e","severity":"error","file":"docs/a.md","message":"m"}"#;
+    let blocks_quietly = report("", 1)
+        .replace("\"pass\"", "\"findings-present\"")
+        .replace("\"blocking\":false", "\"blocking\":true");
+    let quiet_errors = report(error, 0).replace("\"blocking\":false", "\"blocking\":true");
+    for (raw, expected) in [
+        (exited(1, ""), Failure::Unreadable),
+        (exited(1, &blocks_quietly), Failure::Unreadable),
+        (exited(1, &report(error, 1)), Failure::Unreadable),
+        (exited(139, &report("", 1)), Failure::Crashed),
+        (exited(-1, ""), Failure::Crashed),
+        (exited(1, &quiet_errors), Failure::Quiet),
+    ] {
+        let read = read_run(&check, 1, raw.clone());
+        let failed = read.as_ref().unwrap_err();
+        assert_eq!(
+            (failed.failure, failed.severity),
+            (expected, Severity::Error),
+            "{raw:?}"
+        );
+        let causes = causes_of(&check, "docs/a.md", &read, &["docs/a.md"]);
+        assert_eq!(causes.len(), 1, "{raw:?}");
+        assert_eq!(causes[0].rule, format!("garita/{}", expected.rule()));
+    }
 }
 
 #[test]
@@ -103,7 +159,7 @@ fn rfc_13_s2_nothing_is_quiet_in_session() {
     assert_eq!(
         read_run(&check, 2, exited(0, &report("", 1)))
             .unwrap_err()
-            .0,
+            .failure,
         Failure::Quiet
     );
     assert!(read_run(&check, 2, exited(0, &report("", 2))).is_ok());
@@ -131,10 +187,10 @@ fn rfc_7_s5_the_status_word_is_the_tools_and_blocking_decides() {
     };
     let error = r#"{"rule":"e","severity":"error","file":"docs/a.md","message":"m"}"#;
     assert!(blocking(1, error).is_ok());
-    assert_eq!(blocking(1, "").unwrap_err().0, Failure::Unreadable);
-    assert_eq!(blocking(0, "").unwrap_err().0, Failure::Unreadable);
+    assert_eq!(blocking(1, "").unwrap_err().failure, Failure::Unreadable);
+    assert_eq!(blocking(0, "").unwrap_err().failure, Failure::Unreadable);
     assert_eq!(
-        blocking(0, error).unwrap_err().0,
+        blocking(0, error).unwrap_err().failure,
         Failure::Unreadable,
         "it blocks and exits 0"
     );
@@ -152,9 +208,9 @@ fn rfc_7_s5_the_status_word_is_the_tools_and_blocking_decides() {
 fn a_runner_that_failed_before_the_tool_answered_names_its_reason() {
     for f in [Failure::Unreadable, Failure::Unknown, Failure::NotRun] {
         let read = read_run(&urzua("[\"docs/**\"]"), 1, Raw::Failed(f, "why".into()));
-        let (failure, message) = read.unwrap_err();
-        assert_eq!(failure, f);
-        assert!(message.contains("why"), "{message}");
+        let failed = read.unwrap_err();
+        assert_eq!((failed.failure, failed.severity), (f, Severity::Warning));
+        assert!(failed.message.contains("why"), "{}", failed.message);
     }
 }
 
@@ -172,7 +228,7 @@ fn folding_widens_what_a_check_owns_but_never_what_it_excludes() {
     let c = config(
         "  records:\n    native: urzua\n    globs: [\"docs/adr/**\"]\n    exclude: [\"docs/adr/README.md\"]\n",
     );
-    let check = combine(Some(&c), None).remove(0);
+    let check = session_checks(&c).remove(0);
     assert!(!check.owns("docs/adr/README.md"));
     assert!(
         check.owns("docs/adr/readme.md"),
@@ -204,11 +260,11 @@ fn a_unicode_fold_that_changes_the_length_never_loses_an_ascii_case_match() {
 #[test]
 fn rfc_13_s2_urzua_examining_nothing_is_quiet_even_without_globs() {
     let c = config("  records:\n    native: urzua\n");
-    let check = combine(Some(&c), None).remove(0);
+    let check = session_checks(&c).remove(0);
     assert_eq!(
         read_run(&check, 1, exited(0, &report("", 0)))
             .unwrap_err()
-            .0,
+            .failure,
         Failure::Quiet
     );
 }
@@ -218,7 +274,7 @@ fn rfc_13_s4_a_decider_finding_is_refused_whatever_its_severity_or_floor() {
     let c = config(
         "  records:\n    native: urzua\n    globs: [\"docs/**\"]\n    min_severity: error\n",
     );
-    let check = combine(Some(&c), None).remove(0);
+    let check = session_checks(&c).remove(0);
     let needs = format!(
         r#"{{"rule":"diff.decider-required","severity":"info","file":"docs/a.md","message":"ADR-4 needs deciders","needs":{{"group":"deciders","logins":["alice"],"resolved_at":"{COMMIT}"}}}}"#
     );
@@ -289,78 +345,22 @@ fn rfc_13_s1_the_verdict_is_the_strictest_of_every_source_and_names_every_reason
     assert_eq!(refuse.bound.len(), 2);
 }
 
-fn defined(yaml: &str) -> Config {
-    config(yaml)
-}
-
 #[test]
-fn rfc_13_s2_a_check_defined_and_marked_on_one_side_runs_with_that_sides_definition() {
-    let base = defined("  records:\n    native: urzua\n    globs: [\"docs/**\"]\n");
-    let tip = defined("  other:\n    run: x\n");
-    let checks = combine(Some(&base), Some(&tip));
+fn rfc_13_s2_the_session_checks_are_the_target_refs_marked_checks() {
+    let c = config(
+        "  records:\n    native: urzua\n    globs: [\"docs/**\"]\n    exclude: [\"docs/x/**\"]\n    min_severity: error\n    session: { timeout: 2s }\n  off:\n    native: urzua\n    session: false\n  other:\n    run: x\n",
+    );
+    let checks = session_checks(&c);
     assert_eq!(checks.len(), 1);
-    assert_eq!(checks[0].side, Side::MergeBase);
+    let check = &checks[0];
+    assert_eq!(check.name, "records");
+    assert_eq!(check.globs.as_deref(), Some(&["docs/**".to_string()][..]));
+    assert!(check.owns("docs/a.md") && !check.owns("docs/x/a.md") && !check.owns("src/a.rs"));
     assert_eq!(
-        checks[0].globs.as_deref(),
-        Some(&["docs/**".to_string()][..])
+        (check.min_severity, check.timeout),
+        (Severity::Error, Duration::from_secs(2))
     );
-    let checks = combine(Some(&tip), Some(&base));
-    assert_eq!(checks[0].side, Side::Tip);
-    let unmarked = defined("  records:\n    native: urzua\n    session: false\n");
-    assert!(combine(Some(&unmarked), Some(&tip)).is_empty());
-}
-
-#[test]
-fn rfc_13_s2_a_check_defined_alike_on_both_sides_runs_once_with_the_wider_selection() {
-    let base = defined(
-        "  records:\n    native: urzua\n    globs: [\"docs/**\"]\n    exclude: [\"docs/x/**\", \"docs/y/**\"]\n    min_severity: error\n    session: { timeout: 2s }\n",
-    );
-    let tip = defined(
-        "  records:\n    native: urzua\n    globs: [\"adr/**\"]\n    exclude: [\"docs/x/**\"]\n    session: false\n",
-    );
-    let checks = combine(Some(&base), Some(&tip));
-    assert_eq!(checks.len(), 1);
-    let c = &checks[0];
-    assert_eq!((c.side, c.label.as_str()), (Side::Both, "records"));
-    assert_eq!(
-        c.globs.as_deref(),
-        Some(&["docs/**".to_string(), "adr/**".to_string()][..])
-    );
-    assert!(c.owns("adr/1.md") && c.owns("docs/a.md") && c.owns("docs/y/a.md"));
-    assert!(!c.owns("docs/x/a.md") && !c.owns("src/a.rs"));
-    assert_eq!(c.min_severity, Severity::Info);
-    assert_eq!(c.timeout, Duration::from_secs(2));
-    let marked = defined("  records:\n    native: urzua\n    session: { timeout: 1s }\n");
-    let both = combine(Some(&base), Some(&marked));
-    assert_eq!(both[0].timeout, Duration::from_secs(1));
-    assert_eq!(both[0].globs, None);
-}
-
-#[test]
-fn rfc_13_s2_a_check_whose_tool_differs_runs_once_per_side_and_both_count() {
-    let base = defined("  records:\n    native: urzua\n    globs: [\"docs/**\"]\n");
-    let tip = defined("  records:\n    native: urzua\n    kind: lint\n    globs: [\"docs/**\"]\n")
-        .checks
-        .remove(0);
-    let mut tip_config = Config::parse("schema_version: 1\n").unwrap();
-    tip_config.checks.push(Check {
-        form: CheckForm::Native {
-            tool: "urzua-next".into(),
-        },
-        ..tip
-    });
-    let checks = combine(Some(&base), Some(&tip_config));
-    assert_eq!(
-        checks
-            .iter()
-            .map(|c| (c.side, c.label.as_str()))
-            .collect::<Vec<_>>(),
-        [
-            (Side::MergeBase, "records@merge-base"),
-            (Side::Tip, "records@tip")
-        ]
-    );
-    assert_eq!(checks[1].source(), "urzua-next");
+    assert_eq!(check.source(), "urzua");
 }
 
 #[test]

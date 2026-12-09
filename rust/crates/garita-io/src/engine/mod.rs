@@ -103,21 +103,21 @@ pub fn risk(dir: &std::path::Path, version: &str, base: Option<&str>) -> Report 
     risk::read(dir, version, base)
 }
 
-pub use policy::{FlagPins, POLICY_TIMEOUT, PolicyRequest};
+pub use policy::{FlagInputs, POLICY_TIMEOUT, PolicyRequest};
 
 /// `garita policy`: per path, what a write needs before it lands (RFC-12 §1), read from the
-/// policies at the merge base and the pinned tip; nothing in the work tree's config is read.
+/// policy at the fetched target ref; nothing in the work tree's config is read.
 pub fn policy(request: &PolicyRequest) -> Report {
     policy::query(request)
 }
 
-/// `garita policy` asked by agent-cli-kit RFC-7 §3's query document on `input`, with any pins not
-/// in the document given as flags.
-pub fn policy_document(input: impl std::io::Read + Send + 'static, pins: FlagPins) -> Report {
-    policy::from_document(input, pins, POLICY_TIMEOUT)
+/// `garita policy` asked by agent-cli-kit RFC-7 §3's query document on `input`, with the inputs
+/// the document does not carry given as flags.
+pub fn policy_document(input: impl std::io::Read + Send + 'static, flags: FlagInputs) -> Report {
+    policy::from_document(input, flags, POLICY_TIMEOUT)
 }
 
-pub use judge_query::{CommitFiles, JudgeRequest, SessionJob, SessionRunner};
+pub use judge_query::{JudgeRequest, SessionJob, SessionRunner};
 pub use session_runner::NativeRunner;
 
 /// `garita judge`: one verdict for proposed content (RFC-13 Phase 1), its session checks run by
@@ -149,16 +149,16 @@ pub fn read_contents_within(
 }
 
 /// `garita judge` asked by agent-cli-kit RFC-7 §3's query document on `input`.
-pub fn judge_document(input: impl std::io::Read + Send + 'static, pins: FlagPins) -> Report {
-    judge_document_with(input, pins, std::sync::Arc::new(NativeRunner::new()))
+pub fn judge_document(input: impl std::io::Read + Send + 'static, flags: FlagInputs) -> Report {
+    judge_document_with(input, flags, std::sync::Arc::new(NativeRunner::new()))
 }
 
 pub fn judge_document_with(
     input: impl std::io::Read + Send + 'static,
-    pins: FlagPins,
+    flags: FlagInputs,
     runner: std::sync::Arc<dyn SessionRunner>,
 ) -> Report {
-    judge_query::from_document(input, pins, garita_core::judge::CALL_TIMEOUT, runner)
+    judge_query::from_document(input, flags, garita_core::judge::CALL_TIMEOUT, runner)
 }
 
 /// The report as one line of compact JSON.
