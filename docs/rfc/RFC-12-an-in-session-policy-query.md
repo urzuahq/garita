@@ -184,26 +184,35 @@ is detection working as RFC-1's threat model expects.
   a process the command left running, and anything outside what it compares; that is detection,
   not a boundary. For each written path whose `mode` is not `allow`, protected paths and the git
   dir included, the harness reports the write to the agent with a `next_action`: undo the write, or
-  keep it and leave it to the review the path needs. The session goes on.
-- **When garita cannot answer.** RFC-1 §1 splits this, and the session follows it. A `not-run`
-  for infrastructure (the 10 s ceiling, a git that fails) or no answer within the client's ceiling
-  is infrastructure: the harness allows the write and shows the agent a warning. No garita on the
-  machine, or a `not-run` for a malformed request, is a broken install or client, which RFC-1 §1
-  fails closed on: `refuse`. So is an answer the client cannot read, a path missing from `paths` or
-  a `mode` it does not know. The harness's `on_unjudged: deny` changes to allow with a warning for
-  the infrastructure cases; the record states it so that a second client does the same.
+  keep it and leave it to the review the path needs. A write to the harness's own configuration is
+  reported the same way, with a `next_action`, even when that configuration lies outside the work
+  tree. The session goes on.
+- **When garita cannot answer.** RFC-1 §1 splits this, and the session follows it. The client
+  reads a `not-run` by its `error.kind` (RFC-1 §5):
+  - `environment` is infrastructure, and the harness allows the write with a warning. It covers a
+    git that fails, the 10 s ceiling, which garita reports as `environment`, and a directory that
+    is not a git repository, where the warning's `next_action` is to run inside a repository.
+  - `usage`, `config` and `internal` are a broken request, configuration or garita, which RFC-1 §1
+    fails closed on: `refuse`.
+
+  No answer within the client's ceiling is infrastructure too: allow with a warning. No garita on
+  the machine is a broken install: `refuse`. So is an answer the client cannot read, a path missing
+  from `paths` or a `mode` it does not know. The harness's `on_unjudged: deny` changes to allow
+  with a warning for the infrastructure cases; the record states it so that a second client does
+  the same.
 
 **Latency.** The query reads one configuration blob with one `git cat-file`, `lstat`s each
 path's components, and matches in memory. The budget is 100 ms for up to 100 paths on a local
-repository, measured in a benchmark. garita stops at 10 s and answers
-`not-run`, which the harness reads as allow with a warning (below), well inside its 120 s
-ceiling.
+repository, measured in a benchmark. garita stops at 10 s and answers `not-run` with
+`error.kind` `environment`, which the harness reads as allow with a warning (below), well inside
+its 120 s ceiling.
 
 **The contract.** The query's shape is garita's extended contract (RFC-1 §5) until a second tool
 answers the same question. Then it is proposed to agent-cli-kit as a profile: a per-path answer
 with `path`, `mode` (`allow`, `ask`, `refuse`), `needs_person` and an opaque `matched_by`; the
 rule that no answer for infrastructure is allow with a warning; and the rule that a word the
-client does not know is `refuse`. The kit owns that profile; garita implements it. agent-cli-kit's contracts RFC, being drafted, is where that profile is proposed.
+client does not know is `refuse`. The kit owns that profile; garita implements it. agent-cli-kit's
+contracts RFC, being drafted, is where that profile is proposed.
 
 ### 2. `ask` gates the session only
 
@@ -359,8 +368,8 @@ blocks no phase has no phase building on its default.
   the tip.
 - RFC-9 §2: the built-in protected set.
 - RFC-10 §2 and §3: the matcher's inputs and the reference function.
-- RFC-11, Draft, merged in PR #89 (https://github.com/urzuahq/garita/pull/89): approvals belong to
-  the forge, `garita/needs-person`, and chat approvals (§8). Its amendment for decision 784 (MILE-6)
-  has not landed, so its section numbers may move.
+- RFC-11, Draft, merged in PR #89 (https://github.com/urzuahq/garita/pull/89) and amended by
+  decision 784 in #103: approvals belong to the forge, `garita/needs-person`, and chat approvals
+  (§8).
 - `rust/crates/garita-core/src/glob.rs` and `rust/crates/garita-core/src/risk.rs`.
 - git's `verify_path`, `core.protectHFS` and `core.protectNTFS`.

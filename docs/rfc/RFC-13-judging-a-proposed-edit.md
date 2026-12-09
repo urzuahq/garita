@@ -53,6 +53,9 @@ seam sits inside urzua (decision 785 (a)).
   same in its `describe`.
 - **RFC-1 §7, "Agent hook".** As RFC-12 amends it, with `garita judge` in place of `garita policy`
   for write tools that give the bytes before the write (§1).
+- **RFC-1 §1, in session.** "Fail closed on garita, fail open on infrastructure" blocks on a tool
+  that cannot start and on a native tool that reports it could not run. In session both are a
+  `warning` instead (§5). A tool that exited non-zero still blocks: that is a verdict.
 
 This record builds on two merged drafts: RFC-12 for the policy source, the mode table, binding and
 the session answer, and RFC-11 for approvals on the forge. It changes neither.
@@ -141,7 +144,9 @@ a file outside the call, counts against every path.
 
 - `status` is `pass` with exit 0 when the call ran to `allow`, `fail` with exit 1 when it ran to
   `ask` or `refuse` (as `garita policy` does; agent-cli-kit RFC-7 §5 leaves the word to the tool),
-  and `not-run` with exit 2 when it could not: bad input, no repository, or the 10 s ceiling (§3).
+  and `not-run` with exit 2 when it could not: bad input (`usage`), no repository or the 10 s
+  ceiling (§3) (both `environment`). The harness reads a `not-run` by its `error.kind`, as RFC-12
+  §1 says.
   The example is a sketch of garita's `judge` key; RFC-7's top-level `verdict`, with its `base`
   and `person` echo and each cause's `<source>/` rule and `message`, sits beside it (§6).
 - The call's word is `allow`, `ask` or `refuse`. `whom` and `why` are empty unless it is `ask`;
@@ -156,10 +161,10 @@ a file outside the call, counts against every path.
   copies the file from disk to a file outside the work tree and passes the copy as `--content`.
   Anything but `allow` is reported to the agent with a `next_action`, as RFC-12 §1 reports a Bash
   write, and the session goes on.
-- **When garita cannot answer**, the harness does as RFC-12 §1 says: a `not-run` for
-  infrastructure (the 10 s ceiling, a git that fails) or no answer within its ceiling is allow with
-  a warning; no garita on the machine, a `not-run` for bad input, a word the client does not know,
-  or a path missing from `paths` is `refuse` for every path.
+- **When garita cannot answer**, the harness does as RFC-12 §1 says: a `not-run` whose
+  `error.kind` is `environment`, or no answer within its ceiling, is allow with a warning; a
+  `not-run` whose kind is `usage`, `config` or `internal`, no garita on the machine, a word the
+  client does not know, or a path missing from `paths` is `refuse` for every path.
 
 ### 2. Which checks run in session
 
@@ -263,21 +268,26 @@ forge approval or fills a review seat, and garita neither reads nor records it.
 Each of these gives a `warning` finding naming the check, on every path it was given, and decides
 nothing. The call's verdict comes from the other sources (§1). This is RFC-1 §1's fail open on
 infrastructure, applied to every way a session check can fail to run. It goes further than RFC-1
-§1, which blocks on a tool that cannot start: in session the gate is steering, and CI, where the
-repository runs the check, detects what it would have found.
+§1, which blocks on a tool that cannot start and on a native tool that exits 2 because it could not
+run: in session the gate is steering, and CI, where the repository runs the check, detects what it
+would have found. A tool that ran and exited non-zero gave a verdict, so it is not a check that
+cannot run: a non-zero exit never becomes a pass (RFC-1 §1), and it is `refuse` even when garita
+cannot read its output.
 
 | Failure | Rule |
 |---|---|
 | The tool's binary is missing or cannot start | `check-missing` |
 | It crashed, or was killed (RFC-2 §3) | `check-crashed` |
 | It exceeded its timeout | `check-timeout` |
-| Its output cannot be parsed, whatever the exit code | `check-unreadable` |
+| It exited zero and its output cannot be parsed | `check-unreadable` |
 | A native tool exited 2: it could not run, `not-run` under RFC-2 §6 | `check-not-run` |
 | A finding of a kind garita does not know, or a `contract_version` major it does not speak | `check-unknown` |
 | It examined nothing, or fewer paths than it was given (§2) | `check-quiet` |
 
-RFC-2 §3's `<tool>/unrecognized-output` finding is a `warning` the same way. In session these are
-warnings whatever the check's `on_crash` says.
+RFC-2 §3's `<tool>/unrecognized-output` finding is a `warning` the same way when the tool exited
+zero. In session these are warnings whatever the check's `on_crash` says. Output garita cannot read
+from a tool that exited non-zero, or that blocks and reports no error, is `check-unreadable` at
+`error`, and `refuse`.
 
 ### 6. Contracts
 
@@ -372,7 +382,8 @@ None is open. (a) to (e) are settled (Decided so far).
 - RFC-1 §1: fail closed on garita, fail open on infrastructure, and the threat model.
 - RFC-12, merged as a Draft in #93 (MILE-7 finishes it): the policy source, the mode table, binding
   and the session answer.
-- RFC-11, merged as a Draft in #89 (MILE-6 amends it): approvals belong to the forge.
+- RFC-11, merged as a Draft in #89 and amended by decision 784 in #103: approvals belong to the
+  forge.
 - `rust/crates/garita-core/src/adapter/invoke.rs`: the invoke half, which gains the input.
 - agent-cli-kit RFC-1 and RFC-3: the contract a native tool meets.
 - agent-cli-kit RFC-7: the query document, the verdict, the judge report and the needs finding.

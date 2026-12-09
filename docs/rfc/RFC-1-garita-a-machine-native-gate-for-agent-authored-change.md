@@ -103,14 +103,16 @@ Amended 2026-12-09 (decision 1974).
   built to stop an agent that works against it.
 - **One boundary: the forge's required review on protected paths.** A change to a path whose class
   needs a person merges only after the review the forge requires there (RFC-11 §3). garita says
-  which paths need it; the forge enforces it.
+  which paths need it; the forge enforces it. The boundary holds only while no agent identity holds
+  an admin role. `merge.mode: admin` (§7) gives garita's identity one; choosing it is a person's
+  act, and a merge that bypasses review through it is seen only after the fact.
 - **Everything else steers and detects.** Git hooks, the agent hook, the in-session gate (RFC-12,
   RFC-13) and CI tell an honest agent what to do next and catch its mistakes early. A required
   check still holds a merge where the forge requires it, but no design here relies on a hook, the
   session gate or CI holding against an agent that tries to get past it.
 - **History stays revertable.** Force pushes and deletion stay blocked on the target branch (RFC-4,
-  and RFC-11 §3's `doctor/branch-rewritable`), so a change that got through can be found and
-  reverted.
+  for this repository, and RFC-11 §3's `doctor/branch-rewritable`), so a change that got through
+  can be found and reverted.
 - **A hardened profile is optional and out of scope.** Defences against an agent that works against
   the gate, such as pinning a session's inputs or closing the window between a check and a write,
   belong to an optional hardened profile. This record does not design one.
@@ -471,7 +473,9 @@ that looks required never gates.
 PR's head, which branch protection can require, and merges nothing. `auto` posts the status and turns on
 the forge's auto-merge, so the PR merges once every required check is green. `admin` merges the PR
 with admin rights, bypassing required checks: for a repository whose CI is unavailable and whose
-maintainers accept the local gate in its place. `status` is the default, because it is the only mode
+maintainers accept the local gate in its place. It gives garita's identity an admin role, so the
+forge's required review stops being a boundary against that identity (§1, "Threat model").
+`status` is the default, because it is the only mode
 that grants garita no authority the repository did not give it.
 
 ### 8. Receipts
