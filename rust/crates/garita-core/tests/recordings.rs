@@ -13,6 +13,8 @@ const TSC: &str = "tsc@5.8.3";
 const TSGO: &str = "tsgo@7.0.0-dev.20260707.2";
 const TURBO: &str = "turbo@2.5.6";
 const CARGO: &str = "cargo@1.100.0";
+const VITEST4: &str = "vitest@4.1.12";
+const VITEST5: &str = "vitest@5.1.2";
 /// What the cargo recordings put in place of the scratch workspace's absolute path.
 const WORKSPACE: &str = "<WORKSPACE>";
 
@@ -65,7 +67,7 @@ fn tools() -> BTreeSet<String> {
 
 #[test]
 fn every_recorded_tool_version_is_tested() {
-    let known: BTreeSet<String> = [OXLINT, OXFMT, TSC, TSGO, TURBO, CARGO]
+    let known: BTreeSet<String> = [OXLINT, OXFMT, TSC, TSGO, TURBO, CARGO, VITEST4, VITEST5]
         .map(String::from)
         .into();
     assert_eq!(tools(), known, "a recorded tool version has no test table");
@@ -969,4 +971,101 @@ fn cargo_paths_are_the_tools_own_when_the_root_is_unknown() {
         parsed.findings[0].file.as_deref(),
         Some("tools/solo/src/main.rs")
     );
+}
+
+/// A Vitest recording parsed as the engine does: from the report file when the case holds one,
+/// as Vitest 5 writes by default, else from stdout as a runner's task log is read.
+fn parse_vitest(tool: &str, case: &str) -> Parsed {
+    let r = recording(tool, case);
+    let file = root().join(tool).join(case).join("report.json");
+    let report = file
+        .exists()
+        .then(|| read(&file).replace(WORKSPACE, "/workspace"));
+    let stdout = r.stdout.replace(WORKSPACE, "/workspace");
+    let output = ToolOutput {
+        stdout: &stdout,
+        stderr: &r.stderr,
+        exit_code: r.exit_code,
+    };
+    let context = ParseContext {
+        cwd: &r.cwd,
+        files: None,
+        root: "/workspace",
+    };
+    match &report {
+        Some(text) => Adapter::Vitest.parse_report(Ok(text), &output, &context),
+        None => Adapter::Vitest.parse(&output, &context),
+    }
+}
+
+#[test]
+fn vitest_recordings() {
+    let failed = "vitest/test-failed";
+    let math = Some("packages/app/src/math.test.ts");
+    let assertion = "math subtracts: AssertionError: expected 2 to be 1 // Object.is equality";
+    let table = [
+        e("console-output", "clean", 0, Some(2)),
+        e("import-error", "findings", 1, Some(2)).first(
+            Some("packages/lib/src/broken.test.ts"),
+            None,
+            "vitest/file-failed",
+            "The test file failed: cannot load this module",
+        ),
+        e("no-test-files", "nothing", 0, Some(0)),
+        e("no-test-files-allowed", "nothing", 0, Some(0)),
+        e("no-test-matched-name", "nothing", 0, Some(2)),
+        e("one-failing", "findings", 1, Some(2)).first(math, Some(9), failed, assertion),
+        e("one-failing-in-package", "findings", 1, Some(1)).first(math, Some(9), failed, assertion),
+        e("one-failing-with-location", "findings", 1, Some(2)).first(
+            math,
+            Some(9),
+            failed,
+            assertion,
+        ),
+        e("output-file", "findings", 1, Some(1)).first(math, Some(9), failed, assertion),
+        e("passing-in-package", "clean", 0, Some(1)),
+        e("version", "clean", 0, None),
+    ];
+    for tool in [VITEST4, VITEST5] {
+        let listed: BTreeSet<String> = table.iter().map(|x| x.case.to_string()).collect();
+        assert_eq!(cases(tool), listed, "{tool}");
+        for x in &table {
+            assert_case(tool, x, &parse_vitest(tool, x.case));
+        }
+    }
+}
+
+#[test]
+fn vitest_5_stdout_alone_is_not_a_report() {
+    let r = recording(VITEST5, "one-failing-in-package");
+    assert!(r.stdout.contains("JSON report written to"), "{}", r.stdout);
+    let output = ToolOutput {
+        stdout: &r.stdout,
+        stderr: &r.stderr,
+        exit_code: r.exit_code,
+    };
+    let parsed = Adapter::Vitest.parse(&output, &ParseContext::default());
+    assert_eq!(
+        parsed.outcome,
+        Outcome::Findings,
+        "the exit code still blocks"
+    );
+    assert_eq!(parsed.findings[0].rule, "vitest/unrecognized-output");
+    let passed = recording(VITEST5, "passing-in-package");
+    let output = ToolOutput {
+        stdout: &passed.stdout,
+        stderr: &passed.stderr,
+        exit_code: passed.exit_code,
+    };
+    let Outcome::Crashed { reason } = Adapter::Vitest
+        .parse_report(
+            Err("it wrote no JSON report"),
+            &output,
+            &ParseContext::default(),
+        )
+        .outcome
+    else {
+        panic!()
+    };
+    assert!(reason.contains("no JSON report"), "{reason}");
 }
