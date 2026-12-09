@@ -23,10 +23,25 @@ risk:
     - "docs/rfc/RFC-8-a-regenerate-and-diff-check.md"
     - "docs/rfc/RFC-9-protected-by-default-specs-locks-and-test-infrastructure.md"
     - "docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md"
+    - "rust/Cargo.lock"
+    - "**/build.rs"
+    - ".cargo/**"
+    - "rust/.cargo/**"
+    - "Makefile"
+    - ".gitattributes"
+    - "rust/rust-toolchain.toml"
+    - "rust/deny.toml"
+    - "rust/crates/garita-core/tests/contract/VERSION"
   match:
     - { paths: ["docs/**", "**/*.md", ".changeset/**", "scripts/*-test.sh"], class: routine }
     - { paths: ["rust/**", "scripts/**", "Makefile"], class: standard }
-    - { paths: ["docs/rfc/**", "rust/crates/garita-io/src/hooks.rs", "rust/crates/garita-core/tests/contract/VERSION", "rust/crates/garita-core/tests/contract/SHA256SUMS", "rust/crates/garita-core/tests/contract/*.schema.json"], class: guarded }
+    - { paths: ["docs/rfc/**", "rust/crates/garita-core/tests/contract/VERSION", "rust/crates/garita-core/tests/contract/SHA256SUMS", "rust/crates/garita-core/tests/contract/*.schema.json"], class: guarded }
+    - paths:
+        - "rust/crates/garita-core/src/{verdict,report,risk,policy,judge,glob,native}.rs"
+        - "rust/crates/garita-core/src/config/parse.rs"
+        - "rust/crates/garita-io/src/engine/{select,scope,risk,policy,judge,judge_query,native,session,checks}.rs"
+        - "rust/crates/garita-io/src/hooks.rs"
+      class: guarded
 checks:
   contract-sums:
     builtin: regenerated
