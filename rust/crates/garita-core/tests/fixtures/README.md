@@ -36,10 +36,11 @@ version given:
 ```
 
 Each Vitest case that wrote its report to a file, as Vitest 5 does by default, also holds that file
-as `report.json`.
+as `report.json`. The script installs Vitest with `--ignore-scripts`, and keeps its temporary
+directory when the install fails.
 
-`record.sh` deletes every recording but the Vitest ones and rewrites them, and removes its build output and turbo caches when
-it ends. It sets `NO_COLOR` and unsets the variables that make oxlint change its default format when
+`record.sh` deletes every recording but the Vitest and cargo ones and rewrites them, and removes its
+build output and turbo caches when it ends. It sets `NO_COLOR` and unsets the variables that make oxlint change its default format when
 it detects an agent.
 
 ## Weakening diffs

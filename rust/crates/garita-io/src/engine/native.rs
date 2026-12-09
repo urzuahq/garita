@@ -383,6 +383,7 @@ pub fn plan<'a>(
         required,
         turbo: false,
         env: Vec::new(),
+        root: String::new(),
     })
 }
 

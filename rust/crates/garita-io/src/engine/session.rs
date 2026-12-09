@@ -151,10 +151,19 @@ impl<'a> Session<'a> {
     }
 
     fn run(mut self) -> Outcome {
+        let requires = requires_error(&self.loaded.config, &self.request.version);
+        if let Some(error) = requires
+            .is_none()
+            .then(|| self.remote_base_missing())
+            .flatten()
+        {
+            return self.finish(None, Ran::default(), Some(error));
+        }
         let judged = risk::judge(
             &self.root,
             self.request.base.as_deref(),
             self.request.trigger == Trigger::Commit,
+            scope::Fallback::at(self.request.trigger),
         );
         self.requires_none = judged.requires_none(&self.loaded.config);
         self.risk = judged.risk;
@@ -162,7 +171,7 @@ impl<'a> Session<'a> {
         self.base = judged.base;
         self.tip = judged.tip;
         self.touched = judged.touched;
-        if let Some(error) = requires_error(&self.loaded.config, &self.request.version) {
+        if let Some(error) = requires {
             return self.finish(None, Ran::default(), Some(RunError::config(error)));
         }
         let mut scope = match scope::resolve(&self.root, self.policy(), self.request) {
@@ -177,12 +186,14 @@ impl<'a> Session<'a> {
             Listing::default()
         });
         let checks = self.checks();
-        let picks = select::select(
+        let (picks, ignored) = select::select(
             &checks,
             self.request.trigger,
             &self.request.checks,
             &history,
+            &mut |stored| receipts::vouch(&self.root, stored),
         );
+        scope.findings.extend(ignored);
         if picks.is_empty() && self.request.checks.is_empty() {
             let message = format!(
                 "no check is configured for the `{}` trigger",
@@ -195,6 +206,19 @@ impl<'a> Session<'a> {
         let unknown = unknown_error(&picks);
         let ran = self.results(&picks, &scope);
         self.finish(Some(&scope), ran, unknown)
+    }
+
+    /// The error that stops a `ci` run given no `--base` whose checkout has no remote-tracking base.
+    fn remote_base_missing(&self) -> Option<RunError> {
+        if self.request.trigger != Trigger::Ci || self.request.base.is_some() {
+            return None;
+        }
+        match scope::remote_base_missing(&self.root) {
+            Ok(why) => why.map(RunError::environment),
+            Err(e) => Some(RunError::environment(format!(
+                "could not look for a base ref: {e}"
+            ))),
+        }
     }
 
     /// The config whose trigger settings the run uses: the target branch tip's when its policy
@@ -414,7 +438,7 @@ impl<'a> Session<'a> {
         }
         for ((plan, done), slot) in plans.iter().zip(executed).zip(plan_slots) {
             if let Some(entry) = slots.get_mut(slot) {
-                *entry = Some(judge::judge(&self.root, plan, done));
+                *entry = Some(judge::judge(plan, done));
             }
         }
         for (slot, job) in regenerates {

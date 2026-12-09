@@ -80,7 +80,7 @@ rec() {
 }
 
 mkdir -p "$out"
-find "$out" -mindepth 1 -maxdepth 1 ! -name 'vitest@*' -exec rm -rf {} +
+find "$out" -mindepth 1 -maxdepth 1 ! -name 'vitest@*' ! -name 'cargo@*' -exec rm -rf {} +
 clean_variants
 clean_turbo
 reset_build

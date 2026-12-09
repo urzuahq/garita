@@ -331,6 +331,7 @@ fn a_skipped_check_is_not_its_last_run_for_demotion() {
          gate:\n    run: {gate}\n    stage: static\n  sleepy:\n    run: {sleepy}\n    \
          stage: test\n    budget: {{ duration: 150ms }}\n    on: [commit, ci]\n"
     ));
+    repo.commit_all("base");
     let slow = repo.run();
     assert_eq!(check(&slow.report, "sleepy").status, CheckStatus::Warn);
     fs::write(&delay, "0").unwrap();

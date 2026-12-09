@@ -5,7 +5,8 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd -P)
 out=$here/recordings
 scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
+keep=0
+trap '[ "$keep" = 1 ] || rm -rf "$scratch"' EXIT
 scratch=$(cd "$scratch" && pwd -P)
 
 export NO_COLOR=1
@@ -60,7 +61,11 @@ record() {
   local version=$1 ws=$scratch/vitest-$1 variants=$scratch/variants-$1
   local dir=$out/vitest@$version
   sample "$ws" "$variants"
-  (cd "$ws" && npm install --silent --no-audit --no-fund "vitest@$version" >/dev/null) || exit 2
+  if ! (cd "$ws" && npm install --silent --ignore-scripts --no-audit --no-fund "vitest@$version" >/dev/null); then
+    keep=1
+    echo "npm install of vitest@$version failed; its workspace is kept in $ws" >&2
+    exit 2
+  fi
   local bin=$ws/node_modules/.bin/vitest
   rm -rf "$dir"
 

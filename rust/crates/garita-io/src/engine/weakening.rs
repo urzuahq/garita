@@ -13,6 +13,7 @@ use garita_core::weakening::{Change, Settings, Weakening, examine, unavailable};
 use super::builtin::{Found, Job, Stop};
 use super::finding::seconds;
 use super::risk;
+use super::scope;
 use crate::git;
 
 /// Every escalation's findings on the change, each run with its own settings and timeout.
@@ -142,14 +143,15 @@ fn weaken(
 /// its findings carried by the check. With no merge base to compare with it cannot run.
 pub(crate) fn check(job: &Job<'_>, settings: &Settings, deadline: Instant) -> Result<Found, Stop> {
     let staged = job.trigger == Trigger::Commit;
-    let merge_base = risk::change_base(job.root, job.base, staged)
-        .map_err(|no| {
-            Stop::environment(format!(
-                "there is no merge base to compare the tests with: {}",
-                no.why()
-            ))
-        })?
-        .merge_base;
+    let merge_base =
+        risk::change_base(job.root, job.base, staged, scope::Fallback::at(job.trigger))
+            .map_err(|no| {
+                Stop::environment(format!(
+                    "there is no merge base to compare the tests with: {}",
+                    no.why()
+                ))
+            })?
+            .merge_base;
     let root = job.root.to_path_buf();
     let tree = job.tree.clone();
     let owned = settings.clone();

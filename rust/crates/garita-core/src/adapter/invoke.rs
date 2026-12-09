@@ -14,19 +14,23 @@ fn insert(argv: &mut Vec<String>, flags: &[&str]) {
     }
 }
 
-/// The value of an option given as `--name=value` or `--name value` among `args`, up to any `--`.
-fn option_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+/// Every value of an option given as `--name=value` or `--name value` among `args`, up to any `--`.
+fn option_values<'a>(args: &'a [String], name: &str) -> Vec<&'a str> {
     let prefix = format!("{name}=");
+    let mut values = Vec::new();
     let mut args = args.iter().take_while(|a| *a != "--");
     while let Some(arg) = args.next() {
         if let Some(value) = arg.strip_prefix(&prefix) {
-            return Some(value);
-        }
-        if arg == name {
-            return Some(args.next().map_or("", String::as_str));
+            values.push(value);
+        } else if arg == name {
+            values.push(args.next().map_or("", String::as_str));
         }
     }
-    None
+    values
+}
+
+fn option_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    option_values(args, name).into_iter().next()
 }
 
 /// oxlint's output format, given as `--format` or `-f`.
@@ -34,22 +38,19 @@ fn format_of(args: &[String]) -> Option<&str> {
     option_value(args, "--format").or_else(|| option_value(args, "-f"))
 }
 
-/// Every value of Vitest's repeatable `--reporter`, up to any `--`.
-fn reporters(args: &[String]) -> Vec<&str> {
-    let mut found = Vec::new();
-    let mut args = args.iter().take_while(|a| *a != "--");
-    while let Some(arg) = args.next() {
-        if let Some(value) = arg.strip_prefix("--reporter=") {
-            found.push(value);
-        } else if arg == "--reporter" {
-            found.push(args.next().map_or("", String::as_str));
-        }
-    }
-    found
-}
-
 fn has_flag(argv: &[String], name: &str) -> bool {
     option_value(argv.get(1..).unwrap_or_default(), name).is_some()
+}
+
+/// Whether the `--message-format` values, which cargo combines, print diagnostics as JSON.
+/// `json-render-diagnostics` does not: cargo renders them as text on stderr instead.
+fn cargo_json(formats: &[&str]) -> bool {
+    let items: Vec<&str> = formats
+        .iter()
+        .flat_map(|f| f.split(','))
+        .map(str::trim)
+        .collect();
+    items.iter().all(|i| i.starts_with("json")) && !items.contains(&"json-render-diagnostics")
 }
 
 impl Adapter {
@@ -80,21 +81,67 @@ impl Adapter {
             Adapter::Tsc if !has_flag(argv, "--pretty") => {
                 insert(argv, &["--pretty", "false"]);
             }
-            Adapter::Vitest => {
-                let reporters = reporters(argv.get(1..).unwrap_or_default());
-                if reporters.is_empty() {
-                    insert(argv, &["--reporter=json"]);
-                } else if !reporters.contains(&"json") {
+            Adapter::Cargo => {
+                let formats = option_values(argv.get(1..).unwrap_or_default(), "--message-format");
+                if formats.is_empty() {
+                    insert(argv, &["--message-format=json"]);
+                } else if !cargo_json(&formats) {
                     return Err(format!(
-                        "the vitest parser reads `--reporter=json`, but the command passes `--reporter {}`",
-                        reporters.join(", ")
+                        "the cargo parser reads `--message-format=json`, but the command passes `--message-format {}`",
+                        formats.join(" --message-format ")
                     ));
                 }
             }
+            Adapter::Vitest => vitest_argv(argv)?,
             Adapter::Tsc | Adapter::Oxfmt | Adapter::ExitCode => {}
         }
         Ok(())
     }
+
+    /// Where a parser that reads its report from a file finds it: the file the command names,
+    /// else `own`, which is added to the command. `None` for a parser that reads stdout.
+    pub fn report_path(self, argv: &mut Vec<String>, own: &str) -> Option<String> {
+        match self {
+            Adapter::Vitest => {
+                if let Some(named) = vitest_output_file(argv.get(1..).unwrap_or_default()) {
+                    return Some(named.to_string());
+                }
+                insert(argv, &[&format!("{VITEST_OUTPUT}={own}")]);
+                Some(own.to_string())
+            }
+            _ => None,
+        }
+    }
+}
+
+const VITEST_OUTPUT: &str = "--outputFile.json";
+
+/// The json reporter's file, given as `--outputFile.json` or, for every reporter, `--outputFile`.
+fn vitest_output_file(args: &[String]) -> Option<&str> {
+    let last = |name| option_values(args, name).pop();
+    last(VITEST_OUTPUT).or_else(|| last("--outputFile"))
+}
+
+fn vitest_argv(argv: &mut Vec<String>) -> Result<(), String> {
+    let args = argv.get(1..).unwrap_or_default();
+    let reporters = option_values(args, "--reporter");
+    if reporters.iter().any(|r| r.is_empty()) {
+        return Err("the command passes `--reporter` without a value".to_string());
+    }
+    for name in [VITEST_OUTPUT, "--outputFile"] {
+        if option_values(args, name).iter().any(|p| p.is_empty()) {
+            return Err(format!("the command passes `{name}` without a path"));
+        }
+    }
+    if reporters.is_empty() {
+        insert(argv, &["--reporter=json"]);
+    } else if !reporters.contains(&"json") {
+        return Err(format!(
+            "the vitest parser reads `--reporter=json`, but the command passes `--reporter {}`",
+            reporters.join(" --reporter ")
+        ));
+    }
+    Ok(())
 }
 
 /// Appends `--summarize` and `--continue` to a turbo command when absent (RFC-2 §5).
@@ -187,6 +234,105 @@ mod tests {
     }
 
     #[test]
+    fn cargo_gets_json_messages_before_the_tools_own_arguments() {
+        assert_eq!(
+            completed(
+                Adapter::Cargo,
+                &["cargo", "clippy", "--workspace", "--", "-D", "warnings"],
+                false
+            ),
+            Ok(argv(&[
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--message-format=json",
+                "--",
+                "-D",
+                "warnings"
+            ]))
+        );
+        for words in [
+            &["cargo", "check", "--message-format=json"][..],
+            &["cargo", "test", "--message-format", "json-diagnostic-short"],
+            &[
+                "cargo",
+                "build",
+                "--message-format=json,json-diagnostic-rendered-ansi",
+            ],
+        ] {
+            assert_eq!(completed(Adapter::Cargo, words, false), Ok(argv(words)));
+        }
+        for format in ["short", "human", "json,json-render-diagnostics"] {
+            let words = ["cargo", "check", "--message-format", format];
+            let err = completed(Adapter::Cargo, &words, false).unwrap_err();
+            assert!(err.contains(format), "{err}");
+        }
+        for words in [
+            &[
+                "cargo",
+                "check",
+                "--message-format",
+                "json",
+                "--message-format",
+                "json-render-diagnostics",
+            ][..],
+            &[
+                "cargo",
+                "check",
+                "--message-format=json",
+                "--message-format=short",
+            ],
+            &[
+                "cargo",
+                "check",
+                "--message-format",
+                "json",
+                "--message-format=json,json-render-diagnostics",
+            ],
+        ] {
+            let err = completed(Adapter::Cargo, words, false).unwrap_err();
+            assert!(err.contains("--message-format"), "{err}");
+        }
+        assert_eq!(
+            completed(
+                Adapter::Cargo,
+                &[
+                    "cargo",
+                    "check",
+                    "--message-format=json",
+                    "--message-format=json-diagnostic-short"
+                ],
+                false
+            ),
+            Ok(argv(&[
+                "cargo",
+                "check",
+                "--message-format=json",
+                "--message-format=json-diagnostic-short"
+            ]))
+        );
+        assert_eq!(
+            completed(
+                Adapter::Cargo,
+                &["cargo", "test", "--", "--message-format", "short"],
+                false
+            ),
+            Ok(argv(&[
+                "cargo",
+                "test",
+                "--message-format=json",
+                "--",
+                "--message-format",
+                "short"
+            ]))
+        );
+        assert_eq!(
+            completed(Adapter::Cargo, &["turbo", "run", "clippy"], true),
+            Ok(argv(&["turbo", "run", "clippy"]))
+        );
+    }
+
+    #[test]
     fn vitest_gets_the_json_reporter_unless_it_has_it() {
         assert_eq!(
             completed(Adapter::Vitest, &["vitest", "run"], false),
@@ -206,6 +352,91 @@ mod tests {
             completed(Adapter::Vitest, &["turbo", "test"], true),
             Ok(argv(&["turbo", "test"]))
         );
+    }
+
+    #[test]
+    fn vitest_reporter_after_the_separator_is_not_vitests() {
+        assert_eq!(
+            completed(
+                Adapter::Vitest,
+                &["vitest", "run", "--", "--reporter=dot"],
+                false
+            ),
+            Ok(argv(&[
+                "vitest",
+                "run",
+                "--reporter=json",
+                "--",
+                "--reporter=dot"
+            ]))
+        );
+    }
+
+    #[test]
+    fn vitest_options_without_a_value_are_refused() {
+        for (words, said) in [
+            (&["vitest", "run", "--reporter"][..], "`--reporter`"),
+            (&["vitest", "run", "--reporter="], "`--reporter`"),
+            (
+                &["vitest", "run", "--outputFile.json="],
+                "`--outputFile.json`",
+            ),
+            (
+                &["vitest", "run", "--outputFile", "--", "a"],
+                "`--outputFile`",
+            ),
+        ] {
+            let err = completed(Adapter::Vitest, words, false).unwrap_err();
+            assert!(err.contains(said), "{words:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn vitest_report_path_is_the_commands_own_else_garitas() {
+        let mut a = argv(&["vitest", "run", "--reporter=json", "--", "x"]);
+        assert_eq!(
+            Adapter::Vitest.report_path(&mut a, "/tmp/g/0.json"),
+            Some("/tmp/g/0.json".to_string())
+        );
+        assert_eq!(
+            a,
+            argv(&[
+                "vitest",
+                "run",
+                "--reporter=json",
+                "--outputFile.json=/tmp/g/0.json",
+                "--",
+                "x"
+            ])
+        );
+        for (words, named) in [
+            (&["vitest", "run", "--outputFile=r.json"][..], "r.json"),
+            (&["vitest", "run", "--outputFile.json", "j.json"], "j.json"),
+            (
+                &[
+                    "vitest",
+                    "run",
+                    "--outputFile=all.json",
+                    "--outputFile.json=j.json",
+                ],
+                "j.json",
+            ),
+        ] {
+            let mut a = argv(words);
+            assert_eq!(
+                Adapter::Vitest.report_path(&mut a, "/tmp/own"),
+                Some(named.to_string())
+            );
+            assert_eq!(a, argv(words), "the command's own path is left as it is");
+        }
+        let mut a = argv(&["vitest", "run", "--", "--outputFile=x.json"]);
+        assert_eq!(
+            Adapter::Vitest.report_path(&mut a, "/tmp/own"),
+            Some("/tmp/own".to_string())
+        );
+        let mut a = argv(&["cargo", "test"]);
+        assert_eq!(Adapter::Cargo.report_path(&mut a, "/tmp/own"), None);
+        assert_eq!(a, argv(&["cargo", "test"]));
     }
 
     #[test]

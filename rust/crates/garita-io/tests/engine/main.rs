@@ -2,6 +2,7 @@ mod actors;
 mod base_checks;
 mod budgets;
 mod builtins;
+mod cargo;
 mod doctor;
 mod hooks;
 mod judge;

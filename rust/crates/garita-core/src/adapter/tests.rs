@@ -105,6 +105,7 @@ fn registry_names_every_adapter() {
     assert_eq!(Adapter::Oxlint.kind(), CheckKind::Lint);
     assert_eq!(Adapter::Oxfmt.kind(), CheckKind::Format);
     assert_eq!(Adapter::Tsc.kind(), CheckKind::Types);
+    assert_eq!(Adapter::Cargo.kind(), CheckKind::Lint);
     assert_eq!(Adapter::ExitCode.kind(), CheckKind::Other);
     let error = Adapter::from_parser_name("eslint").unwrap_err();
     assert_eq!(error.name, "eslint");
@@ -138,6 +139,7 @@ fn oxlint_rebases_and_fixes() {
     let context = ParseContext {
         cwd: "packages/app",
         files: None,
+        root: "",
     };
     let parsed = Adapter::Oxlint.parse(&output, &context);
     let finding = &parsed.findings[0];
@@ -174,6 +176,7 @@ fn every_parser_blocks_on_a_failed_exit_with_empty_output() {
         (Adapter::Oxlint, "oxlint"),
         (Adapter::Oxfmt, "oxfmt"),
         (Adapter::Tsc, "tsc"),
+        (Adapter::Cargo, "cargo"),
     ] {
         let parsed = run(adapter, "", "", Some(1));
         assert_unrecognized(&parsed, tool, 1);
@@ -246,6 +249,7 @@ fn oxlint_text_styles_give_severity_rule_and_place() {
     let context = ParseContext {
         cwd: "packages/app",
         files: None,
+        root: "",
     };
     let output = ToolOutput {
         stdout: graphical,
@@ -478,6 +482,7 @@ fn tsc_pretty_format_with_colours() {
     let context = ParseContext {
         cwd: "packages/app",
         files: None,
+        root: "",
     };
     let output = ToolOutput {
         stdout: PRETTY,
@@ -526,6 +531,7 @@ fn tsc_severity_words_and_examined() {
     let context = ParseContext {
         cwd: "",
         files: Some(4),
+        root: "",
     };
     let parsed = Adapter::Tsc.parse(&output, &context);
     assert_eq!(parsed.findings[0].severity, Severity::Warning);
@@ -534,6 +540,7 @@ fn tsc_severity_words_and_examined() {
     let none = ParseContext {
         cwd: "",
         files: Some(0),
+        root: "",
     };
     let empty = ToolOutput {
         stdout: "",
@@ -631,6 +638,7 @@ fn exit_code_notable_lines_are_capped() {
     let context = ParseContext {
         cwd: "",
         files: Some(0),
+        root: "",
     };
     let parsed = Adapter::ExitCode.parse(&output, &context);
     assert_eq!(parsed.examined.get(FILES), Some(&0));
@@ -748,4 +756,287 @@ fn every_parser_blocks_or_reports_nothing_on_any_nonzero_exit() {
             );
         }
     }
+}
+
+fn cargo_message(manifest: &str, level: &str, code: Option<&str>, file: &str) -> String {
+    let code = code.map_or("null".to_string(), |c| {
+        format!(r#"{{"code":"{c}","explanation":null}}"#)
+    });
+    let json = |text: &str| text.replace('\\', "\\\\");
+    let (manifest, file) = (json(manifest), json(file));
+    format!(
+        r#"{{"reason":"compiler-message","package_id":"path+file://{dir}#0.1.0","manifest_path":"{manifest}","message":{{"message":"m","level":"{level}","code":{code},"spans":[{{"file_name":"{file}","line_start":4,"column_start":2,"is_primary":true}}]}}}}"#,
+        dir = manifest.trim_end_matches("/Cargo.toml"),
+    )
+}
+
+fn cargo_at(stdout: &str, cwd: &str, root: &str, exit: i32) -> Parsed {
+    Adapter::Cargo.parse(
+        &ToolOutput {
+            stdout,
+            stderr: "",
+            exit_code: Some(exit),
+        },
+        &ParseContext {
+            cwd,
+            files: None,
+            root,
+        },
+    )
+}
+
+#[test]
+fn cargo_files_are_found_from_where_rustc_ran() {
+    let file = |manifest: &str, name: &str, cwd: &str, root: &str| {
+        let line = cargo_message(manifest, "warning", Some("unused_mut"), name);
+        let parsed = cargo_at(&line, cwd, root, 0);
+        parsed.findings[0].file.clone().unwrap()
+    };
+    let member = "/repo/rust/crates/app/Cargo.toml";
+    assert_eq!(
+        file(member, "crates/app/src/lib.rs", "rust/crates/app", "/repo"),
+        "rust/crates/app/src/lib.rs"
+    );
+    assert_eq!(
+        file(member, "crates/app/src/lib.rs", "rust", "/repo/"),
+        "rust/crates/app/src/lib.rs"
+    );
+    assert_eq!(
+        file("/repo/solo/Cargo.toml", "src/main.rs", "solo", "/repo"),
+        "solo/src/main.rs"
+    );
+    assert_eq!(
+        file(
+            member,
+            "/home/u/.cargo/registry/x/src/lib.rs",
+            "rust",
+            "/repo"
+        ),
+        "/home/u/.cargo/registry/x/src/lib.rs"
+    );
+    assert_eq!(
+        file(member, "crates/app/src/../../shared.rs", "rust", "/repo"),
+        "rust/crates/shared.rs"
+    );
+    assert_eq!(
+        file("/elsewhere/dep/Cargo.toml", "src/lib.rs", "rust", "/repo"),
+        "/elsewhere/dep/src/lib.rs"
+    );
+    assert_eq!(
+        file(
+            "C:\\repo\\app\\Cargo.toml",
+            "src\\lib.rs",
+            "app",
+            "C:\\repo"
+        ),
+        "app/src/lib.rs"
+    );
+    assert_eq!(
+        file(member, "crates/app/src/lib.rs", "rust", ""),
+        "rust/crates/app/src/lib.rs"
+    );
+}
+
+#[test]
+fn cargo_levels_and_codes() {
+    let one = |level: &str, code: Option<&str>| {
+        let line = cargo_message("/r/Cargo.toml", level, code, "src/lib.rs");
+        let parsed = cargo_at(&line, "", "/r", 0);
+        parsed
+            .findings
+            .first()
+            .map(|f| (f.severity, f.rule.clone()))
+    };
+    assert_eq!(
+        one("warning", Some("clippy::needless_return")),
+        Some((Severity::Warning, "clippy::needless_return".into()))
+    );
+    assert_eq!(
+        one("error", Some("E0308")),
+        Some((Severity::Error, "rustc/E0308".into()))
+    );
+    assert_eq!(
+        one("error: internal compiler error", None),
+        Some((Severity::Error, "rustc/unknown".into()))
+    );
+    assert_eq!(
+        one("note", Some("")),
+        Some((Severity::Info, "rustc/unknown".into()))
+    );
+    assert_eq!(one("failure-note", None), None);
+}
+
+#[test]
+fn cargo_reads_libtest_text_beside_json() {
+    let stdout = "\
+{\"reason\":\"compiler-artifact\",\"package_id\":\"path+file:///r#0.1.0\"}\r
+\r
+running 2 tests\r
+test a::b ... FAILED\r
+test src/lib.rs - f (line 3) ... FAILED\r
+\r
+failures:\r
+\r
+---- a::b stdout ----\r
+printed by the test\r
+thread 'a::b' panicked at 'old style', src/lib.rs:1:1\r
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\r
+---- src/lib.rs - f (line 3) stdout ----\r
+no panic here\r
+\r
+failures:\r
+    a::b\r
+\r
+test result: FAILED. 0 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s\r
+{\"reason\":\"build-finished\",\"success\":false}\r
+";
+    let parsed = cargo_at(stdout, "", "/r", 101);
+    let messages: Vec<_> = parsed.findings.iter().map(|f| f.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "test `a::b` failed: 'old style', src/lib.rs:1:1",
+            "test `src/lib.rs - f (line 3)` failed",
+        ]
+    );
+    assert_eq!(parsed.examined.get(TESTS), Some(&2));
+    assert_eq!(parsed.examined.get(PACKAGES), Some(&1));
+}
+
+#[test]
+fn cargo_without_json_is_a_crash_and_a_failure_without_findings_blocks() {
+    assert!(crashed(&cargo_at("Finished\n", "", "/r", 0)));
+    let finished = r#"{"reason":"build-finished","success":false}"#;
+    let parsed = cargo_at(finished, "", "/r", 101);
+    assert_unrecognized(&parsed, "cargo", 101);
+    let warned = cargo_message("/r/Cargo.toml", "warning", Some("dead_code"), "src/lib.rs");
+    let parsed = cargo_at(&warned, "", "/r", 101);
+    assert_eq!(
+        parsed.findings.last().map(|f| f.rule.as_str()),
+        Some("cargo/failed")
+    );
+}
+
+fn cargo_messages(stdout: &str) -> Vec<String> {
+    let parsed = cargo_at(stdout, "", "/r", 101);
+    parsed.findings.into_iter().map(|f| f.message).collect()
+}
+
+#[test]
+fn cargo_quiet_test_output_keeps_the_failed_names_and_details() {
+    let stdout = "\
+running 3 tests\n\
+.F.\n\
+failures:\n\
+\n\
+---- b stdout ----\n\
+thread 'b' panicked at src/lib.rs:2:5:\n\
+bad\n\
+\n\
+failures:\n\
+\x20\x20\x20\x20b\n\
+\x20\x20\x20\x20c\n\
+\n\
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+    assert_eq!(
+        cargo_messages(stdout),
+        ["test `b` failed: bad", "test `c` failed"]
+    );
+    let parsed = cargo_at(stdout, "", "/r", 101);
+    assert_eq!(parsed.examined.get(TESTS), Some(&3));
+}
+
+#[test]
+fn cargo_counts_failures_a_result_line_reports_but_the_output_did_not_name() {
+    let stdout = "\
+test a ... FAILED\n\
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out\n\
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    let messages = cargo_messages(stdout);
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert_eq!(messages[0], "test `a` failed");
+    assert!(
+        messages[1].starts_with("2 more failed test(s)"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[2].starts_with("1 more failed test(s)"),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn cargo_status_lines_count_inside_a_section_a_test_printed() {
+    let stdout = "\
+running 3 tests\n\
+---- fake stdout ----\n\
+test y ... FAILED\n\
+test z ... FAILED\n\
+failures:\n\
+\x20\x20\x20\x20y\n\
+\x20\x20\x20\x20z\n\
+\n\
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    let messages = cargo_messages(stdout);
+    for name in ["y", "z"] {
+        assert!(
+            messages.contains(&format!("test `{name}` failed")),
+            "{messages:?}"
+        );
+    }
+    assert_eq!(messages.len(), 3, "{messages:?}");
+}
+
+#[test]
+fn cargo_a_fake_result_line_in_a_tests_output_changes_nothing() {
+    let stdout = "\
+running 1 test\n\
+test a ... FAILED\n\
+\n\
+failures:\n\
+\n\
+---- a stdout ----\n\
+test result: ok. 999 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n\
+thread 'a' panicked at src/lib.rs:1:1:\n\
+boom\n\
+\n\
+failures:\n\
+\x20\x20\x20\x20a\n\
+\n\
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    assert_eq!(cargo_messages(stdout), ["test `a` failed: boom"]);
+    let parsed = cargo_at(stdout, "", "/r", 101);
+    assert_eq!(parsed.examined.get(TESTS), Some(&1));
+}
+
+#[test]
+fn cargo_a_fake_diagnostic_from_a_test_adds_a_finding_and_hides_nothing() {
+    let fake = cargo_message("/r/Cargo.toml", "warning", Some("dead_code"), "src/lib.rs");
+    let stdout = format!(
+        "\
+test a ... FAILED\n\
+\n\
+failures:\n\
+\n\
+---- a stdout ----\n\
+{fake}\n\
+thread 'a' panicked at src/lib.rs:1:1:\n\
+boom\n\
+\n\
+failures:\n\
+\x20\x20\x20\x20a\n\
+\n\
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n"
+    );
+    let parsed = cargo_at(&stdout, "", "/r", 101);
+    let rules: Vec<_> = parsed.findings.iter().map(|f| f.rule.as_str()).collect();
+    assert_eq!(rules, ["rustc/dead_code", "cargo/test-failed"]);
+    assert_eq!(parsed.findings[1].message, "test `a` failed: boom");
+}
+
+#[test]
+fn cargo_finds_packages_from_older_package_ids() {
+    let stdout = r#"{"reason":"compiler-artifact","package_id":"app 0.1.0 (path+file:///r/app)"}"#;
+    let parsed = cargo_at(stdout, "", "/r", 0);
+    assert_eq!(parsed.examined.get(PACKAGES), Some(&1));
 }
