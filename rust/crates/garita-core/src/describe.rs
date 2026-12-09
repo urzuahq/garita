@@ -192,7 +192,7 @@ fn policy_args() -> Vec<Arg> {
         option(
             "--base",
             ArgType::String,
-            "The fetched target ref, such as origin/main, or its commit; the policy is read from .garita/config.yaml there alone. With --path, in place of the stdin document, whose base is a commit.",
+            "The fetched target ref, a ref under refs/remotes/ such as origin/main, or its full commit id; HEAD, a local branch and other revisions are a usage error. The policy is read from .garita/config.yaml there alone. With --path, in place of the stdin document, whose base is a commit.",
         ),
         flag(
             "--offline",

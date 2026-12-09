@@ -133,7 +133,6 @@ fn rfc_13_amends_a_native_tool_declares_its_input_and_configuration_in_describe(
     assert_eq!(d.config, [".urzua/config.yaml"]);
     let check = d.gate().unwrap();
     assert!(check.takes(STDIN_PATH));
-    assert!(check.takes(CONFIG_OPTION));
     assert!(!check.takes("paths"), "a positional is not an option");
     let older = read_describe(DESCRIBE).unwrap();
     assert!(older.config.is_empty());
@@ -193,7 +192,7 @@ fn actors_are_not_forwarded_on_paths_or_default_runs_or_to_a_command_without_the
     );
     let session = read_describe(SESSION_DESCRIBE).unwrap();
     assert!(
-        !stdin_argv("urzua", session.gate().unwrap(), None, "a.md")
+        !stdin_argv("urzua", session.gate().unwrap(), "a.md")
             .iter()
             .any(|a| a.starts_with(ACTORS_OPTION))
     );
@@ -204,17 +203,12 @@ fn rfc_13_s2_proposed_content_is_passed_as_one_stdin_path() {
     let d = read_describe(SESSION_DESCRIBE).unwrap();
     let check = d.gate().unwrap();
     assert_eq!(
-        stdin_argv("urzua", check, None, "docs/a.md"),
+        stdin_argv("urzua", check, "docs/a.md"),
         ["urzua", "check", "--stdin-path=docs/a.md"]
     );
     assert_eq!(
-        stdin_argv("urzua", check, Some("/w/.urzua/config.yaml"), "-b.md"),
-        [
-            "urzua",
-            "check",
-            "--config=/w/.urzua/config.yaml",
-            "--stdin-path=-b.md"
-        ]
+        stdin_argv("urzua", check, "-b.md"),
+        ["urzua", "check", "--stdin-path=-b.md"]
     );
 }
 

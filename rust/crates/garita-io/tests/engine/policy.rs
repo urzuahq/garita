@@ -250,7 +250,8 @@ fn base_a_fetched_ref_name_is_read_and_answered_by_its_commit() {
     let f = Fixture::new(POLICY);
     let main = f.main();
     f.git(&["update-ref", "refs/remotes/origin/main", &main]);
-    for base in ["origin/main", "main", &main[..12]] {
+    f.git(&["update-ref", "refs/remotes/upstream/release/1.0", &main]);
+    for base in ["origin/main", "upstream/release/1.0", &main] {
         let request = PolicyRequest {
             base: base.to_string(),
             ..f.request(&["src/a.rs", "docs/a.md"])
@@ -269,26 +270,63 @@ fn base_a_fetched_ref_name_is_read_and_answered_by_its_commit() {
 }
 
 #[test]
-fn base_a_ref_name_that_names_no_commit_is_not_run_for_the_environment() {
+fn base_head_a_local_branch_or_any_other_revision_is_a_usage_error() {
     let f = Fixture::new(POLICY);
-    for base in ["origin/main", "zz", "main^{tree}"] {
+    let main = f.main();
+    f.git(&["update-ref", "refs/remotes/origin/main", &main]);
+    f.git(&["branch", "team/x", "main"]);
+    for base in [
+        "",
+        "HEAD",
+        "main",
+        "feature",
+        "team/x",
+        &main[..12],
+        "main^{tree}",
+        "origin/main~1",
+        "origin/main^",
+        "origin/main@{1}",
+        "origin/main:docs",
+        "origin/../main",
+        "origin/main/",
+        "-c/x",
+        "origin/-x",
+        "refs/remotes/origin/main",
+    ] {
         let request = PolicyRequest {
             base: base.to_string(),
             ..f.request(&["docs/a.md"])
         };
+        usage_error(&engine::policy(&request));
+    }
+}
+
+#[test]
+fn base_a_fetched_ref_that_names_no_commit_is_not_run_with_the_fetch_that_brings_it() {
+    let f = Fixture::new(POLICY);
+    for (base, fetch) in [
+        ("origin/main", ["git", "fetch", "origin", "main"]),
+        (
+            "upstream/release/1.0",
+            ["git", "fetch", "upstream", "release/1.0"],
+        ),
+    ] {
+        let request = PolicyRequest {
+            base: base.to_string(),
+            ..f.request(&["docs/a.md", ".git/config"])
+        };
         let report = engine::policy(&request);
         assert_eq!(report.status, RunStatus::NotRun, "{base}");
         assert_eq!(report.error_kinds, Some(vec![ErrorKind::Environment]));
-        assert!(report.policy.is_none());
+        assert!(
+            report.policy.is_none(),
+            "no path is answered, not even row 2"
+        );
+        assert_eq!(
+            report.next_action_argv.as_deref(),
+            Some(&fetch.map(String::from)[..])
+        );
     }
-    let request = PolicyRequest {
-        base: String::new(),
-        ..f.request(&["docs/a.md"])
-    };
-    assert_eq!(
-        engine::policy(&request).error_kinds,
-        Some(vec![ErrorKind::Usage])
-    );
 }
 
 fn finding<'a>(report: &'a Report, rule: &str) -> Option<&'a garita_core::report::Finding> {
@@ -364,6 +402,15 @@ fn offline_the_last_fetch_is_read_with_an_info_finding() {
     assert_eq!(stale.severity, Severity::Info);
     assert!(stale.message.contains(&f.main()), "{}", stale.message);
     assert!(finding(&engine::policy(&f.request(&["src/a.rs"])), "policy-stale").is_none());
+    let request = PolicyRequest {
+        base: "0".repeat(40),
+        offline: true,
+        ..f.request(&["src/a.rs"])
+    };
+    let report = engine::policy(&request);
+    let stale = finding(&report, "policy-stale").expect("a policy-stale finding");
+    assert!(!stale.message.contains("is read at"), "{}", stale.message);
+    assert!(finding(&report, "policy-not-read").is_some());
 }
 
 #[test]
@@ -386,6 +433,23 @@ fn work_tree_a_link_to_the_top_is_the_top_and_a_subdirectory_is_a_usage_error() 
         Some(vec![ErrorKind::Usage]),
         "{report:?}"
     );
+}
+
+#[test]
+fn work_tree_that_is_no_directory_is_a_usage_error_from_the_flag_or_the_document() {
+    let f = Fixture::new(POLICY);
+    let missing = f.base.join("missing");
+    let file = f.root().join("docs/a.md");
+    for dir in [missing, file] {
+        let request = PolicyRequest {
+            work_tree: Some(dir.clone()),
+            ..f.request(&["docs/a.md"])
+        };
+        usage_error(&engine::policy(&request));
+        let rest = format!(r#","work_tree":"{}""#, dir.display());
+        let doc = f.document_with("null", r#"[{"path":"docs/a.md"}]"#, &rest);
+        usage_error(&from_stdin(&doc, FlagInputs::default()));
+    }
 }
 
 #[test]
@@ -500,6 +564,50 @@ checks: [
     );
     assert!(finding(&report, "policy-unreadable").is_some());
     assert!(finding(&report, "policy-not-read").is_none());
+}
+
+type Shape<'a> = (&'a str, &'a dyn Fn(&Fixture));
+
+#[test]
+fn row_3_a_config_entry_of_another_kind_at_the_target_ref_refuses_every_path() {
+    let shapes: [Shape; 4] = [
+        ("a symlink", &|f| {
+            f.write("policy.yaml", POLICY);
+            fs::create_dir(f.root().join(".garita")).unwrap();
+            std::os::unix::fs::symlink("../policy.yaml", f.root().join(".garita/config.yaml"))
+                .unwrap();
+            f.commit("a symlink");
+        }),
+        ("a directory", &|f| {
+            f.write(".garita/config.yaml/x", POLICY);
+            f.commit("a directory");
+        }),
+        ("a file at .garita", &|f| {
+            f.write("../.garita", POLICY);
+            fs::rename(f.base.join(".garita"), f.root().join(".garita")).unwrap();
+            f.commit("a file at .garita");
+        }),
+        ("a submodule at .garita", &|f| {
+            let entry = format!("160000,{},.garita", f.main());
+            f.git(&["update-index", "--add", "--cacheinfo", &entry]);
+            f.git(&["commit", "-q", "-m", "a submodule at .garita"]);
+        }),
+    ];
+    for (shape, make) in shapes {
+        let f = Fixture::new(POLICY);
+        f.git(&["switch", "-q", "main"]);
+        f.git(&["rm", "-q", "-r", ".garita"]);
+        make(&f);
+        f.git(&["switch", "-q", "feature"]);
+        let report = engine::policy(&f.request(&["docs/a.md"]));
+        assert_eq!(
+            decided(&answers(&report)),
+            [("docs/a.md", UNREADABLE.0, UNREADABLE.1)],
+            "{shape}"
+        );
+        assert!(finding(&report, "policy-unreadable").is_some(), "{shape}");
+        assert!(finding(&report, "policy-not-read").is_none(), "{shape}");
+    }
 }
 
 #[test]

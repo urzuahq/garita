@@ -214,11 +214,25 @@ pub struct Read {
     pub findings: Vec<Finding>,
     pub suppressed: BTreeMap<Severity, u64>,
     pub examined: u64,
+    /// Why the findings read are not the whole answer, though the run did not refuse: a finding
+    /// garita does not know, or paths left unexamined, at exit 0.
+    pub warning: Option<Failed>,
+}
+
+impl Read {
+    /// Keeps the first warning `failed` gives, or answers it when it refuses.
+    fn warn(&mut self, failed: Failed) -> Result<(), Failed> {
+        if failed.refuses() {
+            return Err(failed);
+        }
+        self.warning.get_or_insert(failed);
+        Ok(())
+    }
 }
 
 /// A run that gave no verdict garita can use, at the severity it is reported at: `warning` when
-/// the check could not run, which decides nothing, and `error` when the tool exited non-zero,
-/// which is a verdict garita cannot read and so refuses.
+/// the check could not run, which decides nothing, and `error` when the tool exited non-zero or
+/// said it blocks, which is a verdict garita cannot read and so refuses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failed {
     pub failure: Failure,
@@ -288,52 +302,38 @@ pub fn read_run(check: &SessionCheck, given: u64, raw: Raw) -> RunRead {
             severity: Severity::Error,
         });
     }
-    read_report(check, given, code, &stdout).map_err(|(failure, message)| Failed {
-        failure,
-        message,
-        severity: if code == 0 {
-            Severity::Warning
-        } else {
-            Severity::Error
-        },
-    })
+    read_report(check, given, code, &stdout)
 }
 
-/// Reads the gate report a native tool printed and exited `code` (0 or 1) with.
-fn read_report(
-    check: &SessionCheck,
-    given: u64,
-    code: i32,
-    stdout: &str,
-) -> Result<Read, (Failure, String)> {
+/// Reads the gate report a native tool printed and exited `code` (0 or 1) with. A failure is at
+/// `error` when the tool exited non-zero or the report says it blocks, and at `warning` otherwise.
+fn read_report(check: &SessionCheck, given: u64, code: i32, stdout: &str) -> RunRead {
     let label = &check.name;
-    let fail = |failure: Failure, message: String| Err((failure, message));
+    let parsed = serde_json::from_str::<Value>(stdout.trim());
+    let says_blocks =
+        matches!(&parsed, Ok(Value::Object(r)) if r.get("blocking") == Some(&Value::Bool(true)));
+    let severity = if code != 0 || says_blocks {
+        Severity::Error
+    } else {
+        Severity::Warning
+    };
+    let failed = |failure: Failure, message: String| Failed {
+        failure,
+        message,
+        severity,
+    };
+    let fail = |failure: Failure, message: String| Err(failed(failure, message));
     let unreadable = |why: &str| {
-        Err((
+        fail(
             Failure::Unreadable,
             format!("{label} printed no report garita can read: {why}"),
-        ))
+        )
     };
-    let Ok(Value::Object(report)) = serde_json::from_str::<Value>(stdout.trim()) else {
+    let Ok(Value::Object(report)) = parsed else {
         return unreadable("stdout is not one JSON object");
     };
-    if let Some(version) = report.get("schema_version") {
-        if version.as_u64() != Some(1) {
-            return fail(
-                Failure::Unknown,
-                format!("{label} printed schema_version {version}; garita reads 1"),
-            );
-        }
-    }
-    if let Some(contract) = report.get("tool").and_then(|t| t.get("contract_version")) {
-        let ours = crate::describe::CONTRACT_VERSION.split('.').next();
-        let theirs = contract.as_str().and_then(|v| v.split('.').next());
-        if theirs != ours {
-            return fail(
-                Failure::Unknown,
-                format!("{label} speaks contract {contract}, whose major garita does not speak"),
-            );
-        }
+    if let Some(why) = unspoken(label, &report) {
+        return fail(Failure::Unknown, why);
     }
     let Some(status) = report
         .get("status")
@@ -373,10 +373,9 @@ fn read_report(
         let finding = match tool_finding(check, value) {
             Ok(f) => f,
             Err(Failure::Unknown) => {
-                return fail(
-                    Failure::Unknown,
-                    format!("{label} printed a finding garita does not know: {value}"),
-                );
+                let why = format!("{label} printed a finding garita does not know: {value}");
+                read.warn(failed(Failure::Unknown, why))?;
+                continue;
             }
             Err(_) => {
                 return unreadable("a finding is not an object with rule, severity and message");
@@ -396,14 +395,33 @@ fn read_report(
         return unreadable("it blocks and reported no error");
     }
     if total < given {
-        return fail(
-            Failure::Quiet,
-            format!(
-                "{label} examined {total} of the {given} path(s) it was given, and nothing is quiet in session"
-            ),
+        let why = format!(
+            "{label} examined {total} of the {given} path(s) it was given, and nothing is quiet in session"
         );
+        read.warn(failed(Failure::Quiet, why))?;
     }
     Ok(read)
+}
+
+/// Why garita cannot read a report of this schema or contract version, if it cannot.
+fn unspoken(label: &str, report: &serde_json::Map<String, Value>) -> Option<String> {
+    if let Some(version) = report.get("schema_version") {
+        if version.as_u64() != Some(1) {
+            return Some(format!(
+                "{label} printed schema_version {version}; garita reads 1"
+            ));
+        }
+    }
+    if let Some(contract) = report.get("tool").and_then(|t| t.get("contract_version")) {
+        let ours = crate::describe::CONTRACT_VERSION.split('.').next();
+        let theirs = contract.as_str().and_then(|v| v.split('.').next());
+        if theirs != ours {
+            return Some(format!(
+                "{label} speaks contract {contract}, whose major garita does not speak"
+            ));
+        }
+    }
+    None
 }
 
 fn tool_finding(check: &SessionCheck, value: &Value) -> Result<Finding, Failure> {
@@ -484,8 +502,8 @@ fn garita(rule: &str) -> String {
 }
 
 /// The causes one run gives `path`: a failure that refuses, each decider finding and each finding
-/// at `error`. A finding with no file, or a file outside `asked`, counts against every path. A
-/// check that could not run gives none (RFC-13 §5).
+/// at `error`, whether or not the run also carries a warning. A finding with no file, or a file
+/// outside `asked`, counts against every path. A check that could not run gives none (RFC-13 §5).
 pub fn causes_of(check: &SessionCheck, path: &str, read: &RunRead, asked: &[&str]) -> Vec<Cause> {
     match read {
         Err(failed) if failed.refuses() => vec![cause(
@@ -681,15 +699,20 @@ pub fn entry(
         .flat_map(|r| &r.findings)
         .collect();
     let failed = || reads.iter().filter_map(|r| r.as_ref().err());
-    entry.status = if failed().any(Failed::refuses) {
-        CheckStatus::Fail
-    } else if failed().next().is_some() {
-        CheckStatus::NotRun
-    } else if findings
-        .iter()
-        .any(|f| f.severity == Severity::Error || is_decider(f))
+    let warned = || {
+        reads
+            .iter()
+            .filter_map(|r| r.as_ref().ok())
+            .any(|r| r.warning.is_some())
+    };
+    entry.status = if failed().any(Failed::refuses)
+        || findings
+            .iter()
+            .any(|f| f.severity == Severity::Error || is_decider(f))
     {
         CheckStatus::Fail
+    } else if failed().next().is_some() || warned() {
+        CheckStatus::NotRun
     } else if findings.iter().any(|f| f.severity == Severity::Warning) {
         CheckStatus::Warn
     } else {

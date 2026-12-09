@@ -642,7 +642,21 @@ fn a_query_document_with_only_base_and_paths_runs_in_the_work_tree_it_is_asked_f
 fn policy_reads_a_fetched_ref_name_and_offline_says_the_policy_is_stale() {
     let t = Temp::new();
     risk_repo(&t, RISK_POLICY);
-    let args = ["policy", "--base", "main", "--offline", "--path", "a.txt"];
+    git(
+        &t.repo(),
+        &["update-ref", "refs/remotes/origin/main", "main"],
+    );
+    let local = ["policy", "--base", "main", "--path", "a.txt"];
+    let report = report_of(&garita(&t.repo(), &local));
+    assert_eq!(report.error_kinds, Some(vec![ErrorKind::Usage]));
+    let args = [
+        "policy",
+        "--base",
+        "origin/main",
+        "--offline",
+        "--path",
+        "a.txt",
+    ];
     let out = garita(&t.repo(), &args);
     let report = report_of(&out);
     assert_eq!(out.status.code(), Some(0), "{report:?}");

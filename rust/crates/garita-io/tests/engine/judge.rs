@@ -535,6 +535,34 @@ fn rfc_13_s2_nothing_is_quiet_in_session_and_quiet_is_a_warning() {
     assert_eq!(rules(&report), [RECORD]);
 }
 
+#[test]
+fn rfc_13_s5_a_quiet_or_unknown_run_at_exit_0_still_refuses_on_the_errors_it_reported() {
+    let f = Fixture::new(CONFIG);
+    let error = r#"{"rule":"e","severity":"error","file":"docs/adr/ADR-1.md","message":"m"}"#;
+    let unknown = r#"{"rule":"r","severity":"fatal","message":"m"}"#;
+    for (findings, examined, rule) in [
+        (error.to_string(), 0, "check-quiet"),
+        (format!("{unknown},{error}"), 1, "check-unknown"),
+    ] {
+        let stdout =
+            clean(examined).replace("\"findings\":[]", &format!("\"findings\":[{findings}]"));
+        let report = f.judge(
+            &[("docs/adr/ADR-1.md", b"x")],
+            once(Raw::Exited { code: 0, stdout }),
+        );
+        assert_eq!(
+            rules(&report),
+            [RECORD, ("urzua/e", Some("docs/adr/ADR-1.md"))],
+            "{rule}"
+        );
+        assert_eq!(
+            about_runs(&report),
+            [(rule, Some("docs/adr/ADR-1.md"), Severity::Warning)]
+        );
+        assert_eq!(report.checks[0].status, CheckStatus::Fail, "{rule}");
+    }
+}
+
 const RECORD: (&str, Option<&str>) = ("garita/record-in-session", Some("docs/adr/ADR-1.md"));
 
 fn once(raw: Raw) -> Arc<Stub> {

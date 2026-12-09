@@ -69,7 +69,7 @@ impl SessionRunner for NativeRunner {
         if left.is_zero() {
             return Raw::TimedOut;
         }
-        let argv = native::stdin_argv(&program, gate, None, &job.path);
+        let argv = native::stdin_argv(&program, gate, &job.path);
         let mut invocation = Invocation::new(argv, &job.work_tree, left, Path::new(NULL_DEVICE));
         invocation.root = Some(job.work_tree.clone());
         invocation.stdin = Some(Arc::clone(&job.content));

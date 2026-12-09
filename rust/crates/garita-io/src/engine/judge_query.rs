@@ -205,25 +205,27 @@ fn answer(
             for (check, given, reads, took) in ran {
                 for (path, read) in &reads {
                     causes.extend(judge::causes_of(check, path, read, &asked));
-                    match read {
+                    let failed = match read {
                         Ok(read) => {
                             for f in &read.findings {
                                 if !findings.contains(f) {
                                     findings.push(f.clone());
                                 }
                             }
+                            read.warning.as_ref()
                         }
-                        Err(failed) => {
-                            let mut f = finding(
-                                &check.name,
-                                failed.severity,
-                                failed.failure.rule(),
-                                failed.message.clone(),
-                            );
-                            f.file = Some(path.clone());
-                            if !findings.contains(&f) {
-                                findings.push(f);
-                            }
+                        Err(failed) => Some(failed),
+                    };
+                    if let Some(failed) = failed {
+                        let mut f = finding(
+                            &check.name,
+                            failed.severity,
+                            failed.failure.rule(),
+                            failed.message.clone(),
+                        );
+                        f.file = Some(path.clone());
+                        if !findings.contains(&f) {
+                            findings.push(f);
                         }
                     }
                 }

@@ -30,7 +30,19 @@ fn report(findings: &str, examined: u64) -> String {
 }
 
 fn failed(raw: Raw) -> Failed {
-    read_run(&urzua("[\"docs/**\"]"), 1, raw).unwrap_err()
+    reported(&read_run(&urzua("[\"docs/**\"]"), 1, raw))
+}
+
+/// The failure a run gave, or the warning it carried with the findings it read.
+fn reported(read: &RunRead) -> Failed {
+    match read {
+        Err(failed) => failed.clone(),
+        Ok(read) => read.warning.clone().expect("a failure or a warning"),
+    }
+}
+
+fn clean(read: &RunRead) -> bool {
+    read.as_ref().is_ok_and(|r| r.warning.is_none())
 }
 
 fn failure(raw: Raw) -> Failure {
@@ -53,7 +65,7 @@ fn rfc_13_s5_a_check_that_cannot_run_is_a_warning_and_gives_no_cause() {
         exited(0, &report("", 1).replace("\"pass\"", "\"not-run\"")),
     ] {
         let read = read_run(&check, 1, raw.clone());
-        let failed = read.as_ref().unwrap_err();
+        let failed = reported(&read);
         assert_eq!(failed.severity, Severity::Warning, "{raw:?}");
         assert!(!failed.refuses(), "{raw:?}");
         assert!(causes_of(&check, "docs/a.md", &read, &["docs/a.md"]).is_empty());
@@ -157,16 +169,14 @@ fn rfc_13_s2_nothing_is_quiet_in_session() {
     assert_eq!(failure(exited(0, &report("", 0))), Failure::Quiet);
     let check = urzua("[\"docs/**\"]");
     assert_eq!(
-        read_run(&check, 2, exited(0, &report("", 1)))
-            .unwrap_err()
-            .failure,
+        reported(&read_run(&check, 2, exited(0, &report("", 1)))).failure,
         Failure::Quiet
     );
-    assert!(read_run(&check, 2, exited(0, &report("", 2))).is_ok());
+    assert!(clean(&read_run(&check, 2, exited(0, &report("", 2)))));
     let units = report("", 0).replace(r#"{"records":0}"#, r#"{"records":0,"links":3}"#);
     assert_eq!(failure(exited(0, &units)), Failure::Quiet);
     let paths = report("", 0).replace(r#"{"records":0}"#, r#"{"paths":1,"records":0}"#);
-    assert!(read_run(&check, 1, exited(0, &paths)).is_ok());
+    assert!(clean(&read_run(&check, 1, exited(0, &paths))));
 }
 
 #[test]
@@ -188,12 +198,17 @@ fn rfc_7_s5_the_status_word_is_the_tools_and_blocking_decides() {
     let error = r#"{"rule":"e","severity":"error","file":"docs/a.md","message":"m"}"#;
     assert!(blocking(1, error).is_ok());
     assert_eq!(blocking(1, "").unwrap_err().failure, Failure::Unreadable);
-    assert_eq!(blocking(0, "").unwrap_err().failure, Failure::Unreadable);
-    assert_eq!(
-        blocking(0, error).unwrap_err().failure,
-        Failure::Unreadable,
-        "it blocks and exits 0"
-    );
+    for findings in ["", error] {
+        let failed = blocking(0, findings).unwrap_err();
+        assert_eq!(
+            (failed.failure, failed.severity),
+            (Failure::Unreadable, Severity::Error),
+            "it blocks and exits 0, so RFC-13 §5 refuses it: {findings:?}"
+        );
+        let read = blocking(0, findings);
+        let causes = causes_of(&check, "docs/a.md", &read, &["docs/a.md"]);
+        assert_eq!(causes.len(), 1, "{findings:?}");
+    }
     assert_eq!(
         failure(exited(1, &report(error, 1))),
         Failure::Unreadable,
@@ -202,6 +217,43 @@ fn rfc_7_s5_the_status_word_is_the_tools_and_blocking_decides() {
     assert_eq!(failure(exited(0, &with(""))), Failure::Unreadable);
     let unsaid = report("", 1).replace("\"blocking\":false,", "");
     assert_eq!(failure(exited(0, &unsaid)), Failure::Unreadable);
+}
+
+#[test]
+fn rfc_13_s5_a_quiet_or_unknown_run_at_exit_0_keeps_the_findings_it_read() {
+    let check = urzua("[\"docs/**\"]");
+    let error = r#"{"rule":"e","severity":"error","file":"docs/a.md","message":"m"}"#;
+    let decider =
+        r#"{"rule":"diff.decider-required","severity":"info","file":"docs/a.md","message":"d"}"#;
+    let unknown = r#"{"rule":"r","severity":"fatal","file":"docs/a.md","message":"m"}"#;
+    for (text, expected) in [
+        (report(&format!("{error},{decider}"), 0), Failure::Quiet),
+        (
+            report(&format!("{error},{unknown},{decider}"), 1),
+            Failure::Unknown,
+        ),
+        (
+            report(&format!("{unknown},{error},{decider}"), 1),
+            Failure::Unknown,
+        ),
+    ] {
+        let read = read_run(&check, 1, exited(0, &text));
+        let warning = reported(&read);
+        assert_eq!(
+            (warning.failure, warning.severity),
+            (expected, Severity::Warning)
+        );
+        let rules: Vec<String> = causes_of(&check, "docs/a.md", &read, &["docs/a.md"])
+            .into_iter()
+            .map(|c| c.rule)
+            .collect();
+        assert_eq!(rules, ["urzua/e", "urzua/diff.decider-required"], "{text}");
+        let entry = entry(&check, &["docs/a.md".into()], &[read], Duration::ZERO);
+        assert_eq!(entry.status, CheckStatus::Fail);
+    }
+    let read = read_run(&check, 1, exited(0, &report("", 0)));
+    let entry = entry(&check, &["docs/a.md".into()], &[read], Duration::ZERO);
+    assert_eq!(entry.status, CheckStatus::NotRun);
 }
 
 #[test]
@@ -262,9 +314,7 @@ fn rfc_13_s2_urzua_examining_nothing_is_quiet_even_without_globs() {
     let c = config("  records:\n    native: urzua\n");
     let check = session_checks(&c).remove(0);
     assert_eq!(
-        read_run(&check, 1, exited(0, &report("", 0)))
-            .unwrap_err()
-            .failure,
+        reported(&read_run(&check, 1, exited(0, &report("", 0)))).failure,
         Failure::Quiet
     );
 }

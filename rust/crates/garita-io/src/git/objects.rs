@@ -30,17 +30,15 @@ impl Objects {
         }
     }
 
-    /// The commit `rev` names; `None` when it names none here.
+    /// The commit `rev` names; `None` when it names none here. `rev` must not start with `-`,
+    /// since `--end-of-options` would need git 2.30.
     pub fn commit(&self, rev: &str, deadline: Instant) -> Result<Option<ObjectId>, GitError> {
+        if rev.starts_with('-') {
+            return Err(unexpected("rev-parse", format!("{rev} starts with -")));
+        }
         let spec = format!("{rev}^{{commit}}");
         let mut cmd = command(&self.root);
-        cmd.args([
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            "--end-of-options",
-            &spec,
-        ]);
+        cmd.args(["rev-parse", "--verify", "--quiet", &spec]);
         let out = run_until_codes(cmd, deadline, &[0, 1])?;
         if super::trimmed(&out).is_empty() {
             return Ok(None);
@@ -49,7 +47,7 @@ impl Objects {
     }
 
     /// The text of the file at `path` in `commit`; `None` when there is none. Any entry there
-    /// but a file, or a missing object, is an error.
+    /// but a file is [`GitError::WrongKind`], and a missing object is another error.
     pub fn file(
         &self,
         commit: &ObjectId,
@@ -71,7 +69,7 @@ impl Objects {
         match self.walk(commit, path, deadline)? {
             None => Ok(None),
             Some(Entry::File(oid)) => Ok(Some(self.object(&oid, "blob", deadline)?)),
-            Some(_) => Err(unexpected("cat-file", format!("{path} is not a file"))),
+            Some(_) => Err(GitError::WrongKind(format!("{path} is not a file"))),
         }
     }
 
@@ -85,8 +83,8 @@ impl Objects {
         Ok(self.walk(commit, path, deadline)? == Some(Entry::Gitlink))
     }
 
-    /// The entry at `path` in `commit`; `None` when a segment is missing, an error when one is
-    /// not a tree.
+    /// The entry at `path` in `commit`; `None` when a segment is missing, and
+    /// [`GitError::WrongKind`] when one before the last is not a tree.
     fn walk(
         &self,
         commit: &ObjectId,
@@ -105,7 +103,7 @@ impl Objects {
                 Some(found) if i + 1 == segments.len() => return Ok(Some(found)),
                 Some(_) => {
                     let at = segments[..=i].join("/");
-                    return Err(unexpected("cat-file", format!("{at} is not a tree")));
+                    return Err(GitError::WrongKind(format!("{at} is not a directory")));
                 }
             }
         }

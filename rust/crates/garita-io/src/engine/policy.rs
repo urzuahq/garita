@@ -190,6 +190,12 @@ fn outside_a_work_tree(dir: &Path) -> Box<Report> {
 /// The top of the work tree the request names, or the one holding the current directory.
 fn work_tree(request: &PolicyRequest, deadline: Instant) -> Result<PathBuf, Box<Report>> {
     let dir = match &request.work_tree {
+        Some(dir) if !fs::metadata(dir).is_ok_and(|m| m.is_dir()) => {
+            return Err(not_run(RunError::usage(format!(
+                "--work-tree is the top of a work tree, and {} is no directory",
+                dir.display()
+            ))));
+        }
         Some(dir) => dir.clone(),
         None => std::env::current_dir()
             .map_err(|e| not_run(RunError::environment(format!("no current directory: {e}"))))?,
@@ -281,14 +287,17 @@ impl Read {
             )),
         }
         if offline {
-            findings.push(run_finding(
-                Severity::Info,
-                "policy-stale",
-                format!(
+            let message = match self.state {
+                State::NotRead(_) => format!(
+                    "the target ref could not be fetched, and its commit as last fetched, {}, could not be read either",
+                    self.tip.as_str()
+                ),
+                _ => format!(
                     "the target ref could not be fetched, so the policy is read at {}, as last fetched",
                     self.tip.as_str()
                 ),
-            ));
+            };
+            findings.push(run_finding(Severity::Info, "policy-stale", message));
         }
         findings
     }
@@ -329,38 +338,107 @@ impl Read {
     }
 }
 
-/// Reads `.garita/config.yaml` at `base` alone. Running out of time and a ref name that names no
-/// commit end the query; a commit garita cannot read leaves the policy not read.
+/// What `--base` names: a full commit id, or a ref under `refs/remotes/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Base {
+    Commit(ObjectId),
+    Fetched(String),
+}
+
+/// `--base` as RFC-12 §1 takes it, or a usage error. A name passes only in the shape of a
+/// remote-tracking ref, so no revision syntax reaches git and none starts with `-`.
+fn parse_base(base: &str) -> Result<Base, Box<Report>> {
+    if let Ok(id) = base.parse::<ObjectId>() {
+        return Ok(Base::Commit(id));
+    }
+    let segments: Vec<&str> = base.split('/').collect();
+    let named = segments.len() >= 2
+        && segments.iter().all(|s| {
+            !s.is_empty() && !s.starts_with(['.', '-']) && !s.ends_with(".lock") && *s != "@"
+        })
+        && !base.ends_with('.')
+        && !base.contains("..")
+        && !base.contains("@{")
+        && !base
+            .chars()
+            .any(|c| c.is_ascii_control() || " ~^:?*[\\".contains(c));
+    if named {
+        return Ok(Base::Fetched(base.to_string()));
+    }
+    Err(not_run(RunError::usage(format!(
+        "--base is a full commit id or a fetched ref under refs/remotes/, such as origin/main, and {base} is neither"
+    ))))
+}
+
+/// The not-run answer for a fetched ref that names no commit, with the fetch that brings it.
+fn not_fetched(name: &str) -> Box<Report> {
+    let mut report = Report::not_run(
+        RunContext::default(),
+        RunError::environment(format!(
+            "--base {name} names no commit in this repository, so the policy cannot be read and no path is answered; fetch the target branch and ask again"
+        )),
+    );
+    if let Some((remote, branch)) = name.split_once('/') {
+        report.set_next(NextAction::run(
+            vec!["git".into(), "fetch".into(), remote.into(), branch.into()],
+            format!("this fetches {name}; ask again once it names a commit"),
+        ));
+    }
+    Box::new(report)
+}
+
+/// Reads `.garita/config.yaml` at `base` alone. Running out of time, a `--base` of the wrong
+/// shape and a fetched ref that names no commit end the query; an entry of another kind than a
+/// file there is a broken policy; a commit garita cannot read leaves the policy not read.
 fn read_policy(root: &Path, base: &str, deadline: Instant) -> Result<Read, Box<Report>> {
+    let base = parse_base(base)?;
     let objects = Objects::new(root);
-    let found = match objects.commit(base, deadline) {
-        Err(GitError::TimedOut(_)) => return Err(not_run(timed_out())),
-        other => other,
-    };
-    let tip = match (base.parse::<ObjectId>(), found) {
-        (_, Ok(Some(commit))) => commit,
-        (Ok(id), Ok(None)) => {
-            let why = format!("{} is no commit in this repository", id.as_str());
-            return Ok(not_read(id, why, objects));
+    let tip = match base {
+        Base::Commit(id) => match objects.commit(id.as_str(), deadline) {
+            Ok(Some(commit)) => commit,
+            Err(GitError::TimedOut(_)) => return Err(not_run(timed_out())),
+            Ok(None) => {
+                let why = format!("{} is no commit in this repository", id.as_str());
+                return Ok(not_read(id, why, objects));
+            }
+            Err(e) => return Ok(not_read(id, e.to_string(), objects)),
+        },
+        Base::Fetched(name) => {
+            let found = |rev: &str| match objects.commit(rev, deadline) {
+                Ok(found) => Ok(found),
+                Err(GitError::TimedOut(_)) => Err(not_run(timed_out())),
+                Err(e) => Err(not_run(RunError::environment(e.to_string()))),
+            };
+            match found(&format!("refs/remotes/{name}"))? {
+                Some(commit) => commit,
+                None if found(&name)?.is_some() => {
+                    return Err(not_run(RunError::usage(format!(
+                        "--base {name} is not a fetched ref under refs/remotes/; give the target branch as its remote-tracking ref, such as origin/main, or a full commit id"
+                    ))));
+                }
+                None => return Err(not_fetched(&name)),
+            }
         }
-        (Ok(id), Err(e)) => return Ok(not_read(id, e.to_string(), objects)),
-        (Err(_), Ok(None)) => {
-            return Err(not_run(RunError::environment(format!(
-                "--base {base} names no commit in this repository; fetch the target branch and ask again"
-            ))));
-        }
-        (Err(_), Err(e)) => return Err(not_run(RunError::environment(e.to_string()))),
     };
+    let at = &tip.as_str()[..12.min(tip.as_str().len())];
     let text = match objects.file(&tip, config_file::PATH, deadline) {
         Ok(text) => text,
         Err(GitError::TimedOut(_)) => return Err(not_run(timed_out())),
+        Err(GitError::WrongKind(why)) => {
+            let why = format!("{} at {at} is not a config: {why}", config_file::PATH);
+            return Ok(Read {
+                tip,
+                state: State::Broken(why),
+                config: None,
+                objects,
+            });
+        }
         Err(e) => return Ok(not_read(tip, e.to_string(), objects)),
     };
     let (state, config) = match text.map(|t| Config::parse(&t)) {
         None => (State::Read, None),
         Some(Ok(config)) => (State::Read, Some(config)),
         Some(Err(e)) => {
-            let at = &tip.as_str()[..12.min(tip.as_str().len())];
             let why = format!("{} at {at} is not a valid config: {e}", config_file::PATH);
             (State::Broken(why), None)
         }

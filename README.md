@@ -67,7 +67,7 @@ and macOS on Apple Silicon.
   checks that run alongside the base's and rewrite it, so in CI write it where the run's checks
   cannot, or judge the decider verdict in a job the change cannot influence.
 - `garita policy` answers, per path, whether an agent may write there in session (`allow`) or not
-  (`refuse`), from the policy at the fetched target ref (`--base origin/main`, or its commit);
+  (`refuse`), from the policy at the fetched target ref (`--base origin/main`, or its full commit id);
   nothing in the working tree or on HEAD changes its answer. With `--offline` it reads the ref
   as last fetched and says so. A policy it cannot read allows with a warning; a broken one
   refuses. It reads agent-cli-kit RFC-7's query document on stdin, or the same question as

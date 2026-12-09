@@ -46,6 +46,10 @@ pub enum GitError {
     },
     #[error("`git {args}` printed something unexpected: {output}")]
     Unexpected { args: String, output: String },
+    /// A path at a commit holds an entry of another kind than the one asked for: a symlink,
+    /// directory or submodule where a file was asked for, or a non-tree where a directory was.
+    #[error("{0}")]
+    WrongKind(String),
     #[error("`git {0}` ran past its deadline and was killed")]
     TimedOut(String),
     #[error("{0}")]
