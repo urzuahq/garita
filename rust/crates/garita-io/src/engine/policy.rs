@@ -366,7 +366,7 @@ fn parse_base(base: &str) -> Result<Base, Box<Report>> {
         return Ok(Base::Fetched(base.to_string()));
     }
     Err(not_run(RunError::usage(format!(
-        "--base is a full commit id or a fetched ref under refs/remotes/, such as origin/main, and {base} is neither"
+        "--base is a full commit id or a fetched remote-tracking branch without the refs/remotes/ prefix, such as origin/main, and {base} is neither"
     ))))
 }
 
