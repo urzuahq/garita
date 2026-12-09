@@ -100,9 +100,12 @@ is a repository of its own, asked in with its own `--work-tree`.
 **Where the policy comes from: the fetched target ref.** The harness fetches the target branch
 from the repository's remote (`git fetch origin <target>`) when the session first queries the
 repository, and may fetch again later. The target is the branch the forge names for the session's
-pull request, else the base RFC-1 §2 picks. `--base` names the fetched ref, such as `origin/main`,
-or its commit. Nothing is pinned: each query reads the ref as it stands, so a target that moved is
-seen after the next fetch.
+pull request, else the base RFC-1 §2 picks. `--base` names the fetched ref by its remote-tracking
+name without the `refs/remotes/` prefix, such as `origin/main`, or gives its full commit id; HEAD, a
+local branch, a full ref name and other revisions are a `usage` error. Without `--path`, the request
+is the agent-cli-kit document on stdin, whose `base` is a commit, so the harness resolves the ref
+before asking. `--work-tree` defaults to the work tree holding the current directory. Nothing is
+pinned: each query reads the ref as it stands, so a target that moved is seen after the next fetch.
 
 - **Offline.** When the fetch fails, the harness passes `--offline` with the ref as last fetched.
   garita answers from it and adds an `info` finding, `policy-stale`, naming the commit it read.
@@ -122,10 +125,14 @@ is detection working as RFC-1's threat model expects.
 - **It is broken:** the file does not parse, fails its schema or holds an unknown key. That is
   garita's own configuration, which RFC-1 §1 fails closed on, so the class is unreadable and every
   path is `refuse` (row 3).
-- **It cannot be read:** no fetched ref, a missing object, or git failing. That is infrastructure,
-  which RFC-1 §1 fails open on. `class` is `null`, `source` is `not-read`, rows 1, 2 and 4 still
-  apply, and otherwise the path is `allow` (row 7), with a `warning` finding, `policy-not-read`,
-  saying why.
+- **It cannot be read:** a missing object, or git failing. That is infrastructure, which RFC-1 §1
+  fails open on. `class` is `null`, `source` is `not-read`, rows 1, 2 and 4 still apply, and
+  otherwise the path is `allow` (row 7), with a `warning` finding, `policy-not-read`, saying why. A
+  full commit id the repository does not hold is answered this way.
+- **The ref is not fetched:** a `--base` name with no ref under `refs/remotes/` answers `not-run`
+  with `error.kind` `environment` and a `next_action` to `git fetch <remote> <branch>`. The harness
+  allows with a warning, as for any `environment` not-run (below), and rows 1, 2 and 4 are not
+  applied until it fetches.
 
 **The output,** one JSON object, as every garita command prints (RFC-1 §5):
 
