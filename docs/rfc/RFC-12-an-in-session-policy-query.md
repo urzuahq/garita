@@ -6,6 +6,14 @@ Author: beauwilliams
 ---
 # 12 — An in-session policy query
 
+> Amended 2026-12-09, in answer to "garita RFC-12/13: treat the session gate as steering, not a
+> boundary?": "a" (decision 1977): the session gate is steering. The policy is read from the
+> fetched target ref; the pins and the race-window checks are dropped; offline, the last fetch is
+> used with an `info` finding; when garita cannot answer, the write is allowed with a warning; and
+> a Bash write to a path that is not `allow` is reported with a `next_action` and never ends the
+> session. RFC-1's threat model (decision 1974) puts the one boundary at the forge's required
+> review on protected paths. See Decided so far. This record stays a Draft.
+
 ## Summary
 
 garita owns which paths need a person, in CI and in the agent's session (the maintainer's ruling
@@ -22,13 +30,15 @@ garita's policy, so the two can disagree. This RFC proposes:
 3. **Matching that folds Unicode case and normalises to NFC,** everywhere, so `.Agent/x`, which
    lands on `.agent/x` on a case-folding filesystem, is judged as `.agent/x`. This amends RFC-3
    and RFC-10, so it is the maintainer's.
-4. **Canonical paths and links,** resolved by the harness and checked by garita.
+4. **Canonical paths,** resolved by the harness and checked by garita.
 5. **A migration** from urzua's path list to garita's policy, with the stricter of the two winning
    until parity is shown.
 
-Where this record puts a requirement on the agent harness, garita checks what it can and answers
-`refuse` when the check fails; a client that cannot meet a requirement garita cannot check treats
-the write as `refuse`. "The harness" below is the agent harness.
+**The session gate is steering, not a boundary.** It is advice an honest agent follows: before a
+write, it tells the agent what the write will need, so the agent does not do work that CI or a
+reviewer turns back. The one boundary is the forge's required review on protected paths (RFC-1 §1,
+"Threat model"; RFC-11 §3). Hooks and CI steer and detect, as this gate does. "The harness" below
+is the agent harness.
 
 A follow-up record, "Judging a proposed edit", extends this query to content and adapters.
 
@@ -74,7 +84,7 @@ case-insensitively. On macOS and Windows a write to `.Agent/settings.json` lands
 ### 1. The query
 
 ```
-garita policy --git-dir <dir> --work-tree <dir> --root-id <dev>:<ino> --base <oid> --path <p>...
+garita policy --work-tree <dir> --base <ref> [--offline] --path <p>...
 ```
 
 A command of its own, not a flag on `risk`: `risk` judges a change and gives one class with
@@ -82,61 +92,40 @@ A command of its own, not a flag on `risk`: `risk` judges a change and gives one
 Keeping them apart leaves `risk`'s report and its consumers unchanged. It reads git objects and
 `lstat`s the paths asked, writes nothing, and `describe` declares it safe.
 
-**What the harness pins.** Per repository, at the first query the session makes in it, the harness
-records what the session cannot change afterwards, and passes it on every later query there. A
-session can touch several repositories, so these are not pinned at session start. Before that first
-query, Bash may already have acted on the repository, moving its root, its `.git` or its refs;
-that window is an accepted risk (open question 7).
+**Which repository.** `--work-tree` is the work tree that holds the paths asked, the innermost when
+work trees nest, and garita finds its git dir as git does. A `.git` file or directory found below
+it, where the target records no submodule, makes every path under it `refuse` (row 2). A submodule
+is a repository of its own, asked in with its own `--work-tree`.
 
-**Which repository a path is in.** A path inside a pinned work tree is judged in that repository,
-the innermost pinned one when they nest. A `.git` file or directory found under a pinned work tree
-never starts a new pin: every path under it is `refuse` (row 2), unless the tip records a submodule
-there, which the harness pins as a repository of its own and asks in.
+**Where the policy comes from: the fetched target ref.** The harness fetches the target branch
+from the repository's remote (`git fetch origin <target>`) when the session first queries the
+repository, and may fetch again later. The target is the branch the forge names for the session's
+pull request, else the base RFC-1 §2 picks. `--base` names the fetched ref, such as `origin/main`,
+or its commit. Nothing is pinned: each query reads the ref as it stands, so a target that moved is
+seen after the next fetch.
 
-- `--git-dir` and `--work-tree`, resolved once. A linked worktree's `.git` is a file naming the git
-  dir; pinned, a rewritten `.git` cannot point garita at another repository's policy.
-- `--root-id`, the work tree root's `(st_dev, st_ino)`. garita refuses every path when the root's
-  `lstat` differs or any ancestor of the root is a symbolic link, so a root that Bash moved or
-  replaced is never judged in place of the one the harness pinned.
-- `--base`, the target branch's tip as a full commit id. The remote's URL and the target branch
-  come from the forge or from the harness's own configuration, read at session start, never from
-  the repository. The harness runs `git ls-remote <url> refs/heads/<target>` and fetches the tip
-  with that URL, outside the repository, with `GIT_CONFIG_NOSYSTEM=1` and
-  `GIT_CONFIG_GLOBAL=/dev/null`, so neither `git remote set-url` nor an `insteadOf` rewrite reaches
-  it. A ref name is refused: the session can push its own branch, retarget `origin/HEAD` with
-  `git remote set-head`, or change an upstream with `git branch -u`. With no URL or target for the
-  repository, or a tip that cannot be read or fetched, offline included, every write to the
-  repository is `refuse`, documentation too (open question 8).
-- Its own hook configuration, read once at session start. Later edits to it are ignored for the
-  session.
+- **Offline.** When the fetch fails, the harness passes `--offline` with the ref as last fetched.
+  garita answers from it and adds an `info` finding, `policy-stale`, naming the commit it read.
 
-**How garita reads.** Through a private git dir of its own, built as `git/isolated.rs` builds one,
-with the repository's object directory as its only alternate, so the repository's config,
-`info/grafts` and `shallow` are never read. It runs git with `GIT_NO_REPLACE_OBJECTS=1`,
-`GIT_NO_LAZY_FETCH=1` and `-c core.commitGraph=false`, and with the variables `isolated.rs` clears
-removed. A git older than 2.45, which ignores `GIT_NO_LAZY_FETCH`, makes every path `refuse`. A
-missing object is unreadable, never fetched. The session can write to the object store, and git
-does not check a blob's or a subtree's hash on read, so garita reads the commit, each tree on the
-way to `.garita/config.yaml` and the blob itself one at a time, hashes each with the repository's
-object format, and treats any mismatch or unexpected type or mode as unreadable. `git merge-base`
-walks parents it does not hash either, so the merge base it returns counts only once garita reaches
-it from `--base` through commits whose hashes it checked; otherwise the policy is unreadable.
+**Which policy.** `.garita/config.yaml` at the fetched target ref, read with `git cat-file`. The
+working tree, the index and HEAD are never read, so an edit to `.garita/config.yaml` changes no
+answer until it is on the target. CI differs: it judges a change by the stricter of the policy at
+the merge base and at the tip (RFC-3 §3, as amended in PR #92). A policy loosened on the target
+since the branch began can therefore allow a write in session that CI then sends to a person. That
+is detection working as RFC-1's threat model expects.
 
-**Which policy.** The one RFC-3 §3 judges a change by, as amended in PR #92 (merged): the `risk`
-sections at the merge base of HEAD with `--base` and at `--base` itself, combined per field, with
-the same rules for a mismatch. The merge base is an ancestor of the pinned tip, so the session can
-choose an older policy but never one outside the target's history, and the tip's half of the
-combination covers that. The working tree, the index and HEAD's own configuration are never read, so editing or
-committing `.garita/config.yaml` changes nothing a query sees until the edit is on the target.
-
-- **Only the merge base declares `risk:`:** its policy applies (#92).
-- **Only the tip declares it, or either side is unreadable:** the class is unreadable (#92).
-- **Neither declares it:** no policy. `class` is `null`, `source` is `no-policy`, and `mode`
-  follows the table below, so only its refusal rows apply. Adopting garita therefore needs a
-  person in session: writing `.garita/config.yaml` matches a built-in protected pattern (row 4),
-  though CI, with no policy yet, would need none.
-- **No merge base:** the class is unreadable, as RFC-3 §3 as amended in #92 makes it, so every path
-  is `refuse` (row 3). The alternative, the tip's policy alone, is open question 5.
+- **The target declares `risk:`:** its policy applies.
+- **It declares none:** no policy. `class` is `null`, `source` is `no-policy`, and `mode` follows
+  the table below, so only its refusal rows apply. Adopting garita therefore needs a person in
+  session: writing `.garita/config.yaml` matches a built-in protected pattern (row 4), though CI,
+  with no policy yet, would need none.
+- **It is broken:** the file does not parse, fails its schema or holds an unknown key. That is
+  garita's own configuration, which RFC-1 §1 fails closed on, so the class is unreadable and every
+  path is `refuse` (row 3).
+- **It cannot be read:** no fetched ref, a missing object, or git failing. That is infrastructure,
+  which RFC-1 §1 fails open on. `class` is `null`, `source` is `not-read`, rows 1, 2 and 4 still
+  apply, and otherwise the path is `allow` (row 7), with a `warning` finding, `policy-not-read`,
+  saying why.
 
 **The output,** one JSON object, as every garita command prints (RFC-1 §5):
 
@@ -145,7 +134,7 @@ committing `.garita/config.yaml` changes nothing a query sees until the edit is 
   "schema_version": 1,
   "status": "pass",
   "policy": {
-    "tip": "<commit>", "merge_base": "<commit>",
+    "tip": "<commit>",
     "paths": [
       { "path": ".agent/settings.json", "class": "guarded", "source": "matched",
         "needs_person": true, "mode": "refuse", "reason": "needs-person",
@@ -158,28 +147,27 @@ committing `.garita/config.yaml` changes nothing a query sees until the edit is 
 }
 ```
 
-With no merge base, `merge_base` is `null` and every path is `refuse` (open question 5).
-
 - `class`, `source`, `needs_person` and `matched_by` mean what they mean in RFC-3 §6, for one
-  path. `source` is `base-unreadable` when the class is unreadable, with `class` `null`. `folded`
-  is `true` when the entry came from the folded match (§3).
+  path. `source` is `base-unreadable` when the policy is broken and `not-read` when it could not be
+  read, with `class` `null` in both. `folded` is `true` when the entry came from the folded match
+  (§3).
 - **`reason`** names the row of the table below that decided `mode`: `not-canonical`, `git-dir`,
-  `unreadable`, `built-in-protected`, `needs-person`, `ask` or `no-person-needed`. A consumer
-  acts on `mode` alone: `needs_person: false` beside `mode: refuse` is a refusal.
+  `unreadable`, `built-in-protected`, `needs-person`, `ask`, `not-read` or `no-person-needed`. A
+  consumer acts on `mode` alone: `needs_person: false` beside `mode: refuse` is a refusal.
 - **`mode`** is what the harness does before the write. The first row that applies decides:
 
 | # | The path | `mode` |
 |---|---|---|
-| 1 | Not canonical (§4): absolute, an empty, `.` or `..` segment, a `\` or NUL, a symbolic link in any existing component, a file with more links than the paths asked for it, or a root whose identity differs from `--root-id` | `refuse` |
+| 1 | Not canonical (§4): absolute, an empty, `.` or `..` segment, a `\` or NUL, or a symbolic link in any existing component | `refuse` |
 | 2 | A segment that names the git dir (below), or a path under a `.git` found below the root that is no submodule at the tip | `refuse` |
-| 3 | The class is unreadable | `refuse` |
+| 3 | The policy at the target is broken | `refuse` |
 | 4 | It matches a built-in protected pattern (RFC-3 §3), whatever `session` says, while open question 1 stands | `refuse` |
 | 5 | `needs_person` is `true`, and `session` is `refuse` or omitted | `refuse` |
 | 6 | `needs_person` is `true`, and `session` is `ask` | `ask` |
-| 7 | `needs_person` is `false`, or there is no policy | `allow` |
+| 7 | `needs_person` is `false`, there is no policy, or the policy could not be read | `allow` |
 
-  `needs_person` and `session` are combined across the two policies and the two matches (§3):
-  `needs_person` if any says so, `refuse` if any says so. `enforce: false` does not change `mode`,
+  `needs_person` and `session` are combined across the two matches (§3): `needs_person` if either
+  says so, `refuse` if either says so. `enforce: false` does not change `mode`,
   as it does not change `garita/needs-person` (RFC-11, §6).
 - **The git dir, row 2.** A segment names it when, after removing the code points HFS+ ignores,
   NFC, case folding, cutting at the first `:` (an NTFS stream), and stripping trailing dots and
@@ -188,33 +176,34 @@ With no merge base, `merge_base` is `null` and every path is `refuse` (open ques
   `GIT~1/x` and `sub/.git/x` are all refused. git tracks nothing there, and a hook written there
   runs code.
 - **The gate covers write tools only.** It judges Write, Edit, MultiEdit, NotebookEdit and the
-  `mcp__` tools before they write; a MultiEdit is one query with a `--path` per file. It is not a
-  boundary against Bash, which writes before anything judges it. CI is the boundary for tracked
-  paths only: it never sees the git dir or untracked files.
+  `mcp__` tools before they write; a MultiEdit is one query with a `--path` per file. Bash writes
+  before anything judges it, so a Bash write is reported after it lands (below).
 - **Bash writes.** The harness learns which paths a Bash command wrote by comparing, before and
   after the command, the work tree with ignored files, the git dir's `config`, `hooks/` and
-  `info/`, and its own configuration. That misses a write undone before the command ends, a write
-  by a process the command left running, and anything outside what it compares. The harness stops
-  the session when a written path matches a built-in protected pattern (folded, §3), has a segment
-  naming the git dir, or is its own configuration, whatever row decides its `mode`. On any other
-  path whose `mode` is not `allow` it reports the write and goes on, since Bash routinely writes
-  such files (a lockfile, a changelog); that is an accepted risk, for the maintainer to confirm
-  (open question 6).
-- **Anything else is `refuse`.** A `status` other than `pass`, a missing or malformed flag, a path
-  missing from `paths`, a `mode` the client does not know, or no answer within its ceiling, is
-  `refuse` for every path asked. The harness's `on_unjudged: deny` already does this; the record
-  states it so that a second client does the same.
+  `info/`, and its own configuration. It misses a write undone before the command ends, a write by
+  a process the command left running, and anything outside what it compares; that is detection,
+  not a boundary. For each written path whose `mode` is not `allow`, protected paths and the git
+  dir included, the harness reports the write to the agent with a `next_action`: undo the write, or
+  keep it and leave it to the review the path needs. The session goes on.
+- **When garita cannot answer.** RFC-1 §1 splits this, and the session follows it. A `not-run`
+  for infrastructure (the 10 s ceiling, a git that fails) or no answer within the client's ceiling
+  is infrastructure: the harness allows the write and shows the agent a warning. No garita on the
+  machine, or a `not-run` for a malformed request, is a broken install or client, which RFC-1 §1
+  fails closed on: `refuse`. So is an answer the client cannot read, a path missing from `paths` or
+  a `mode` it does not know. The harness's `on_unjudged: deny` changes to allow with a warning for
+  the infrastructure cases; the record states it so that a second client does the same.
 
-**Latency.** The query reads two configuration blobs with one `git cat-file --batch` and one
-`git merge-base`, `lstat`s each path's components, and matches in memory. The budget is 100 ms for
-up to 100 paths on a local repository, measured in a benchmark. garita stops at 10 s and answers
-`not-run`, well inside the harness's 120 s ceiling.
+**Latency.** The query reads one configuration blob with one `git cat-file`, `lstat`s each
+path's components, and matches in memory. The budget is 100 ms for up to 100 paths on a local
+repository, measured in a benchmark. garita stops at 10 s and answers
+`not-run`, which the harness reads as allow with a warning (below), well inside its 120 s
+ceiling.
 
 **The contract.** The query's shape is garita's extended contract (RFC-1 §5) until a second tool
 answers the same question. Then it is proposed to agent-cli-kit as a profile: a per-path answer
-with `path`, `mode` (`allow`, `ask`, `refuse`), `needs_person` and an opaque `matched_by`, the
-pinned inputs, and the rule that anything unknown is `refuse`. The kit owns that profile; garita
-implements it. agent-cli-kit's contracts RFC, being drafted, is where that profile is proposed.
+with `path`, `mode` (`allow`, `ask`, `refuse`), `needs_person` and an opaque `matched_by`; the
+rule that no answer for infrastructure is allow with a warning; and the rule that a word the
+client does not know is `refuse`. The kit owns that profile; garita implements it. agent-cli-kit's contracts RFC, being drafted, is where that profile is proposed.
 
 ### 2. `ask` gates the session only
 
@@ -225,13 +214,12 @@ implements it. agent-cli-kit's contracts RFC, being drafted, is where that profi
   enabled (Phase 3).
 - **What the harness binds.** The answer is bound to the repo-relative path and the sha256 of the
   full file the write leaves, optionally with its git blob id; for an edit, that is the file after
-  the edit. The harness verifies the bytes written equal the bytes hashed (§4). A different
-  content, path or answer from `garita policy` needs a new answer. There is no tree id in a
-  session.
+  the edit. A different content, path or answer from `garita policy` needs a new answer. There is
+  no tree id in a session.
 - **What it never does.** It never counts as a forge approval and never fills a review seat
   (decision 643, RFC-11 §8). garita neither reads nor records it.
-- **CI is unchanged.** The change still needs `needs_person` met through the forge: code-owner
-  review and `garita/needs-person` (RFC-11, §3 and §6).
+- **The forge still decides.** The change still needs `needs_person` met through the forge:
+  code-owner review and `garita/needs-person` (RFC-11, §3 and §6). That review is the boundary.
 
 Signed attestation of a chat answer is on hold, and this record proposes none.
 
@@ -268,41 +256,21 @@ pattern whose matching work runs out matches the path; both fail closed. A one-t
   precomposed and decomposed pair (`é`, U+00E9, and `e` U+0301), U+212A KELVIN SIGN folding to `k`,
   and `ß` against `ss` and `SS`. The folding tables are tested, not proved.
 
-### 4. Canonical paths and links
+### 4. Canonical paths
 
 - **The harness canonicalises before it asks.** It converts `\` to `/`, resolves every symbolic
   link in the path and its parents, and asks with the canonical on-disk path, made repo-relative.
   That also turns NTFS trailing-dot, 8.3 and stream forms into the file's real name. A target
   outside the work tree is `refuse`. When it resolved a link, it asks with the path as written
   too, and the stricter answer holds.
-- **garita checks it.** It `lstat`s each existing component of each path under the pinned work
-  tree, and a symbolic link anywhere is `refuse` (row 1).
-- **Hard links.** For a file with `st_nlink` above 1, the harness asks with every repo-relative
-  path it finds for it. When it cannot list them all within the latency budget, the write is
-  `refuse`. garita groups the paths asked by device and inode, and refuses a file whose group is
-  smaller than its `st_nlink` (row 1). Every path in a group takes the strictest answer among
-  them, since a write through one lands in all.
-- **The write.** The host, not the harness, performs the write, so the harness checks on both
-  sides of it:
-  - *before:* it canonicalises the path and asks (`PreToolUse`);
-  - *after:* it checks the canonical path again (`PostToolUse`): not a symbolic link in any
-    component, `st_nlink` 1 or no more than the count judged, and the sha256 of the bytes on disk
-    equal to what was judged;
-  - *on a mismatch:* it reports and stops the session.
-
-  NotebookEdit and the `mcp__` tools do not give the bytes before the write. For them `ask` is
-  `refuse`, since there is nothing to bind; after the write the harness hashes the file on disk
-  and asks again, and stops the session on any answer but `allow`. When the host skips
-  `PostToolUse` because a call failed, the harness checks that call's paths before the next tool
-  call.
-
-  The after check catches a link or an extra hard link still in place, and content other than what
-  was judged. It misses a link swapped in and back out between the checks, and the write that went
-  through it. That window is an accepted risk (open question 7). A
-  harness that performs its own writes closes it instead: it writes with no symbolic link
-  followed in any component (`openat2` with `RESOLVE_NO_SYMLINKS`, or `O_NOFOLLOW` per component),
-  through a temporary file in the same directory renamed over the target, serialised against its
-  Bash tool.
+- **garita checks it.** It `lstat`s each existing component of each path under the work tree, and
+  a symbolic link anywhere is `refuse` (row 1).
+- **The write.** The host performs the write after the query, and the harness does not check the
+  path again after it. A link or a hard link swapped in between, or a file reached through a hard
+  link, is the optional hardened profile's concern (RFC-1 §1): git stores no hard links, and an
+  honest agent does not plant them.
+- **Write tools that give no bytes first.** NotebookEdit and the `mcp__` tools are judged by path
+  before the write. For them `ask` is `refuse`, since there is no content to bind.
 - **CI judges each path alone.** git stores no hard links, and stores a symbolic link as a blob
   holding its target, so in CI each path a change touches is judged by itself (open question 2).
 
@@ -329,11 +297,35 @@ already lists the gated paths has done it.
 - **Phase 2:** steps 3 and 4.
 - **Phase 3:** step 5, `session: ask`.
 
+## Decided so far
+
+Decided by the maintainer on 2026-12-09, in answer to "garita RFC-12/13: treat the session gate as
+steering, not a boundary?": "a) Steering: read the policy from the fetched target ref; drop the
+pins and race-window checks; offline uses the last fetch with an info finding; a check that can't
+run gives allow plus a warning (RFC-1's fail-open on infrastructure); a Bash write to a protected
+path is reported with a next_action, not session-ending" (decision 1977):
+
+- **The session gate is steering** (Summary). It is advice an honest agent follows. The one
+  boundary is the forge's required review on protected paths (RFC-1 §1, decision 1974).
+- **The policy is read from the fetched target ref** (§1), not from the merge base and the tip.
+  Nothing is pinned, so a target that moved is seen after the next fetch; this settles open
+  question 4. No merge base is read, so open question 5 no longer arises.
+- **No pins and no race-window checks** (§1, §4). `--git-dir`, `--root-id`, the tip read with
+  `git ls-remote`, the hook configuration read once, the private git dir with its hashed reads, the
+  hard-link rules and the check after a write are dropped, and open question 7 with them. Defences
+  against an agent working against the gate belong to RFC-1's optional hardened profile.
+- **Offline, the last fetch** (§1), with an `info` finding. This settles open question 8.
+- **When garita cannot answer for infrastructure, the write is allowed with a warning** (§1), as
+  RFC-1 §1 fails open on infrastructure. A broken policy on the target, a missing garita or a
+  malformed request is garita's own failure, which RFC-1 §1 fails closed on, and still refuses.
+- **A Bash write to a path that is not `allow` is reported with a `next_action`** (§1) and never
+  ends the session. This settles open question 6.
+
 ## Open questions
 
-As of 2026-12-02 the maintainer has answered none of the nine. Each is carried forward with a
-default that fails closed, which holds until it is answered, and the phase it blocks. A question
-that blocks no phase has no phase building on its default.
+Questions 4 to 8 are settled or no longer arise (Decided so far). The rest are carried forward with
+a default that holds until the maintainer answers, and the phase each blocks. A question that
+blocks no phase has no phase building on its default.
 
 1. **`ask` on built-in protected paths.** Whether a class's `session: ask` reaches `.garita/**`
    and the CI workflows. Default: those paths are always `refuse` in session (row 4). Blocks:
@@ -344,30 +336,6 @@ that blocks no phase has no phase building on its default.
    `garita risk`.
 3. **Full or simple case folding.** Full folding (`ß` to `ss`) matches more than simple folding and
    no filesystem folds the same way. Default: full, which matches more. Blocks: Phase 1 (§3).
-4. **A target that moves.** The tip is pinned at a repository's first query, and the target
-   branch may move during a long session. Whether the harness re-reads it. Default: the pin holds
-   for the session; a policy tightened since is enforced in CI, which reads the tip at its own
-   time. Blocks: no phase.
-5. **No merge base.** Whether every path is `refuse`, as RFC-3 §3 as amended in #92 makes a change
-   with no merge base unreadable, or the tip alone judges. Default: `refuse` for every path (row 3),
-   which follows #92. The alternative may allow a write CI later sends to a person, never one CI
-   would pass without a person. Blocks: Phase 1.
-6. **After a Bash write.** The record reports a Bash write to a non-`allow` path whose mode comes
-   from its class, and stops the session only for built-in protected paths, `.git` segments and
-   the harness's own configuration (§1). This relaxes a fail-closed choice: such a write is caught
-   only in CI. The alternatives are stopping on every non-`allow` path, or reverting the write and
-   refusing it. For the maintainer to confirm. Blocks: Phase 2, step 4 (removing urzua's `paths:`).
-7. **The windows a hook leaves.** Bash can act on a repository before its first query pins it, and
-   between a write's `PreToolUse` and `PostToolUse` checks (§4). Both are accepted risks, bounded
-   here, not fixed. For tracked paths CI is the boundary. For the git dir and untracked harness
-   configuration there is none: CI never sees them, and stopping the session leaves a planted file
-   in place. For the maintainer to confirm, or to require a harness that performs its own writes.
-   Blocks: Phase 2, step 4.
-8. **Where `--base` comes from offline.** `git ls-remote` needs the network, so offline every
-   write is `refuse`, documentation included. The alternative is a remote-tracking ref read before
-   the session's first tool call, which is stale when the remote moved and wrong when an earlier
-   session moved it. Default: `refuse`, for the maintainer to decide. Blocks: Phase 1, step 1
-   (the harness client beside urzua's gate).
 9. **A host where an agent can answer.** Some hosts let a subagent or a tool answer the question
    tool, or cannot report who answered. Whether such a host may use `ask`. Default: `refuse`.
    Blocks: Phase 3.
@@ -375,14 +343,17 @@ that blocks no phase has no phase building on its default.
 ## Non-goals
 
 - Counting approvals or reading a chat answer in CI.
-- Judging Bash writes before they land. The session gate is not a boundary against Bash; CI is.
+- Judging Bash writes before they land. They are reported after (§1).
+- Stopping an agent that works against the gate. That is RFC-1's optional hardened profile (§1,
+  "Threat model").
 - Deciding who answers `ask`, beyond requiring the host's prompt or question tool.
 - Reading the forge's approvals. `garita policy` reads none; the one reader of GitHub's computed
   approvals for content-based needs is garita's, by decision 784, in RFC-11, not here.
 
 ## References
 
-- RFC-1 §2 (base candidates), §5 (output, extended contract) and §7 (surfaces).
+- RFC-1 §1 (fail closed on garita, fail open on infrastructure; the threat model), §2 (base
+  candidates), §5 (output, extended contract) and §7 (surfaces).
 - RFC-3 §3 (policy, matching, protected paths) and §6 (`risk`, `garita risk`), with the amendment
   in PR #92 (https://github.com/urzuahq/garita/pull/92), merged: the policy at the merge base and
   the tip.
@@ -391,6 +362,5 @@ that blocks no phase has no phase building on its default.
 - RFC-11, Draft, merged in PR #89 (https://github.com/urzuahq/garita/pull/89): approvals belong to
   the forge, `garita/needs-person`, and chat approvals (§8). Its amendment for decision 784 (MILE-6)
   has not landed, so its section numbers may move.
-- `rust/crates/garita-core/src/glob.rs`, `rust/crates/garita-core/src/risk.rs` and
-  `rust/crates/garita-io/src/git/isolated.rs`.
+- `rust/crates/garita-core/src/glob.rs` and `rust/crates/garita-core/src/risk.rs`.
 - git's `verify_path`, `core.protectHFS` and `core.protectNTFS`.
