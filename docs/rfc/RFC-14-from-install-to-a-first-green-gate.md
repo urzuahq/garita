@@ -109,8 +109,8 @@ they are accepted with this RFC or not at all.
   - **The no-static-path bullet gains every other non-shrink at the path,** which no approval
     meets: a baseline that is `baseline/unreadable` at the head or the merge base, which includes
     a tree, a symbolic link, a gitlink or mode `100755` at the path and more than one merge base,
-    and any other change that fails §2.5's shrink conditions with no grown tuple, such as a
-    changed `version` (`baseline/changed`). Only §6's bypass clears it.
+    and a change to `version`, with or without a grown tuple (`baseline/changed`). Only §6's
+    bypass clears it.
   - **How the poster judges it.** It reads the baseline's blobs at the merge base, the tip and the
     head through RFC-12 §1's isolated, hash-checked reads, pairs renames by §2.4's exact-content
     rule, sums the head's entries that map to one tuple as ci does, and runs no head code.
@@ -493,8 +493,9 @@ closed:
   the class the path has without decision 1704's exception, so growth asks for what any other
   change to `.garita/**` asks. Each grown tuple is a `baseline/grown` run finding at `info`, which
   changes the class and not the run's status, as RFC-7 §4's findings do. A change that is not a
-  shrink, grows no tuple and reads without `baseline/unreadable`, such as one that changes
-  `version`, is one `baseline/changed` finding at `info`, with the same effect. The `risk` key
+  shrink because it changes `version`, and reads without `baseline/unreadable`, is one
+  `baseline/changed` finding at `info`, with the same effect, whether or not it also grows a
+  tuple. The `risk` key
   shows the escalation in `matched_by`, with `rule` the finding's id, `path`
   `.garita/baseline.json`, `pattern` the same id and the class. `source` is `escalated` when the
   change's other paths alone rank lower. When the policy cannot be read,
@@ -574,7 +575,9 @@ closed:
   and decision 1976 accepts it. RFC-11's `doctor/merged-with-bypass` reports a bypass of the
   needs-person ruleset afterwards when the actor is outside `risk.people`. A bypass by an actor in
   `risk.people` is §6's clearance, which that finding does not report, so such a growth is seen
-  in the merge's diff and in the receipt's `grown` total (§2.6).
+  in the merge's diff and in the receipt's `grown` total (§2.6). So is an admin's bypass under
+  classic branch protection with `enforce_admins` off, which RFC-11 open question 6 leaves
+  unreported.
 - **Adoption.** A change that adds `.garita/config.yaml` to a target that has none adopts garita.
   Neither the merge base nor the tip has a `risk` section, so there is no policy to escalate under
   (RFC-3 §3), and the target has no gate for the change to weaken. ci runs the head's config,
@@ -741,7 +744,7 @@ answer:
     `baseline/grown` entry in `matched_by`, at every trigger and under `enforce: false` too, and a
     head config that drops or edits any setting cannot lower it; a prune, a path-only rename
     rewrite and a deletion of the file add no class; a symbolic link, a directory or a `100755`
-    file at the path, and a changed `version` with no grown tuple (`baseline/changed`), escalate
+    file at the path, and a changed `version`, with or without a grown tuple (`baseline/changed`), escalate
     to the highest class; the path itself adds no class through `match`, so a change touching only
     the baseline and lower-class paths reports `source: escalated`;
   - when two merge-base entries map to one tuple, the larger count and the higher severity are
