@@ -222,27 +222,30 @@ Each softened row, and why:
 a deletion removes history that a revert cannot restore.
 
 **Merged with a bypass.** `doctor/merged-with-bypass` is a `warning`, reported for each push to the
-target branch whose change needs a person and that skipped a review rule of this section, or the
-ruleset requiring `garita/needs-person`, through a bypass, by a merge or a direct push. `garita doctor` pages through every rule suite for
-`ref=refs/heads/<target>` with `rule_suite_result=bypass` and `time_period=month`
-(`GET /repos/{o}/{r}/rulesets/rule-suites`), so a cancelled or skipped run misses nothing in that
-window, and reads each one with `GET /repos/{o}/{r}/rulesets/rule-suites/{id}`. A suite counts when
-one of its `rule_evaluations` with `result: fail` and `enforcement: active` is a review rule of this
-section or the needs-person ruleset. A suite whose only such evaluation is the needs-person ruleset,
-pushed by an actor in `risk.people` (a member of a listed team, or an organization admin), is §6's
-clearance and does not count; any other actor's bypass of it does. A suite whose failed rules are
-all something else, such as another status check, does not count. A suite with a failed
-`non_fast_forward` or `deletion` evaluation is not this finding either (below). Whether the push
-needs a person is judged on `before_sha..after_sha` under §2, with `before_sha` as the merge base
-and `after_sha` as the tip. The evidence is the rule suite id, the actor, `before_sha` and
-`after_sha`, the pull request when `GET /repos/{o}/{r}/commits/{after_sha}/pulls` finds one, and the
-failed active evaluations. Its `next_action` is to revert the change; the revert is a pull request
-like any other and needs the same review. The finding is reported on each run until the suite
-leaves the window. A bypassed force push or deletion cannot be undone by a revert, and
-`doctor/branch-rewritable` checks only that the rules exist, so such an event is not reported
-(open question 9). Branch protection records no rule suite, so a
-bypass of classic protection is not reported (open question 6). A refused rule-suites read is a
-`doctor/rulesets-unreadable` finding at `warning`, not `error`, until open question 8 is settled.
+target branch, by a merge or a direct push, that went through a bypass of a review rule of this
+section on a change that needs a person, or of the ruleset requiring `garita/needs-person`. `garita
+doctor` pages through every rule suite for `ref=refs/heads/<target>` with `rule_suite_result=bypass`
+and `time_period=month` (`GET /repos/{o}/{r}/rulesets/rule-suites`), so a cancelled or skipped run
+misses nothing in that window, and reads each one with `GET
+/repos/{o}/{r}/rulesets/rule-suites/{id}`. A suite counts when one of its `rule_evaluations` with
+`result: fail` and `enforcement: active` is a review rule of this section or the needs-person
+ruleset. A suite whose only such evaluation is the needs-person ruleset, pushed by an actor in
+`risk.people` (a member of a listed team, or an organization admin when `OrganizationAdmin` is
+listed), is §6's clearance and does not count; any other actor's bypass of it does. A suite whose
+failed rules are all something else, such as another status check, does not count. A suite with a
+failed `non_fast_forward` or `deletion` evaluation is not this finding either (below). Whether the
+push needs a person is judged on `before_sha..after_sha` under §2, with `before_sha` as the merge
+base and `after_sha` as the tip; a counted bypass of the needs-person ruleset is reported whatever
+§2 says, since its failed evaluation shows a need, content-based ones included (§1), was unmet. The
+evidence is the rule suite id, the actor, `before_sha` and `after_sha`, the pull request when `GET
+/repos/{o}/{r}/commits/{after_sha}/pulls` finds one, and the failed active evaluations. Its
+`next_action` is to revert the change; the revert is a pull request like any other and needs the
+same review. The finding is reported on each run until the suite leaves the window. A bypassed force
+push or deletion cannot be undone by a revert, and `doctor/branch-rewritable` checks only that the
+rules exist, so such an event is not reported (open question 9). Branch protection records no rule
+suite, so a bypass of classic protection is not reported (open question 6). A refused rule-suites
+read is a `doctor/rulesets-unreadable` finding at `warning`, not `error`, until open question 8 is
+settled.
 
 **Rules that can be edited.** `doctor` sees the rules at one moment. An App that can write
 administration settings can add a bypass, disable a ruleset or widen an environment, merge, and
