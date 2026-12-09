@@ -222,18 +222,23 @@ Each softened row, and why:
 a deletion removes history that a revert cannot restore.
 
 **Merged with a bypass.** `doctor/merged-with-bypass` is a `warning`, reported for each push to the
-target branch whose change needs a person and that went through a bypass, by a merge or a direct
-push. `garita doctor` lists the forge's rule suites for the target ref with result `bypass`
-(`GET /repos/{o}/{r}/rulesets/rule-suites?ref=…&rule_suite_result=bypass&time_period=month`), so a
-cancelled or skipped run misses nothing in that window. Whether a push needs a person is judged on
-`before_sha..after_sha` under §2's stricter-of-two rule, with the policy at `before_sha`. Its
-evidence is the rule suite id, the actor, `before_sha` and `after_sha`, the pull request when
-`GET /repos/{o}/{r}/commits/{after_sha}/pulls` finds one, and the bypassed rules: the suite's
-`rule_evaluations` with `result: fail` and `enforcement: active`. Its `next_action` is to revert the
-change; the revert is a pull request like any other and needs the same review. The finding is
-reported on each run until the target branch holds a revert of that change, or the suite leaves the
-window. A refused read is `doctor/rulesets-unreadable`. Branch protection records no rule suite, so
-a bypass of classic protection is not reported (open question 6).
+target branch whose change needs a person and that skipped a review rule of this section through a
+bypass, by a merge or a direct push. `garita doctor` pages through every rule suite for
+`ref=refs/heads/<target>` with `rule_suite_result=bypass` and `time_period=month`
+(`GET /repos/{o}/{r}/rulesets/rule-suites`), so a cancelled or skipped run misses nothing in that
+window, and reads each one with `GET /repos/{o}/{r}/rulesets/rule-suites/{id}`. A suite counts when
+one of its `rule_evaluations` with `result: fail` and `enforcement: active` is a review rule of this
+section. A suite whose only such evaluation is the `garita/needs-person` ruleset, bypassed by a
+`risk.people` actor, is §6's clearance and does not count; nor does a suite whose failed rules are
+all something else, such as a status check. Whether the push needs a person is judged on
+`before_sha..after_sha` under §2. The evidence is the rule suite id, the actor, `before_sha` and
+`after_sha`, the pull request when `GET /repos/{o}/{r}/commits/{after_sha}/pulls` finds one, and the
+failed active evaluations. Its `next_action` is to revert the change; the revert is a pull request
+like any other and needs the same review. The finding is reported on each run until the suite
+leaves the window. A bypassed force push or deletion is not this finding: a revert cannot undo it,
+and `doctor/branch-rewritable` covers the rule. Branch protection records no rule suite, so a
+bypass of classic protection is not reported (open question 6). A refused rule-suites read is a
+`doctor/rulesets-unreadable` finding at `warning`, not `error`, until open question 8 is settled.
 
 **Rules that can be edited.** `doctor` sees the rules at one moment. An App that can write
 administration settings can add a bypass, disable a ruleset or widen an environment, merge, and
@@ -267,7 +272,8 @@ a finding is an `error` in a policy with `enforce: true` and a `warning` in a po
 `enforce: false`. A level it gives holds whatever `enforce` says. A forge read
 that fails (no token, a token the API refuses, or one source readable and another not, such as
 branch protection without organization rulesets) is a `doctor/rulesets-unreadable` finding at
-`error` naming what could not be read. The checks that need the missing source are not reported as
+`error` naming what could not be read, except a refused rule-suites read, which is a `warning`
+(above). The checks that need the missing source are not reported as
 passing. The run's other checks still report, so the whole run is not `not-run`.
 
 ### 4. `approvals` and the review count
@@ -429,8 +435,9 @@ finding with a revert next_action. Keep branch-rewritable (force push and deleti
 - **Why.** Four always-error rows made `doctor` never clean, which teaches readers to ignore it. The
   agents are cooperative but fallible, and the forge's required review on protected paths is the one
   boundary; an admin's bypass is a person's act, so it is reported after the fact, not forbidden.
-- **What changes.** §3's table, severity text and a new accepted-risk text; the Summary, Phase 1,
-  and open questions 2 and 5.
+- **What changes.** §3's table, severity text, a new accepted-risk text and
+  `doctor/merged-with-bypass`; §6's bypass sentence; the Summary and Phase 1; open questions 2 and
+  5, and new open questions 6, 7 and 8.
 
 ## Open questions
 
@@ -467,12 +474,13 @@ finding with a revert next_action. Keep branch-rewritable (force push and deleti
 6. **Bypass of classic branch protection.** Branch protection records no rule suite, so
    `doctor/merged-with-bypass` (§3) cannot see an admin's bypass of it. Whether to read the merge
    another way (for example a merged pull request whose review decision was not approved while
-   its class needed a person), or to require a ruleset for the target branch, is open. The token
-   permission the rule-suites endpoints need is also not yet confirmed.
+   its class needed a person), or to require a ruleset for the target branch, is open.
 7. **Agent identities with admin rights.** The accepted risk (§3) assumes no agent identity holds
    an admin role, and `merge.mode: admin` (RFC-1 §7) breaks that. Whether `doctor` should report a
    bypass held by a known agent identity apart from a person's, and at what level, is the
    maintainer's.
+8. **Rule-suites permission.** Which token permission the rule-suites endpoints need is not
+   confirmed. Until it is, a refused read of them is a `warning` (§3).
 
 ## Non-goals
 
