@@ -183,7 +183,7 @@ rejects unknown keys today, so a policy that sets it earlier is unreadable, whic
 | dismissal of stale reviews on push | `doctor/review-stale-kept` |
 | approval of the most recent push | `doctor/review-last-push-not-required` |
 | for every class with `approvals` of 2 or more, per-path `required_reviewers` naming a team with that minimum, whose `file_patterns` cover every pattern of the class (§4) | `doctor/review-count-low`, a `warning` |
-| no bypass on the rules above, on the rules below, or on any ruleset that requires a garita status, except an admin bypass (below) and §6's: no other bypass actor, `bypass_pull_request_allowances` empty | `doctor/review-bypassable`: `info` when the only bypass is an admin's, otherwise `warning` |
+| on the rules above, on the rules below, and on any ruleset that requires a garita status, no bypass actor other than an admin's (below) and §6's, and `bypass_pull_request_allowances` empty | `doctor/review-bypassable`: `info` when the only bypass is an admin's, otherwise `warning` |
 | branch deletion and force pushes blocked: the `deletion` and `non_fast_forward` rules, or `allow_deletions` and `allow_force_pushes` false | `doctor/branch-rewritable` |
 | an active ruleset or branch protection requiring `garita/needs-person`; the ruleset that requires it holds no other rule, and its bypass actors are all in `risk.people` | `doctor/needs-person-not-required` |
 | `garita/needs-person` judged against the current target tip: `strict_required_status_checks_policy: true` on its ruleset, or a merge queue on the target branch, or a poster that re-judges open pull requests on each push to the target | `doctor/needs-person-stale` |
@@ -200,9 +200,10 @@ These finding ids are garita's extended contract (RFC-1 §5), not the shared con
 **Accepted risk: admin bypass (decision 1975).** An organization admin or a repository admin can
 bypass the review rules, and the organization accepts that. It is the default stance and no key
 declares it. An admin bypass is the `OrganizationAdmin` actor, the repository `admin` role, or
-`enforce_admins` off in branch protection. It does not reach the agents: they are cooperative but
-fallible and hold no admin role, and the forge's required review on protected paths stays the one
-boundary that stops them. A bypass held by any other actor, such as an App, a deploy key or a
+`enforce_admins` off in branch protection. The stance assumes no agent identity holds an admin
+role, so the forge's required review on protected paths stays the one boundary for agents. `doctor`
+does not check that assumption, and a repository using RFC-1 §7's `merge.mode: admin` breaks it by
+giving garita's identity one (open question 7). A bypass held by any other actor, such as an App, a deploy key or a
 non-admin team, is not accepted and is a `warning`.
 
 Each softened row, and why:
@@ -217,17 +218,22 @@ Each softened row, and why:
 - `doctor/review-count-low`: `warning`. Per-path `required_reviewers` may not be available on every
   plan (open question 2), so the gap is reported, not made a blocker.
 
-`doctor/branch-rewritable` is unchanged: a force push or a deletion removes history that a revert
-cannot restore, so it stays `error`.
+`doctor/branch-rewritable` keeps its level, `error` under `enforce: true` as before: a force push or
+a deletion removes history that a revert cannot restore.
 
-**Merged with a bypass.** `doctor/merged-with-bypass` is a `warning`, reported when a pull request
-that needs a person was merged through a bypass. `garita doctor`, run on a push to the target
-branch, finds it in the forge's rule suites (`GET /repos/{o}/{r}/rulesets/rule-suites`, whose
-result is `bypass` for such a push). Its evidence is the merge commit and pull request, the actor
-who bypassed, the rule suite id and the rules that were bypassed. Its `next_action` is to revert
-the merge; the revert is a pull request like any other and needs the same review. Branch
-protection records no rule suite, so a bypass of classic protection is not reported (open question
-6).
+**Merged with a bypass.** `doctor/merged-with-bypass` is a `warning`, reported for each push to the
+target branch whose change needs a person and that went through a bypass, by a merge or a direct
+push. `garita doctor` lists the forge's rule suites for the target ref with result `bypass`
+(`GET /repos/{o}/{r}/rulesets/rule-suites?ref=…&rule_suite_result=bypass&time_period=month`), so a
+cancelled or skipped run misses nothing in that window. Whether a push needs a person is judged on
+`before_sha..after_sha` under §2's stricter-of-two rule, with the policy at `before_sha`. Its
+evidence is the rule suite id, the actor, `before_sha` and `after_sha`, the pull request when
+`GET /repos/{o}/{r}/commits/{after_sha}/pulls` finds one, and the bypassed rules: the suite's
+`rule_evaluations` with `result: fail` and `enforcement: active`. Its `next_action` is to revert the
+change; the revert is a pull request like any other and needs the same review. The finding is
+reported on each run until the target branch holds a revert of that change, or the suite leaves the
+window. A refused read is `doctor/rulesets-unreadable`. Branch protection records no rule suite, so
+a bypass of classic protection is not reported (open question 6).
 
 **Rules that can be edited.** `doctor` sees the rules at one moment. An App that can write
 administration settings can add a bypass, disable a ruleset or widen an environment, merge, and
@@ -256,9 +262,9 @@ no `match` rule names: when it needs a person, CODEOWNERS must have an owned `*`
 line counts against it only where it may match such a path. Lines that
 `GET /repos/{o}/{r}/codeowners/errors?ref=<target>` returns are treated as absent.
 
-**Severity and report shape.** Except where the table or the accepted-risk text above gives a level,
+**Severity and report shape.** Except where this section gives a level,
 a finding is an `error` in a policy with `enforce: true` and a `warning` in a policy with
-`enforce: false`. A level they give holds whatever `enforce` says. A forge read
+`enforce: false`. A level it gives holds whatever `enforce` says. A forge read
 that fails (no token, a token the API refuses, or one source readable and another not, such as
 branch protection without organization rulesets) is a `doctor/rulesets-unreadable` finding at
 `error` naming what could not be read. The checks that need the missing source are not reported as
@@ -314,7 +320,7 @@ garita posts a required status, `garita/needs-person`. It also covers the conten
 Only a ruleset bypass by an actor listed in `risk.people` clears a failing status, whatever needs
 it covers: a `Team`, or `OrganizationAdmin`, which names every organization admin and is matched by
 its type alone (§3). No other actor type is accepted. A bypass covers a whole ruleset, so the
-ruleset requiring the status holds no other rule, and the review rules in §3 have no bypass at all.
+ruleset requiring the status holds no other rule, and the review rules in §3 have no bypass but an admin's (§3, accepted risk).
 
 **When it is judged.** The poster re-judges the status on push to the head and to the target
 branch, and on a review that is submitted, dismissed or edited, since that changes what GitHub
@@ -419,7 +425,7 @@ finding with a revert next_action. Keep branch-rewritable (force push and deleti
   other; `doctor/status-unpinned`, `doctor/rules-editable-by-app` and `doctor/review-count-low` are
   `warning`. Admin bypass is an accepted risk, by default and with no key. A merge made with a
   bypass is reported as `doctor/merged-with-bypass`, with a revert as its `next_action`.
-  `doctor/branch-rewritable` stays `error`.
+  `doctor/branch-rewritable` keeps its level, `error` under `enforce: true`.
 - **Why.** Four always-error rows made `doctor` never clean, which teaches readers to ignore it. The
   agents are cooperative but fallible, and the forge's required review on protected paths is the one
   boundary; an admin's bypass is a person's act, so it is reported after the fact, not forbidden.
@@ -460,7 +466,13 @@ finding with a revert next_action. Keep branch-rewritable (force push and deleti
    `doctor/status-unpinned` as a `warning`.
 6. **Bypass of classic branch protection.** Branch protection records no rule suite, so
    `doctor/merged-with-bypass` (§3) cannot see an admin's bypass of it. Whether to read the merge
-   another way, or to require a ruleset for the target branch, is open.
+   another way (for example a merged pull request whose review decision was not approved while
+   its class needed a person), or to require a ruleset for the target branch, is open. The token
+   permission the rule-suites endpoints need is also not yet confirmed.
+7. **Agent identities with admin rights.** The accepted risk (§3) assumes no agent identity holds
+   an admin role, and `merge.mode: admin` (RFC-1 §7) breaks that. Whether `doctor` should report a
+   bypass held by a known agent identity apart from a person's, and at what level, is the
+   maintainer's.
 
 ## Non-goals
 
