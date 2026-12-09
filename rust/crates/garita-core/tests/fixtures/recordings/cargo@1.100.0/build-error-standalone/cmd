@@ -1,0 +1,4 @@
+tools/solo
+cargo
+build
+--message-format=json

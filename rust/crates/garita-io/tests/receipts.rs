@@ -240,6 +240,48 @@ fn a_store_that_links_outside_the_repository_is_refused() {
 }
 
 #[test]
+fn a_store_reached_through_a_link_inside_the_repository_is_neither_listed_nor_vouched_for() {
+    for linked in [".garita", receipts::DIR] {
+        let tmp = TempDir::new();
+        let root = tmp.path();
+        init(root);
+        fs::create_dir_all(root.join("elsewhere/receipts")).unwrap();
+        fs::create_dir_all(root.join(".garita")).unwrap();
+        let target = if linked == ".garita" {
+            fs::remove_dir(root.join(".garita")).unwrap();
+            "elsewhere"
+        } else {
+            "../elsewhere/receipts"
+        };
+        std::os::unix::fs::symlink(target, root.join(linked)).unwrap();
+        let r = receipt(1, Trigger::Commit, vec![]);
+        let path = root.join(receipts::write(root, &r).unwrap());
+        assert!(
+            matches!(
+                receipts::list(root),
+                Err(receipts::ReceiptsError::Redirected(_))
+            ),
+            "{linked}"
+        );
+        let stored = receipts::Stored {
+            path,
+            run_id: r.run_id.clone(),
+            receipt: r,
+        };
+        let why = receipts::vouch(root, &stored).unwrap_err();
+        assert!(why.contains("through a link"), "{linked}: {why}");
+        let older = receipt(0, Trigger::Commit, vec![]);
+        receipts::write(root, &older).unwrap();
+        let pruned = receipts::prune(root, 1).unwrap();
+        assert_eq!(
+            pruned.deleted.len(),
+            1,
+            "{linked}: a linked store is still pruned"
+        );
+    }
+}
+
+#[test]
 fn reports_whether_git_ignores_the_store() {
     let tmp = TempDir::new();
     let root = tmp.path();

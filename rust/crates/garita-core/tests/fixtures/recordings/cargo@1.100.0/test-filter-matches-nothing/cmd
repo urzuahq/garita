@@ -1,0 +1,7 @@
+.
+cargo
+test
+--workspace
+--message-format=json
+--
+no_such_test

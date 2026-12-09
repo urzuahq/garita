@@ -1,0 +1,5 @@
+.
+cargo
+check
+--workspace
+--message-format=json

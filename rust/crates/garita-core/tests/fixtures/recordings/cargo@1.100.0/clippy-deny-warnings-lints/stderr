@@ -1,0 +1,5 @@
+    Checking lib v0.1.0 (<WORKSPACE>/crates/lib)
+    Checking app v0.1.0 (<WORKSPACE>/crates/app)
+error: could not compile `app` (lib) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `app` (lib test) due to 2 previous errors

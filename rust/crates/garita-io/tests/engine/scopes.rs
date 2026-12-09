@@ -413,3 +413,151 @@ fn an_explicit_base_equal_to_head_is_honoured_and_says_the_change_is_empty() {
     assert_eq!(out.report.scope.as_ref().unwrap().kind, ScopeKind::Changed);
     assert_eq!(check(&out.report, "lint").status, CheckStatus::Skipped);
 }
+
+/// `main` with one commit, and the checked-out `feature` one commit past it; no remote.
+fn feature_off_local_main() -> Repo {
+    let repo = Repo::new();
+    repo.config(&recorder_config(&repo, "    on: [commit, push, ci]\n"));
+    repo.write("old.ts", "o\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("new.ts", "n\n");
+    repo.commit_all("change");
+    repo
+}
+
+#[test]
+fn ci_without_base_never_falls_back_on_a_local_branch() {
+    let repo = feature_off_local_main();
+    let out = repo.run_unfetched(&repo.request(Trigger::Ci));
+    assert_eq!(out.exit_code(), 2);
+    assert!(out.report.checks.is_empty());
+    let error = out.report.error.as_deref().unwrap();
+    assert!(
+        error.contains("origin/HEAD, origin/main, origin/master"),
+        "{error}"
+    );
+    assert!(error.contains("pass --base"), "{error}");
+    assert!(repo.log("tool").is_empty());
+}
+
+#[test]
+fn ci_measures_against_a_remote_tracking_ref() {
+    let repo = feature_off_local_main();
+    repo.config(&format!(
+        "triggers: {{ ci: {{ scope: changed }} }}\n{}",
+        recorder_config(&repo, "    on: [ci]\n")
+    ));
+    repo.commit_all("ci scope");
+    repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    let out = repo.run_unfetched(&repo.request(Trigger::Ci));
+    assert_eq!(out.exit_code(), 0, "{:?}", out.report.error);
+    assert_eq!(files_seen(&repo), [".garita/config.yaml", "new.ts"]);
+    assert!(!run_rules(&out.report).contains(&"base-local"));
+}
+
+#[test]
+fn ci_with_base_may_name_a_local_branch() {
+    let repo = feature_off_local_main();
+    let mut request = repo.request(Trigger::Ci);
+    request.base = Some("main".into());
+    let out = repo.run_unfetched(&request);
+    assert_eq!(out.exit_code(), 0, "{:?}", out.report.error);
+    assert!(!run_rules(&out.report).contains(&"base-local"));
+}
+
+#[test]
+fn ci_in_a_repository_with_no_commit_needs_no_base() {
+    let repo = Repo::new();
+    repo.config(&recorder_config(&repo, "    on: [ci]\n"));
+    let out = repo.run_unfetched(&repo.request(Trigger::Ci));
+    assert_eq!(out.exit_code(), 0, "{:?}", out.report.error);
+}
+
+#[test]
+fn push_falling_back_on_a_local_branch_names_it() {
+    let repo = feature_off_local_main();
+    let out = repo.run_at(Trigger::Push);
+    assert_eq!(out.exit_code(), 0, "{:?}", out.report.error);
+    assert_eq!(files_seen(&repo), ["new.ts"]);
+    let f = finding(&out.report, "base-local");
+    assert_eq!((f.severity, f.check.as_deref()), (Severity::Info, None));
+    assert!(f.message.contains("local branch `main`"), "{}", f.message);
+}
+
+#[test]
+fn garita_risk_falling_back_on_a_local_branch_names_it() {
+    let repo = feature_off_local_main();
+    let report = garita_io::engine::risk(&repo.root(), "0.1.0", None);
+    let f = finding(&report, "base-local");
+    assert!(f.message.contains("local branch `main`"), "{}", f.message);
+}
+
+#[test]
+fn a_remote_tracking_base_adds_no_local_finding_at_push() {
+    let repo = feature_off_local_main();
+    repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    let out = repo.run_at(Trigger::Push);
+    assert!(!run_rules(&out.report).contains(&"base-local"));
+}
+
+/// `main` two commits deep with `origin/main` at its tip, the checked-out `feature` one commit past
+/// it, and `shadow` run to make a ref named `origin/main` at `main`'s first commit.
+fn feature_with_a_shadowed_origin_main(shadow: &[&str]) -> Repo {
+    let repo = Repo::new();
+    repo.config(&format!(
+        "triggers: {{ ci: {{ scope: changed }} }}\n{}",
+        recorder_config(&repo, "    on: [ci]\n")
+    ));
+    repo.write("old.ts", "o\n");
+    repo.commit_all("base");
+    repo.write("mid.ts", "m\n");
+    repo.commit_all("mid");
+    repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    let mut args = shadow.to_vec();
+    args.extend(["origin/main", "main~1"]);
+    repo.git(&args);
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("new.ts", "n\n");
+    repo.commit_all("change");
+    repo
+}
+
+#[test]
+fn ci_measures_against_the_remote_tracking_ref_not_a_tag_or_branch_sharing_its_name() {
+    for shadow in [&["tag"][..], &["branch"][..]] {
+        let repo = feature_with_a_shadowed_origin_main(shadow);
+        let out = repo.run_unfetched(&repo.request(Trigger::Ci));
+        assert_eq!(out.exit_code(), 0, "{:?}", out.report.error);
+        assert_eq!(files_seen(&repo), ["new.ts"], "{shadow:?}");
+    }
+}
+
+#[test]
+fn push_measures_against_the_local_branch_not_a_tag_sharing_its_name() {
+    let repo = feature_off_local_main();
+    repo.git(&["switch", "-q", "main"]);
+    repo.write("mid.ts", "m\n");
+    repo.commit_all("mid");
+    repo.git(&["tag", "main", "main~1"]);
+    repo.git(&["switch", "-q", "feature"]);
+    repo.git(&["rebase", "-q", "refs/heads/main"]);
+    let out = repo.run_at(Trigger::Push);
+    assert_eq!(out.exit_code(), 0, "{:?}", out.report.error);
+    assert_eq!(files_seen(&repo), ["new.ts"]);
+}
+
+#[test]
+fn ci_reports_an_unsatisfied_requires_before_a_missing_remote_base() {
+    let repo = feature_off_local_main();
+    repo.config(&format!(
+        "requires: '>=9.0.0'\n{}",
+        recorder_config(&repo, "    on: [ci]\n")
+    ));
+    repo.commit_all("requires");
+    let out = repo.run_unfetched(&repo.request(Trigger::Ci));
+    assert_eq!(out.exit_code(), 2);
+    let error = out.report.error.as_deref().unwrap();
+    assert!(error.contains(">=9.0.0"), "{error}");
+    assert!(!error.contains("pass --base"), "{error}");
+}

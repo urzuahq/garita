@@ -9,6 +9,7 @@ use crate::argv::join;
 use crate::native::Reader;
 use crate::report::{CheckKind, Examined, Finding, RunError, Severity};
 
+mod cargo;
 mod exit_code;
 mod fingerprint;
 mod invoke;
@@ -19,6 +20,7 @@ mod path;
 mod tsc;
 pub mod turbo;
 
+pub use cargo::{PACKAGES, TESTS};
 pub use exit_code::{is_noise, is_notable, last_lines, notable, printed_nothing, sanitize};
 pub use fingerprint::fingerprint;
 pub use invoke::complete_turbo_argv;
@@ -44,6 +46,9 @@ pub struct ParseContext<'a> {
     /// The number of files passed to the tool, when known. For `tsc`, the project's file count
     /// from [`count_project_files`].
     pub files: Option<u64>,
+    /// The repository root's absolute path, empty when unknown. The cargo adapter needs it,
+    /// since rustc names files relative to the workspace root, not the tool's working directory.
+    pub root: &'a str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -282,20 +287,22 @@ pub enum Adapter {
     Oxlint,
     Oxfmt,
     Tsc,
+    Cargo,
     ExitCode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("unknown parser `{name}`; known parsers: oxlint, oxfmt, tsc, exit-code")]
+#[error("unknown parser `{name}`; known parsers: oxlint, oxfmt, tsc, cargo, exit-code")]
 pub struct UnknownParser {
     pub name: String,
 }
 
 impl Adapter {
-    pub const ALL: [Adapter; 4] = [
+    pub const ALL: [Adapter; 5] = [
         Adapter::Oxlint,
         Adapter::Oxfmt,
         Adapter::Tsc,
+        Adapter::Cargo,
         Adapter::ExitCode,
     ];
 
@@ -313,6 +320,7 @@ impl Adapter {
             Adapter::Oxlint => "oxlint",
             Adapter::Oxfmt => "oxfmt",
             Adapter::Tsc => "tsc",
+            Adapter::Cargo => "cargo",
             Adapter::ExitCode => "exit-code",
         }
     }
@@ -322,6 +330,7 @@ impl Adapter {
             Adapter::Oxlint => CheckKind::Lint,
             Adapter::Oxfmt => CheckKind::Format,
             Adapter::Tsc => CheckKind::Types,
+            Adapter::Cargo => CheckKind::Lint,
             Adapter::ExitCode => CheckKind::Other,
         }
     }
@@ -338,6 +347,7 @@ impl Adapter {
             Adapter::Oxlint => oxlint::parse(output, context),
             Adapter::Oxfmt => oxfmt::parse(output, context),
             Adapter::Tsc => tsc::parse(output, context),
+            Adapter::Cargo => cargo::parse(output, context),
             Adapter::ExitCode => exit_code::parse(output, context),
         };
         parsed.blocking_on_failure(self.name(), output.exit_code)
