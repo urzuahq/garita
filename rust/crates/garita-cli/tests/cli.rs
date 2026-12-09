@@ -529,9 +529,7 @@ fn risk_takes_a_base() {
 }
 
 fn policy_args(t: &Temp, paths: &[&str]) -> Vec<String> {
-    use std::os::unix::fs::MetadataExt;
     let repo = t.repo();
-    let meta = fs::symlink_metadata(&repo).unwrap();
     let out = Command::new("git")
         .arg("-C")
         .arg(&repo)
@@ -541,12 +539,8 @@ fn policy_args(t: &Temp, paths: &[&str]) -> Vec<String> {
     let base = String::from_utf8(out.stdout).unwrap().trim().to_string();
     let mut args = vec![
         "policy".to_string(),
-        "--git-dir".into(),
-        repo.join(".git").to_string_lossy().into_owned(),
         "--work-tree".into(),
         repo.to_string_lossy().into_owned(),
-        "--root-id".into(),
-        format!("{}:{}", meta.dev(), meta.ino()),
         "--base".into(),
         base,
     ];
@@ -607,7 +601,7 @@ fn garita_with_stdin(dir: &Path, args: &[&str], stdin: &str) -> Output {
     child.wait_with_output().unwrap()
 }
 
-/// The query document for `paths`, with garita's pins from `policy_args`.
+/// The query document for `paths`, with the work tree from `policy_args`.
 fn policy_document(t: &Temp, query: &str, paths: &str) -> String {
     let args = policy_args(t, &[]);
     let flag = |name: &str| {
@@ -615,12 +609,72 @@ fn policy_document(t: &Temp, query: &str, paths: &str) -> String {
         args[at + 1].clone()
     };
     format!(
-        r#"{{"schema":1,"query":"{query}","base":"{}","person":"alice","paths":{paths},"git_dir":"{}","work_tree":"{}","root_id":"{}"}}"#,
+        r#"{{"schema":1,"query":"{query}","base":"{}","person":"alice","paths":{paths},"work_tree":"{}"}}"#,
         flag("--base"),
-        flag("--git-dir"),
         flag("--work-tree"),
-        flag("--root-id"),
     )
+}
+
+#[test]
+fn a_query_document_with_only_base_and_paths_runs_in_the_work_tree_it_is_asked_from() {
+    let t = Temp::new();
+    risk_repo(&t, RISK_POLICY);
+    let args = policy_args(&t, &[]);
+    let base = &args[args.iter().position(|a| a == "--base").unwrap() + 1];
+    for (command, entry) in [
+        ("policy", r#"{"path":"a.txt"}"#),
+        ("judge", r#"{"path":"a.txt","content":"bmV3Cg=="}"#),
+    ] {
+        let doc = format!(
+            r#"{{"schema":1,"query":"{command}","base":"{base}","person":null,"paths":[{entry}]}}"#
+        );
+        let out = garita_with_stdin(&t.repo(), &[command], &doc);
+        let report = report_of(&out);
+        assert_eq!(
+            (report.status, out.status.code()),
+            (RunStatus::Pass, Some(0)),
+            "{command}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn policy_reads_a_fetched_ref_name_and_offline_says_the_policy_is_stale() {
+    let t = Temp::new();
+    risk_repo(&t, RISK_POLICY);
+    git(
+        &t.repo(),
+        &["update-ref", "refs/remotes/origin/main", "main"],
+    );
+    let local = ["policy", "--base", "main", "--path", "a.txt"];
+    let report = report_of(&garita(&t.repo(), &local));
+    assert_eq!(report.error_kinds, Some(vec![ErrorKind::Usage]));
+    let args = [
+        "policy",
+        "--base",
+        "origin/main",
+        "--offline",
+        "--path",
+        "a.txt",
+    ];
+    let out = garita(&t.repo(), &args);
+    let report = report_of(&out);
+    assert_eq!(out.status.code(), Some(0), "{report:?}");
+    let stale = report.findings.iter().find(|f| f.rule == "policy-stale");
+    assert_eq!(
+        stale.map(|f| f.severity),
+        Some(garita_core::report::Severity::Info)
+    );
+    let outside = t.0.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let out = garita(&outside, &args);
+    let report = report_of(&out);
+    assert_eq!(
+        (report.status, out.status.code()),
+        (RunStatus::NotRun, Some(2))
+    );
+    assert_eq!(report.error_kinds, Some(vec![ErrorKind::Environment]));
+    assert!(report.next_action.is_some());
 }
 
 #[test]
@@ -664,14 +718,28 @@ fn policy_answers_a_judge_query_not_run_with_usage() {
 }
 
 #[test]
-fn policy_without_its_pins_or_a_path_or_with_a_path_twice_is_not_run() {
+fn policy_without_a_base_or_a_path_or_with_a_path_twice_is_not_run() {
     let t = Temp::new();
     risk_repo(&t, RISK_POLICY);
-    let pinned = policy_args(&t, &[]);
-    let pinned: Vec<&str> = pinned.iter().map(String::as_str).collect();
+    let no_path = policy_args(&t, &[]);
+    let no_path: Vec<&str> = no_path.iter().map(String::as_str).collect();
     let twice = policy_args(&t, &["a.txt", "a.txt"]);
     let twice: Vec<&str> = twice.iter().map(String::as_str).collect();
-    for args in [&["policy", "--path", "a.txt"][..], &pinned, &twice] {
+    let dropped = [
+        "policy",
+        "--root-id",
+        "1:2",
+        "--base",
+        "main",
+        "--path",
+        "a.txt",
+    ];
+    for args in [
+        &["policy", "--path", "a.txt"][..],
+        &no_path,
+        &twice,
+        &dropped,
+    ] {
         let out = garita(&t.repo(), args);
         let report = report_of(&out);
         assert_eq!(report.status, RunStatus::NotRun, "{args:?}");
@@ -924,7 +992,7 @@ fn garita_run_passes_clean_tree_on_a_clean_tree_and_fails_it_on_a_dirty_one() {
     assert_eq!(dirty.file.as_deref(), Some("a.txt"));
 }
 
-/// `garita judge` with the pins `policy_args` gives, and `pairs` of `--path` and `--content`.
+/// `garita judge` with the inputs `policy_args` gives, and `pairs` of `--path` and `--content`.
 fn judge_args(t: &Temp, pairs: &[(&str, &str)]) -> Vec<String> {
     let mut args = policy_args(t, &[]);
     args[0] = "judge".into();

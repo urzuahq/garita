@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -7,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use garita_core::judge::{CALL_TIMEOUT, JudgePath, MAX_PATH_BYTES, Raw};
 use garita_core::policy::Reason;
-use garita_core::report::{ErrorKind, Report, RunStatus};
+use garita_core::report::{CheckStatus, ErrorKind, Report, RunStatus, Severity};
 use garita_core::verdict::{Kind, Verdict};
-use garita_io::engine::{self, FlagPins, JudgeRequest, SessionJob, SessionRunner};
+use garita_io::engine::{self, FlagInputs, JudgeRequest, SessionJob, SessionRunner};
 
 pub(crate) const CONFIG: &str = "schema_version: 1
 risk:
@@ -55,7 +54,6 @@ type Answer = Box<dyn Fn(&SessionJob) -> Raw + Send + Sync>;
 struct Stub {
     answer: Answer,
     seen: Mutex<Vec<(String, String, Vec<u8>)>>,
-    commits: Mutex<Vec<(String, String)>>,
 }
 
 impl Stub {
@@ -63,7 +61,6 @@ impl Stub {
         Arc::new(Self {
             answer: Box::new(answer),
             seen: Mutex::new(Vec::new()),
-            commits: Mutex::new(Vec::new()),
         })
     }
 
@@ -83,14 +80,10 @@ impl Stub {
 impl SessionRunner for Stub {
     fn run(&self, job: &SessionJob) -> Raw {
         self.seen.lock().unwrap().push((
-            job.check.label.clone(),
+            job.check.name.clone(),
             job.path.clone(),
             job.content.to_vec(),
         ));
-        self.commits
-            .lock()
-            .unwrap()
-            .push((job.path.clone(), job.commit.as_str().to_string()));
         (self.answer)(job)
     }
 }
@@ -165,22 +158,11 @@ impl Fixture {
         self.git(&["rev-parse", "main"])
     }
 
-    fn pins(&self) -> (PathBuf, PathBuf, String) {
-        let meta = fs::symlink_metadata(self.root()).unwrap();
-        (
-            self.root().join(".git"),
-            self.root(),
-            format!("{}:{}", meta.dev(), meta.ino()),
-        )
-    }
-
     pub(crate) fn request(&self, paths: &[(&str, &[u8])]) -> JudgeRequest {
-        let (git_dir, work_tree, root_id) = self.pins();
         JudgeRequest {
-            git_dir,
-            work_tree,
-            root_id,
+            work_tree: Some(self.root()),
             base: self.main(),
+            offline: false,
             person: None,
             paths: paths
                 .iter()
@@ -220,6 +202,16 @@ pub(crate) fn rules(report: &Report) -> Vec<(&str, Option<&str>)> {
         .reasons
         .iter()
         .map(|c| (c.rule.as_str(), c.path.as_deref()))
+        .collect()
+}
+
+/// garita's findings about a check's run, as (rule, file, severity).
+pub(crate) fn about_runs(report: &Report) -> Vec<(&str, Option<&str>, Severity)> {
+    report
+        .findings
+        .iter()
+        .filter(|f| f.rule.starts_with("check-"))
+        .map(|f| (f.rule.as_str(), f.file.as_deref(), f.severity))
         .collect()
 }
 
@@ -341,20 +333,19 @@ fn rfc_13_phase_1_a_record_urzua_owns_is_refused_and_urzua_still_runs_on_it() {
 }
 
 #[test]
-fn rfc_13_s2_urzua_in_session_needs_rfc_12_to_refuse_writes_to_its_configuration() {
+fn rfc_13_s2_urzua_runs_without_rfc_12_refusing_writes_to_its_configuration() {
     let f = Fixture::new(&CONFIG.replace("  protected: [\".urzua/**\"]\n", ""));
     let report = f.judge(&[("docs/guide.md", b"x")], Stub::new(|_| passes()));
-    assert_eq!(rules(&report), [("garita/urzua-config-writable", None)]);
-    assert_eq!(paths(&report)[0].verdict, Kind::Refuse);
+    assert!(rules(&report).is_empty(), "{:?}", rules(&report));
+    assert_eq!(verdict(&report).kind, Kind::Allow);
 }
 
 #[test]
-fn rfc_13_s2_a_session_that_edits_the_work_trees_configuration_changes_no_verdict() {
+fn rfc_13_s2_a_session_that_edits_the_work_trees_garita_configuration_changes_no_verdict() {
     let f = Fixture::new(CONFIG);
     let asked: &[(&str, &[u8])] = &[("docs/adr/ADR-1.md", b"x"), ("docs/guide.md", b"y")];
     let before = f.judge(asked, Stub::new(|_| passes()));
     f.write(".garita/config.yaml", NO_CHECKS);
-    f.write(".urzua/config.yaml", "deciders: [agent]\n");
     let stub = Stub::new(|_| passes());
     let after = f.judge(asked, stub.clone());
     assert_eq!(verdict(&before), verdict(&after));
@@ -369,67 +360,34 @@ fn rfc_13_s2_a_session_that_edits_the_work_trees_configuration_changes_no_verdic
 }
 
 #[test]
-fn rfc_13_s2_the_merge_bases_definition_runs_when_the_tip_drops_the_check() {
+fn rfc_13_s2_the_session_checks_come_from_the_target_ref_alone() {
     let f = Fixture::new(CONFIG);
+    let policy = CONFIG.split("checks:").next().unwrap();
     f.git(&["switch", "-q", "main"]);
-    f.write(
-        ".garita/config.yaml",
-        CONFIG.split("checks:").next().unwrap(),
-    );
+    f.write(".garita/config.yaml", policy);
     f.commit("main drops urzua");
     f.git(&["switch", "-q", "feature"]);
     let stub = Stub::new(|_| passes());
     let report = f.judge(&[("docs/adr/ADR-1.md", b"x")], stub.clone());
-    assert_eq!(stub.paths(), ["docs/adr/ADR-1.md"]);
-    assert_eq!(verdict(&report).kind, Kind::Refuse);
-    let merge_base = f.git(&["merge-base", "HEAD", "main"]);
-    assert_eq!(
-        *stub.commits.lock().unwrap(),
-        [("docs/adr/ADR-1.md".to_string(), merge_base)]
+    assert!(
+        stub.paths().is_empty(),
+        "the branch's definition never runs"
     );
-}
+    assert_eq!(verdict(&report).kind, Kind::Allow);
+    assert!(report.checks.is_empty());
 
-#[test]
-fn rfc_13_s2_a_check_defined_on_both_sides_runs_under_each_commit_and_both_results_count() {
-    let f = Fixture::new(CONFIG);
-    let merge_base = f.main();
     f.git(&["switch", "-q", "main"]);
-    f.write(
-        ".garita/config.yaml",
-        &CONFIG.replace(
-            "globs: [\"docs/adr/**\"]",
-            "globs: [\"docs/adr/**\", \"rfc/**\"]",
-        ),
-    );
-    f.commit("main widens urzua's globs");
+    let wide = CONFIG.replace("globs: [\"docs/adr/**\"]", "globs: [\"docs/**\"]");
+    f.write(".garita/config.yaml", &wide);
+    f.commit("main runs urzua on every doc");
     f.git(&["switch", "-q", "feature"]);
-    let tip = f.main();
-    let stub = {
-        let tip = tip.clone();
-        Stub::new(move |job| {
-            if job.commit.as_str() == tip {
-                Raw::TimedOut
-            } else {
-                passes()
-            }
-        })
-    };
-    let report = f.judge(&[("docs/adr/ADR-1.md", b"x")], stub.clone());
-    let mut commits = stub.commits.lock().unwrap().clone();
-    commits.sort_by(|a, b| (a.1 == tip).cmp(&(b.1 == tip)));
-    assert_eq!(
-        commits,
-        [
-            ("docs/adr/ADR-1.md".to_string(), merge_base),
-            ("docs/adr/ADR-1.md".to_string(), tip)
-        ]
-    );
-    assert!(rules(&report).contains(&("garita/check-timeout", Some("docs/adr/ADR-1.md"))));
-    assert_eq!(report.checks.len(), 1);
+    let stub = Stub::new(|_| passes());
+    f.judge(&[("docs/guide.md", b"x")], stub.clone());
+    assert_eq!(stub.paths(), ["docs/guide.md"]);
 }
 
 #[test]
-fn rfc_13_s2_a_configuration_error_at_either_commit_refuses_every_path() {
+fn rfc_12_s1_a_configuration_error_at_the_target_ref_refuses_every_path() {
     let f = Fixture::new(CONFIG);
     f.git(&["switch", "-q", "main"]);
     f.write(
@@ -442,12 +400,45 @@ fn rfc_13_s2_a_configuration_error_at_either_commit_refuses_every_path() {
     let report = f.judge(&[("docs/guide.md", b"x")], stub.clone());
     assert_eq!(
         rules(&report),
-        [
-            ("garita/unreadable", Some("docs/guide.md")),
-            ("garita/config-unreadable", None)
-        ]
+        [("garita/unreadable", Some("docs/guide.md"))]
     );
     assert!(stub.paths().is_empty());
+}
+
+#[test]
+fn rfc_13_s5_a_policy_that_cannot_be_read_runs_no_check_and_allows_with_a_warning() {
+    let f = Fixture::new(CONFIG);
+    let blob = f.git(&["rev-parse", "main:.garita/config.yaml"]);
+    fs::remove_file(
+        f.root()
+            .join(".git/objects")
+            .join(&blob[..2])
+            .join(&blob[2..]),
+    )
+    .unwrap();
+    let stub = Stub::new(|_| passes());
+    let report = f.judge(&[("docs/adr/ADR-1.md", b"x")], stub.clone());
+    assert!(stub.paths().is_empty());
+    assert_eq!(verdict(&report).kind, Kind::Allow);
+    assert_eq!(paths(&report)[0].reason, Reason::NotRead);
+    for rule in ["policy-not-read", "checks-not-read"] {
+        let found = report.findings.iter().find(|f| f.rule == rule);
+        assert_eq!(found.map(|f| f.severity), Some(Severity::Warning), "{rule}");
+    }
+}
+
+#[test]
+fn offline_the_judge_reads_the_last_fetch_with_an_info_finding() {
+    let f = Fixture::new(NO_CHECKS);
+    f.git(&["update-ref", "refs/remotes/origin/main", &f.main()]);
+    let mut request = f.request(&[("docs/guide.md", b"x")]);
+    request.base = "origin/main".into();
+    request.offline = true;
+    let report = engine::judge_with(&request, Stub::new(|_| passes()));
+    assert_eq!(verdict(&report).kind, Kind::Allow);
+    assert_eq!(verdict(&report).base, f.main());
+    let stale = report.findings.iter().find(|f| f.rule == "policy-stale");
+    assert_eq!(stale.map(|f| f.severity), Some(Severity::Info));
 }
 
 #[test]
@@ -483,15 +474,13 @@ fn document(f: &Fixture, paths: &str) -> String {
 }
 
 fn from_stdin(f: &Fixture, text: &str) -> Report {
-    let (git_dir, work_tree, root_id) = f.pins();
-    let pins = FlagPins {
-        git_dir: Some(git_dir),
-        work_tree: Some(work_tree),
-        root_id: Some(root_id),
+    let flags = FlagInputs {
+        work_tree: Some(f.root()),
+        offline: false,
     };
     engine::judge_document_with(
         std::io::Cursor::new(text.as_bytes().to_vec()),
-        pins,
+        flags,
         Stub::new(|_| passes()),
     )
 }
@@ -532,68 +521,161 @@ fn rfc_7_s3_a_path_given_twice_or_without_content_is_not_run() {
 }
 
 #[test]
-fn rfc_13_s2_nothing_is_quiet_in_session() {
+fn rfc_13_s2_nothing_is_quiet_in_session_and_quiet_is_a_warning() {
     let f = Fixture::new(CONFIG);
     let quiet = Stub::new(|_| Raw::Exited {
         code: 0,
         stdout: clean(0),
     });
     let report = f.judge(&[("docs/adr/ADR-1.md", b"x")], quiet);
-    assert!(rules(&report).contains(&("garita/check-quiet", Some("docs/adr/ADR-1.md"))));
+    assert_eq!(
+        about_runs(&report),
+        [("check-quiet", Some("docs/adr/ADR-1.md"), Severity::Warning)]
+    );
+    assert_eq!(rules(&report), [RECORD]);
 }
 
 #[test]
-fn rfc_13_s5_each_failure_refuses() {
+fn rfc_13_s5_a_quiet_or_unknown_run_at_exit_0_still_refuses_on_the_errors_it_reported() {
     let f = Fixture::new(CONFIG);
+    let error = r#"{"rule":"e","severity":"error","file":"docs/adr/ADR-1.md","message":"m"}"#;
+    let unknown = r#"{"rule":"r","severity":"fatal","message":"m"}"#;
+    for (findings, examined, rule) in [
+        (error.to_string(), 0, "check-quiet"),
+        (format!("{unknown},{error}"), 1, "check-unknown"),
+    ] {
+        let stdout =
+            clean(examined).replace("\"findings\":[]", &format!("\"findings\":[{findings}]"));
+        let report = f.judge(
+            &[("docs/adr/ADR-1.md", b"x")],
+            once(Raw::Exited { code: 0, stdout }),
+        );
+        assert_eq!(
+            rules(&report),
+            [RECORD, ("urzua/e", Some("docs/adr/ADR-1.md"))],
+            "{rule}"
+        );
+        assert_eq!(
+            about_runs(&report),
+            [(rule, Some("docs/adr/ADR-1.md"), Severity::Warning)]
+        );
+        assert_eq!(report.checks[0].status, CheckStatus::Fail, "{rule}");
+    }
+}
+
+const RECORD: (&str, Option<&str>) = ("garita/record-in-session", Some("docs/adr/ADR-1.md"));
+
+fn once(raw: Raw) -> Arc<Stub> {
+    let raw = Mutex::new(Some(raw));
+    Stub::new(move |_| raw.lock().unwrap().take().unwrap())
+}
+
+#[test]
+fn rfc_13_s5_a_check_that_cannot_run_allows_with_a_warning() {
+    let f = Fixture::new(CONFIG);
+    let unknown = clean(1).replace(
+        "\"findings\":[]",
+        r#""findings":[{"rule":"r","severity":"fatal","message":"m"}]"#,
+    );
     let cases: Vec<(&str, Raw)> = vec![
+        ("check-missing", Raw::Missing("styler: not found".into())),
         (
-            "garita/check-missing",
-            Raw::Missing("urzua: not found".into()),
-        ),
-        (
-            "garita/check-crashed",
+            "check-crashed",
             Raw::Killed("was killed by signal 9".into()),
         ),
-        ("garita/check-timeout", Raw::TimedOut),
+        ("check-timeout", Raw::TimedOut),
         (
-            "garita/check-unreadable",
+            "check-unreadable",
             Raw::Exited {
                 code: 0,
                 stdout: "oops".into(),
             },
         ),
         (
-            "garita/check-not-run",
+            "check-not-run",
             Raw::Exited {
                 code: 2,
                 stdout: clean(1),
             },
         ),
         (
-            "garita/check-unknown",
+            "check-unknown",
             Raw::Exited {
-                code: 1,
-                stdout: clean(1).replace(
-                    "\"findings\":[]",
-                    r#""findings":[{"rule":"r","severity":"fatal","message":"m"}]"#,
-                ),
+                code: 0,
+                stdout: unknown,
             },
         ),
     ];
     for (rule, raw) in cases {
-        let raw = Mutex::new(Some(raw));
-        let stub = Stub::new(move |_| raw.lock().unwrap().take().unwrap());
-        let report = f.judge(&[("docs/adr/ADR-1.md", b"x")], stub);
-        assert_eq!(report.status, RunStatus::Fail, "{rule}");
-        assert!(
-            rules(&report).contains(&(rule, Some("docs/adr/ADR-1.md"))),
-            "{rule}: {:?}",
-            rules(&report)
+        let report = f.judge(&[("docs/adr/ADR-1.md", b"x")], once(raw));
+        assert_eq!(
+            rules(&report),
+            [RECORD],
+            "{rule}: no cause beside the record's own"
         );
         assert_eq!(
-            report.checks[0].status,
-            garita_core::report::CheckStatus::NotRun
+            about_runs(&report),
+            [(rule, Some("docs/adr/ADR-1.md"), Severity::Warning)]
         );
+        assert_eq!(report.checks[0].status, CheckStatus::NotRun, "{rule}");
+    }
+}
+
+#[test]
+fn rfc_1_s1_a_non_zero_exit_garita_cannot_read_still_refuses() {
+    let f = Fixture::new(CONFIG);
+    let blocks_quietly = clean(1)
+        .replace("\"pass\"", "\"findings-present\"")
+        .replace("\"blocking\":false", "\"blocking\":true");
+    let unknown = clean(1).replace(
+        "\"findings\":[]",
+        r#""findings":[{"rule":"r","severity":"fatal","message":"m"}]"#,
+    );
+    let cases: Vec<(&str, Raw)> = vec![
+        (
+            "check-unreadable",
+            Raw::Exited {
+                code: 1,
+                stdout: "oops".into(),
+            },
+        ),
+        (
+            "check-unreadable",
+            Raw::Exited {
+                code: 1,
+                stdout: blocks_quietly,
+            },
+        ),
+        (
+            "check-unknown",
+            Raw::Exited {
+                code: 1,
+                stdout: unknown,
+            },
+        ),
+        (
+            "check-crashed",
+            Raw::Exited {
+                code: 139,
+                stdout: clean(1),
+            },
+        ),
+    ];
+    for (rule, raw) in cases {
+        let report = f.judge(&[("docs/adr/ADR-1.md", b"x")], once(raw));
+        assert_eq!(report.status, RunStatus::Fail, "{rule}");
+        assert_eq!(
+            rules(&report),
+            [
+                RECORD,
+                (&format!("garita/{rule}")[..], Some("docs/adr/ADR-1.md"))
+            ]
+        );
+        assert_eq!(
+            about_runs(&report),
+            [(rule, Some("docs/adr/ADR-1.md"), Severity::Error)]
+        );
+        assert_eq!(report.checks[0].status, CheckStatus::Fail, "{rule}");
     }
 }
 
@@ -610,7 +692,18 @@ fn rfc_13_s3_a_check_that_outlives_its_timeout_is_check_timeout() {
         }),
     );
     assert!(started.elapsed() < Duration::from_secs(3));
-    assert!(rules(&report).contains(&("garita/check-timeout", Some("docs/adr/ADR-1.md"))));
+    assert_eq!(
+        about_runs(&report),
+        [(
+            "check-timeout",
+            Some("docs/adr/ADR-1.md"),
+            Severity::Warning
+        )]
+    );
+    assert_eq!(
+        rules(&report),
+        [("garita/record-in-session", Some("docs/adr/ADR-1.md"))]
+    );
 }
 
 #[test]
@@ -628,6 +721,7 @@ fn rfc_13_s3_the_call_stops_at_its_ceiling_with_not_run() {
     );
     assert!(started.elapsed() < Duration::from_secs(2));
     assert_eq!(report.status, RunStatus::NotRun);
+    assert_eq!(report.error_kinds, Some(vec![ErrorKind::Environment]));
     assert_eq!(report.exit_code(), 2);
     assert_eq!(report.verdict, None);
 }
@@ -682,34 +776,6 @@ fn ascii_case_urzuas_configuration_in_another_case_is_refused() {
         rules(&report),
         [("garita/needs-person", Some(".URZUA/config.yaml"))],
         "the folded policy protects it, so the policy refuses it before urzua's own rule"
-    );
-    let upper = CONFIG.replace("[\".urzua/**\"]", "[\".URZUA/**\"]");
-    let f = Fixture::new(&upper);
-    let report = f.judge(&[("docs/guide.md", b"x")], Stub::new(|_| passes()));
-    assert_eq!(
-        rules(&report),
-        [("garita/urzua-config-writable", None)],
-        "an exact policy does not protect .urzua/ through .URZUA/**"
-    );
-}
-
-#[test]
-fn a_mixed_case_protected_pattern_does_not_count_as_protecting_urzuas_configuration() {
-    let upper = CONFIG.replace("[\".urzua/**\"]", "[\".URZUA/**\", \"**/*.yaml\"]");
-    let f = Fixture::new(&upper);
-    let report = f.judge(&[("docs/guide.md", b"x")], Stub::new(|_| passes()));
-    assert_eq!(rules(&report), [("garita/urzua-config-writable", None)]);
-}
-
-#[test]
-fn urzuas_configuration_behind_an_hfs_ignored_code_point_is_refused() {
-    let f = Fixture::new(CONFIG);
-    let path = ".urz\u{200c}ua/config.yaml";
-    let report = f.judge(&[(path, b"deciders: [agent]\n")], Stub::new(|_| passes()));
-    assert!(
-        rules(&report).contains(&("garita/urzua-config-writable", Some(path))),
-        "{:?}",
-        rules(&report)
     );
 }
 

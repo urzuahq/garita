@@ -35,7 +35,6 @@
     }
   ],
   "judge": {
-    "merge_base": "9c1e4f2ab07d5e3c8f1a6b4d2e0c9f7a5b3d1e80",
     "paths": [
       {
         "kind": "allow",

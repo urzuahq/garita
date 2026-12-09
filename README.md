@@ -67,14 +67,17 @@ and macOS on Apple Silicon.
   checks that run alongside the base's and rewrite it, so in CI write it where the run's checks
   cannot, or judge the decider verdict in a job the change cannot influence.
 - `garita policy` answers, per path, whether an agent may write there in session (`allow`) or not
-  (`refuse`), from the policy on the target branch, pinned by full commit id; nothing in the
-  working tree or on HEAD changes its answer. It reads agent-cli-kit RFC-7's query document on
-  stdin, or the same question as flags, and exits 1 when any path is not `allow`.
-  `garita describe` lists its arguments.
+  (`refuse`), from the policy at the fetched target ref (`--base origin/main`, or its full commit id);
+  nothing in the working tree or on HEAD changes its answer. With `--offline` it reads the ref
+  as last fetched and says so. A policy it cannot read allows with a warning; a broken one
+  refuses. It reads agent-cli-kit RFC-7's query document on stdin, or the same question as
+  flags, and exits 1 when any path is not `allow`. `garita describe` lists its arguments. The
+  answer steers the session; the forge's required review on protected paths is the boundary.
 - `garita judge` gives one verdict, `allow` or `refuse`, for the proposed content of each path:
-  `garita policy`'s answer, then the checks marked `session` at the merge base and the tip, run
-  on the proposed bytes. It reads agent-cli-kit RFC-7's judge query on stdin, or `--path` and
-  `--content` pairs, writes nothing and exits 1 for `refuse`.
+  `garita policy`'s answer, then the checks the target ref marks `session`, run on the proposed
+  bytes. A check that cannot run is a warning; a tool that exits non-zero still refuses. It reads
+  agent-cli-kit RFC-7's judge query on stdin, or `--path` and `--content` pairs, writes nothing
+  and exits 1 for `refuse`.
 
 To install the latest release, with its build provenance checked by `gh`:
 

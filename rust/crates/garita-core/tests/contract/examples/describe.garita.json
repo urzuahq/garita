@@ -95,15 +95,7 @@
       "args": [
         {
           "kind": "option",
-          "means": "The repository's git dir, pinned at the session's first query in it; required unless the stdin document gives git_dir.",
-          "name": "--git-dir",
-          "repeatable": false,
-          "required": false,
-          "type": "path"
-        },
-        {
-          "kind": "option",
-          "means": "The work tree root, absolute, pinned with the git dir; required unless the stdin document gives work_tree.",
+          "means": "The top of the work tree that holds the paths; git finds its git dir. Given once, here or as the stdin document's work_tree; without either, the work tree holding the current directory.",
           "name": "--work-tree",
           "repeatable": false,
           "required": false,
@@ -111,19 +103,18 @@
         },
         {
           "kind": "option",
-          "means": "The work tree root's `<st_dev>:<st_ino>`; every path is refused when the root's differs. Required unless the stdin document gives root_id.",
-          "name": "--root-id",
+          "means": "The fetched target ref, named as its remote-tracking branch without the refs/remotes/ prefix (such as origin/main), or its full commit id; HEAD, a local branch, a full ref name and other revisions are a usage error. The policy is read from .garita/config.yaml there alone. With --path, in place of the stdin document, whose base is a commit.",
+          "name": "--base",
           "repeatable": false,
           "required": false,
           "type": "string"
         },
         {
-          "kind": "option",
-          "means": "The target branch's tip as a full commit id; a ref name is refused. With --path, in place of the stdin document.",
-          "name": "--base",
+          "kind": "flag",
+          "means": "The fetch of the target ref failed, so --base is the ref as last fetched; the answer carries an info finding, policy-stale.",
+          "name": "--offline",
           "repeatable": false,
-          "required": false,
-          "type": "string"
+          "required": false
         },
         {
           "kind": "option",
@@ -144,22 +135,14 @@
       "scopes": [],
       "stdin": {
         "format": "json",
-        "means": "The agent-cli-kit RFC-7 query document, read when neither --base nor --path is given. garita answers query policy; judge is not-run. It also takes its own keys git_dir, work_tree and root_id, each given once, there or as a flag."
+        "means": "The agent-cli-kit RFC-7 query document, read when neither --base nor --path is given. garita answers query policy; judge is not-run. It also takes its own key work_tree, given once, there or as --work-tree."
       }
     },
     {
       "args": [
         {
           "kind": "option",
-          "means": "The repository's git dir, pinned at the session's first query in it; required unless the stdin document gives git_dir.",
-          "name": "--git-dir",
-          "repeatable": false,
-          "required": false,
-          "type": "path"
-        },
-        {
-          "kind": "option",
-          "means": "The work tree root, absolute, pinned with the git dir; required unless the stdin document gives work_tree.",
+          "means": "The top of the work tree that holds the paths; git finds its git dir. Given once, here or as the stdin document's work_tree; without either, the work tree holding the current directory.",
           "name": "--work-tree",
           "repeatable": false,
           "required": false,
@@ -167,19 +150,18 @@
         },
         {
           "kind": "option",
-          "means": "The work tree root's `<st_dev>:<st_ino>`; every path is refused when the root's differs. Required unless the stdin document gives root_id.",
-          "name": "--root-id",
+          "means": "The fetched target ref, named as its remote-tracking branch without the refs/remotes/ prefix (such as origin/main), or its full commit id; HEAD, a local branch, a full ref name and other revisions are a usage error. The policy is read from .garita/config.yaml there alone. With --path, in place of the stdin document, whose base is a commit.",
+          "name": "--base",
           "repeatable": false,
           "required": false,
           "type": "string"
         },
         {
-          "kind": "option",
-          "means": "The target branch's tip as a full commit id; a ref name is refused. With --path, in place of the stdin document.",
-          "name": "--base",
+          "kind": "flag",
+          "means": "The fetch of the target ref failed, so --base is the ref as last fetched; the answer carries an info finding, policy-stale.",
+          "name": "--offline",
           "repeatable": false,
-          "required": false,
-          "type": "string"
+          "required": false
         },
         {
           "kind": "option",
@@ -208,7 +190,7 @@
       "scopes": [],
       "stdin": {
         "format": "json",
-        "means": "The agent-cli-kit RFC-7 query document, read when neither --base nor --path is given. garita answers query judge; policy is not-run. Each path carries its content as base64. It also takes its own keys git_dir, work_tree and root_id, each given once, there or as a flag."
+        "means": "The agent-cli-kit RFC-7 query document, read when neither --base nor --path is given. garita answers query judge; policy is not-run. Each path carries its content as base64. It also takes its own key work_tree, given once, there or as --work-tree."
       }
     },
     {
