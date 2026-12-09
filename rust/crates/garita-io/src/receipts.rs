@@ -24,6 +24,8 @@ pub enum ReceiptsError {
     Serialize(#[from] serde_json::Error),
     #[error("{0} resolves outside the repository; garita will not write or delete there")]
     OutsideRepository(String),
+    #[error("{0} is reached through a link; garita reads receipts only from the directory itself")]
+    Redirected(String),
     #[error("`{0}` cannot name a check's output file")]
     BadCheckName(String),
     #[error(transparent)]
@@ -78,6 +80,79 @@ fn ran(receipt: &Receipt, check: &str, trigger: Trigger) -> bool {
             .checks
             .iter()
             .any(|c| c.name == check && c.status != CheckStatus::Skipped)
+}
+
+impl Stored {
+    /// The receipt's path relative to the repository root.
+    pub fn relative(&self) -> String {
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        format!("{DIR}/{name}")
+    }
+}
+
+/// Why `stored` cannot speak for this repository's history, if it cannot: the store is not
+/// `<root>/.garita/receipts` itself; or git tracks anything under it, in any case, so a change could
+/// have committed a receipt; or the commit it was written at is not HEAD or an ancestor of HEAD;
+/// or, written at the commit trigger, which records no commit, the tree it names is the empty tree
+/// or not in this repository. A git error counts against it.
+pub fn vouch(root: &Path, stored: &Stored) -> Result<(), String> {
+    let failed = |e: GitError| format!("git could not vet it: {e}");
+    canonical_store(root).map_err(|e| e.to_string())?;
+    if git::tracks_any_under(root, DIR).map_err(failed)? {
+        return Err(format!(
+            "git tracks a file under {DIR}, so a change could have committed it"
+        ));
+    }
+    let receipt = &stored.receipt;
+    let Some(commit) = &receipt.commit else {
+        let headless = git::head_commit(root).map_err(failed)?.is_none();
+        if receipt.trigger != Trigger::Commit && !headless {
+            return Err("it names no commit, but HEAD has one".into());
+        }
+        let tree = &receipt.tree;
+        if EMPTY_TREES.contains(&tree.as_str()) {
+            return Err(format!(
+                "it names the empty tree {tree}, which every repository has"
+            ));
+        }
+        return match git::is_tree(root, tree.as_str()).map_err(failed)? {
+            true => Ok(()),
+            false => Err(format!(
+                "it names tree {tree}, which is not in this repository"
+            )),
+        };
+    };
+    if git::resolve_commit(root, commit.as_str())
+        .map_err(failed)?
+        .is_none()
+    {
+        return Err(format!(
+            "it names commit {commit}, which is not in this repository"
+        ));
+    }
+    match git::is_ancestor(root, commit.as_str(), "HEAD").map_err(failed)? {
+        true => Ok(()),
+        false => Err(format!(
+            "it names commit {commit}, which is not HEAD or an ancestor of HEAD"
+        )),
+    }
+}
+
+const EMPTY_TREES: [&str; 2] = [
+    "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+];
+
+/// The store's directory when it is `<root>/.garita/receipts` itself, not reached through a link.
+fn canonical_store(root: &Path) -> Result<Option<PathBuf>, ReceiptsError> {
+    let Some(real) = store(root, false)? else {
+        return Ok(None);
+    };
+    let real_root = fs::canonicalize(root).map_err(io_err(root, root))?;
+    if real != real_root.join(".garita").join("receipts") {
+        return Err(ReceiptsError::Redirected(shown(root, &root.join(DIR))));
+    }
+    Ok(Some(real))
 }
 
 /// The store's directory, created if missing and checked to lie inside the repository.
@@ -155,9 +230,14 @@ fn run_id_of(name: &str) -> Option<&str> {
 
 /// Every receipt, newest first by the time and run id in its name.
 pub fn list(root: &Path) -> Result<Listing, ReceiptsError> {
-    let Some(dir) = store(root, false)? else {
-        return Ok(Listing::default());
-    };
+    match canonical_store(root)? {
+        Some(dir) => read_listing(root, &dir),
+        None => Ok(Listing::default()),
+    }
+}
+
+fn read_listing(root: &Path, dir: &Path) -> Result<Listing, ReceiptsError> {
+    let dir = dir.to_path_buf();
     let mut names = Vec::new();
     let mut listing = Listing::default();
     for entry in fs::read_dir(&dir).map_err(io_err(root, &dir))? {
@@ -215,10 +295,11 @@ pub struct Pruned {
 /// Keeps the newest `keep` receipts, and the newest receipt in which each check ran at each
 /// trigger; deletes the rest with their output directories. Unreadable files are left alone.
 pub fn prune(root: &Path, keep: usize) -> Result<Pruned, ReceiptsError> {
-    let listing = list(root)?;
+    // Pruning trusts no receipt, so a linked store, which `list` refuses, is still pruned.
     let Some(dir) = store(root, false)? else {
         return Ok(Pruned::default());
     };
+    let listing = read_listing(root, &dir)?;
     let mut protected = BTreeSet::new();
     let mut seen = BTreeSet::new();
     for stored in &listing.receipts {

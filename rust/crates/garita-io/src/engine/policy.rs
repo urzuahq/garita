@@ -378,6 +378,7 @@ fn read_policies(git_dir: &Path, base: &ObjectId, deadline: Instant) -> Result<R
     let at = ChangeBase {
         merge_base: merge_base.clone(),
         tip: Some(base.clone()),
+        local: None,
     };
     let found = policies(&read, &at);
     if late.get() {

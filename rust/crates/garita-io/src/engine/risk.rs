@@ -42,7 +42,7 @@ pub(crate) fn read(dir: &Path, version: &str, base: Option<&str>) -> Report {
     if let Some(error) = requires_error(&loaded.config, version) {
         return Report::not_run(context, RunError::config(error));
     }
-    let mut judged = judge(&root, base, false);
+    let mut judged = judge(&root, base, false, scope::Fallback::Any);
     let requires_none = judged.requires_none(&loaded.config);
     let mut findings = std::mem::take(&mut judged.findings);
     if let Some(base) = &judged.base {
@@ -145,9 +145,15 @@ impl Judged {
 /// cannot alter HEAD's policy; `push` and `ci` judge the commits again. Otherwise, without a merge
 /// base the class is unreadable whatever the head declares, since the head is the change being
 /// judged; only a repository with no commit on any ref has no policy, as none was ever committed.
-/// A git error is unreadable too.
-pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool) -> Judged {
-    let at = match change_base(root, base, staged) {
+/// A git error is unreadable too. A local branch fallen back on as the base adds a finding naming
+/// it.
+pub(crate) fn judge(
+    root: &Path,
+    base: Option<&str>,
+    staged: bool,
+    fallback: scope::Fallback,
+) -> Judged {
+    let at = match change_base(root, base, staged, fallback) {
         Ok(at) => at,
         Err(NoBase::Failed(why)) => return Judged::unreadable(&why),
         Err(NoBase::Missing(why)) => {
@@ -168,11 +174,15 @@ pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool) -> Judged {
             .map(|(base, tip)| judged_by(root, &at, staged, base, tip))
             .transpose()
     });
-    match judged {
+    let mut judged = match judged {
         Ok(Some(judged)) => judged,
         Ok(None) => Judged::NO_POLICY,
         Err(why) => Judged::unreadable(&why),
+    };
+    if let Some(name) = &at.local {
+        judged.findings.push(scope::local_base(name));
     }
+    judged
 }
 
 /// The commits a change is judged against: its merge base, and the tip of the base ref it was
@@ -180,6 +190,8 @@ pub(crate) fn judge(root: &Path, base: Option<&str>, staged: bool) -> Judged {
 pub(crate) struct ChangeBase {
     pub merge_base: ObjectId,
     pub tip: Option<ObjectId>,
+    /// The local branch fallen back on as the base, when one was.
+    pub local: Option<String>,
 }
 
 /// Why there is no [`ChangeBase`]: none was found, or git failed looking for one.
@@ -203,10 +215,12 @@ pub(crate) fn change_base(
     root: &Path,
     base: Option<&str>,
     staged: bool,
+    fallback: scope::Fallback,
 ) -> Result<ChangeBase, NoBase> {
     let failed = |e: git::GitError| NoBase::Failed(e.to_string());
-    match scope::merge_base(root, base).map_err(failed)? {
+    match scope::merge_base(root, base, fallback).map_err(failed)? {
         Ok(found) => Ok(ChangeBase {
+            local: found.local.then(|| found.name.clone()),
             merge_base: found.merge_base,
             tip: Some(found.tip),
         }),
@@ -214,6 +228,7 @@ pub(crate) fn change_base(
             Some(head) => Ok(ChangeBase {
                 merge_base: head,
                 tip: None,
+                local: None,
             }),
             None => Err(NoBase::Missing("there is no commit yet".to_string())),
         },
