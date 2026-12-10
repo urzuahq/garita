@@ -25,4 +25,4 @@ Maintainer decision 445 merged RFC-8 Phase 1 ahead of Phase 0. RFC-8's text stil
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
-| 2026-12-10 | Done: RFC-8's Phases section now says Phase 1 (#72, e2fc6ef) merged before Phase 0 (#76, d02de85), by decision 445. Both items cite the amended file. | evidence |
+> | 2026-12-10 | Done: RFC-8's Phases section now says Phase 1 (#72, e2fc6ef) merged before Phase 0 (#76, d02de85), by decision 445. Both items cite the amended file. | evidence |
