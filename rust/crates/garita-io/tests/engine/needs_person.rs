@@ -114,10 +114,15 @@ impl Recorded {
 /// A repository on GitHub's `acme/widgets` whose `origin/main` holds the policy, with a
 /// `feature` branch checked out from it.
 fn repo() -> Repo {
+    repo_with("")
+}
+
+/// [`repo`] whose policy at `origin/main` also declares `extra` under `checks`.
+fn repo_with(extra: &str) -> Repo {
     let repo = Repo::new();
     let ok = repo.tool("ok", "exit 0");
     repo.config(&format!(
-        "schema_version: 1\n{POLICY}checks:\n  ok:\n    run: {ok}\n"
+        "schema_version: 1\n{POLICY}checks:\n  ok:\n    run: {ok}\n{extra}"
     ));
     repo.write("src/auth/login.rs", "fn login() {}\n");
     repo.write("src/lib.rs", "fn lib() {}\n");
@@ -305,21 +310,31 @@ fn the_head_runs_nothing_and_its_config_changes_nothing() {
     assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
 }
 
-fn needs_report(repo: &Repo, status: &str) -> PathBuf {
-    let path = repo.base().join("needs.json");
-    let report = json!({
-        "status": status,
-        "findings": [{
-            "rule": "urzua/diff.decider-required",
-            "severity": "info",
-            "file": "docs/adr/ADR-1.md",
-            "message": "ADR-1 Status Draft to Accepted needs deciders",
-            "needs": { "group": "deciders", "logins": ["decider"], "resolved_at": "0".repeat(40) },
-        }],
-    });
+fn needs_report(repo: &Repo, status: &str, commit: &str) -> PathBuf {
+    write_report(
+        repo,
+        &json!({
+            "status": status,
+            "commit": commit,
+            "findings": [{
+                "rule": "urzua/diff.decider-required",
+                "severity": "info",
+                "file": "docs/adr/ADR-1.md",
+                "message": "ADR-1 Status Draft to Accepted needs deciders",
+                "needs": { "group": "deciders", "logins": ["decider"], "resolved_at": "0".repeat(40) },
+            }],
+        }),
+    )
+}
+
+fn write_report(repo: &Repo, report: &Value) -> PathBuf {
+    let n = fs::read_dir(repo.base()).unwrap().count();
+    let path = repo.base().join(format!("needs-{n}.json"));
     fs::write(&path, report.to_string()).unwrap();
     path
 }
+
+const NATIVE: &str = "  records:\n    native: urzua\n";
 
 #[test]
 fn a_content_based_need_is_met_by_a_member_and_not_by_the_author() {
@@ -328,7 +343,7 @@ fn a_content_based_need_is_met_by_a_member_and_not_by_the_author() {
     repo.commit_all("accept");
     let h = head(&repo);
     let mut req = request(&repo);
-    req.needs = Some(needs_report(&repo, "pass"));
+    req.needs = Some(needs_report(&repo, "pass", &h));
 
     let forge = Recorded::at(&h).approved_by(201, "decider", &h);
     let report = needs_person_with(&req, &forge).report;
@@ -344,20 +359,101 @@ fn a_content_based_need_is_met_by_a_member_and_not_by_the_author() {
 }
 
 #[test]
-fn a_needs_report_that_did_not_run_or_cannot_be_read_keeps_the_status_failing() {
+fn a_needs_report_that_did_not_run_cannot_be_read_or_is_of_another_commit_keeps_the_status_failing()
+{
     let repo = repo();
     repo.write("docs/a.md", "a\n");
     repo.commit_all("docs");
     let h = head(&repo);
-    let not_run = needs_report(&repo, "not-run");
-    for file in [not_run, repo.base().join("missing.json")] {
+    let base = repo.git(&["rev-parse", "origin/main"]).trim().to_string();
+    let cases = [
+        (
+            "not-run",
+            needs_report(&repo, "not-run", &h),
+            "status `not-run`",
+        ),
+        (
+            "missing",
+            repo.base().join("missing.json"),
+            "cannot be read",
+        ),
+        (
+            "other commit",
+            needs_report(&repo, "pass", &base),
+            "not the head",
+        ),
+        (
+            "no commit",
+            write_report(&repo, &json!({ "status": "pass", "findings": [] })),
+            "names no commit",
+        ),
+    ];
+    for (case, file, says) in cases {
         let mut req = request(&repo);
         req.needs = Some(file);
         let forge = Recorded::at(&h).approved_by(201, "decider", &h);
         let report = needs_person_with(&req, &forge).report;
-        assert_eq!(report.status, RunStatus::Fail, "{report:#?}");
-        assert_eq!(rules(&report), ["needs-person/class-unreadable"]);
+        assert_eq!(report.status, RunStatus::Fail, "{case}: {report:#?}");
+        assert_eq!(rules(&report), ["needs-person/class-unreadable"], "{case}");
+        assert!(
+            report.findings[0].message.contains(says),
+            "{case}: {report:#?}"
+        );
     }
+}
+
+#[test]
+fn a_target_policy_with_a_native_check_and_no_needs_report_keeps_the_status_failing() {
+    let repo = repo_with(NATIVE);
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("docs");
+    let h = head(&repo);
+    let forge = Recorded::at(&h).approved_by(201, "decider", &h);
+    let report = judged(&repo, &forge);
+    assert_eq!(report.status, RunStatus::Fail, "{report:#?}");
+    assert_eq!(rules(&report), ["needs-person/class-unreadable"]);
+    let message = &report.findings[0].message;
+    assert!(message.contains("`records`"), "{message}");
+    assert!(message.contains("--needs"), "{message}");
+    assert_eq!(posted_state(&forge), "failure");
+}
+
+#[test]
+fn a_target_policy_with_a_native_check_and_a_report_with_no_group_need_is_judged_on_the_rest() {
+    let repo = repo_with(NATIVE);
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("docs");
+    let h = head(&repo);
+    let reports = [
+        json!({ "status": "pass", "commit": h, "findings": [] }),
+        json!({
+            "status": "findings-present",
+            "commit": h,
+            "blocking": false,
+            "findings": [{ "rule": "frontmatter.missing", "severity": "warning", "message": "m" }],
+        }),
+    ];
+    for written in reports {
+        let mut req = request(&repo);
+        req.needs = Some(write_report(&repo, &written));
+        let forge = Recorded::at(&h);
+        let report = needs_person_with(&req, &forge).report;
+        assert_eq!(report.status, RunStatus::Pass, "{written}: {report:#?}");
+        assert_eq!(rules(&report), ["needs-person/forge-reviews"], "{written}");
+        assert_eq!(posted_state(&forge), "success");
+    }
+}
+
+#[test]
+fn a_target_policy_with_no_native_check_is_judged_without_a_needs_report() {
+    let repo = repo();
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("docs");
+    let forge = Recorded::at(&head(&repo));
+    let report = judged(&repo, &forge);
+    assert_eq!(report.status, RunStatus::Pass, "{report:#?}");
+    assert_eq!(rules(&report), ["needs-person/forge-reviews"]);
+    assert_eq!(posted_state(&forge), "success");
 }
 
 #[test]

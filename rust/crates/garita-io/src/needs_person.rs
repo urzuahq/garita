@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use garita_core::ObjectId;
-use garita_core::config::Config;
+use garita_core::config::{CheckForm, Config};
 use garita_core::forge::Forge;
 use garita_core::forge::github::{PullRequest, Reader};
 use garita_core::forge::needs_person::{self, Need};
@@ -15,6 +15,7 @@ use garita_core::report::{Examined, RunError, Severity};
 use garita_core::risk::{RiskPolicy, Touched};
 use serde_json::Value;
 
+use crate::config_file;
 use crate::doctor::{find_program, split_ref};
 use crate::engine::risk::{self, Judged};
 use crate::engine::scope::Fallback;
@@ -138,11 +139,13 @@ fn judge_located(request: &Request, at: &Located, forge: &dyn Forge) -> Verdict 
         ));
     }
     let mut needs = from_git(&at.root, &at.tip, &pr);
-    if let Some(file) = &request.needs {
-        match content_needs(file) {
-            Ok(more) => needs.extend(more),
-            Err(why) => needs.push(Need::Unreadable(why)),
-        }
+    let content = match &request.needs {
+        Some(file) => content_needs(file, &pr.head_sha),
+        None => unjudged(&at.root, &at.tip).map_or(Ok(Vec::new()), Err),
+    };
+    match content {
+        Ok(more) => needs.extend(more),
+        Err(why) => needs.push(Need::Unreadable(why)),
     }
     let judged = needs_person::judge(forge, &at.owner, &at.repo, &pr, &needs);
     findings.extend(judged.findings.iter().cloned());
@@ -290,9 +293,39 @@ fn by_path(head: &Path, tip: &ObjectId, judged: &Judged) -> Result<Vec<Need>, St
     Ok(out)
 }
 
-/// The "needs group X" findings of a report the poster's job wrote; a report that did not run
-/// or cannot be read is an error, never an empty list.
-fn content_needs(file: &Path) -> Result<Vec<Need>, String> {
+/// Why, with no `--needs` report, the target tip's policy leaves content-based needs unjudged:
+/// it declares a native check, the only kind whose findings carry `needs.group`, or it cannot be
+/// read. `None` when it can produce no content-based need.
+fn unjudged(root: &Path, tip: &ObjectId) -> Option<String> {
+    let at = format!("{} at the target tip {}", config_file::PATH, tip.as_str());
+    let text = match git::show_file(root, tip.as_str(), config_file::PATH) {
+        Ok(Some(text)) => text,
+        Ok(None) => return None,
+        Err(e) => return Some(format!("could not read {at}: {e}")),
+    };
+    let config = match Config::parse(&text) {
+        Ok(config) => config,
+        Err(e) => return Some(format!("{at} is not a valid config: {e}")),
+    };
+    let native: Vec<String> = config
+        .checks
+        .iter()
+        .filter(|c| matches!(c.form, CheckForm::Native { .. }))
+        .map(|c| format!("`{}`", c.name))
+        .collect();
+    (!native.is_empty()).then(|| {
+        format!(
+            "{at} declares the native check {}, whose findings may carry needs.group, and no \
+             report was given, so content-based needs were not judged; write one at the head in \
+             the poster's own job with tools the target branch installs, and pass it as --needs <file>",
+            native.join(", ")
+        )
+    })
+}
+
+/// The "needs group X" findings of a report the poster's job wrote at `head`; a report that did
+/// not run, cannot be read or names another commit is an error, never an empty list.
+fn content_needs(file: &Path, head: &str) -> Result<Vec<Need>, String> {
     let shown = file.display();
     let size = std::fs::metadata(file)
         .map_err(|e| format!("the needs report {shown} cannot be read: {e}"))?
@@ -307,10 +340,23 @@ fn content_needs(file: &Path) -> Result<Vec<Need>, String> {
     let report: Value = serde_json::from_str(&text)
         .map_err(|e| format!("the needs report {shown} is not JSON: {e}"))?;
     let status = report["status"].as_str().unwrap_or_default();
-    if !matches!(status, "pass" | "fail") {
+    if status.is_empty() || status == "not-run" || !report["error"].is_null() {
         return Err(format!(
             "the needs report {shown} has status `{status}`, so its findings may be missing"
         ));
+    }
+    match report["commit"].as_str() {
+        Some(commit) if commit == head => {}
+        Some(commit) => {
+            return Err(format!(
+                "the needs report {shown} is of commit {commit}, not the head {head}"
+            ));
+        }
+        None => {
+            return Err(format!(
+                "the needs report {shown} names no commit, so it may not be of the head {head}"
+            ));
+        }
     }
     let findings = report["findings"]
         .as_array()

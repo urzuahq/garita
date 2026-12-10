@@ -277,7 +277,7 @@
         },
         {
           "kind": "option",
-          "means": "A garita or agent-cli-kit report whose findings carry needs.group, the content-based needs the status covers. It is only as trustworthy as the step that wrote it: write it in the poster's own job with tools the target branch installs. A report that did not run or cannot be read keeps the status failing.",
+          "means": "A garita or agent-cli-kit report whose findings carry needs.group, the content-based needs the status covers. It is only as trustworthy as the step that wrote it: write it in the poster's own job with tools the target branch installs. A report that did not run, cannot be read or names a commit other than the head keeps the status failing, and so does leaving it out when the target tip's policy declares a native check.",
           "name": "--needs",
           "repeatable": false,
           "required": false,

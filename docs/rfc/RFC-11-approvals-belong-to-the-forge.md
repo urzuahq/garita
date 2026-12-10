@@ -572,8 +572,11 @@ configurable the level."
      of `garita needs-person` is not built yet; until it is, nothing posts on a queue commit and the
      queue blocks, which fails closed.
    - **Content-based needs.** The poster reads "needs group X" from a report its own job writes
-     with tools the target branch installs (`--needs`). Without that report, the status covers only
-     the needs with no static path.
+     at the head with tools the target branch installs (`--needs`). A report that did not run,
+     cannot be read or names a commit other than the head fails the status. When the target tip's
+     policy declares a native check, the only kind whose findings carry a group (urzua emits "needs
+     group X", §1), leaving the report out fails the status too, since its needs went unjudged.
+     Otherwise the status covers only the needs with no static path.
    - **What `doctor` still cannot verify:** a key kept outside Actions, that the posting job runs no
      code from the head, and that no other place holds the key. It keeps reporting those as
      `doctor/status-unpinned` at `warning`.
