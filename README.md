@@ -3,15 +3,17 @@
   <img alt="garita" src="docs/assets/lockup-light.svg" width="300">
 </picture>
 
-The control plane that gates agent-authored change. garita runs the tools that check a change at the
-narrowest scope that covers the risk, holds the gate itself to declared budgets, and returns one
-machine-first verdict that agents, git hooks and CI branch on: a `status`, typed `findings` and a
-`next_action`.
+Risk-based policy control layer for agent-authored change. garita sizes what each change must pass
+by the risk of the paths it touches: it runs the checks those paths need, from linters and tests to
+a model's risk score, at the narrowest scope that covers the risk, and tells agents, git hooks and
+CI whether the change can merge or who must approve. A docs typo merges once its checks pass; a CI
+workflow change waits for a person. The answer is one machine-first verdict: a `status`, typed
+`findings` and a `next_action`.
 
 garita is part of the urzuahq ecosystem. The records, with
 [urzua](https://github.com/urzuahq/urzua) as their engine, are the governance plane: people decide
-there. garita is the control plane: it enforces what the records and the declared risk say on every
-change. [decision-agent-kit](https://github.com/urzuahq/decision-agent-kit) is the kit for the
+there. garita is the policy control layer: it enforces what the records and the declared risk say
+on every change. [decision-agent-kit](https://github.com/urzuahq/decision-agent-kit) is the kit for the
 decision-model checks garita can run, such as whether an agent's turn is really done.
 
 ## Status
