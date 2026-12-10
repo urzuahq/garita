@@ -65,9 +65,13 @@ Threshold sweep (false passes are `rework`/`skipped` passes; no threshold passed
 
 ### Cost
 
-SubQ's per-token price is not recorded here yet, so cost is given in tokens: a verdict costs a few
-hundred to ten thousand input tokens, and decision-agent-kit puts a check at "about a second and a
-fraction of a cent". The 44-card replay was 69,740 input tokens.
+SubQ Snap 1.2 is listed at $0.04 per million input tokens, output free. The figure comes from
+third-party price listings (infrabase.ai, llmreference.com, November 2026), not SubQ's own page;
+decision-agent-kit records only "about a second and a fraction of a cent".
+
+- The 44-card replay was 69,740 input tokens: about $0.0028 in all, $0.00006 a verdict.
+- An open-PR verdict is 670 to 10,578 tokens: $0.00003 to $0.0004.
+- The observer's whole first pass over 11 PRs cost about $0.002.
 
 ### Caveats
 
