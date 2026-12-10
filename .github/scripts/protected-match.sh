@@ -22,8 +22,10 @@ urzua="${3:-.urzua/config.yaml}"
 default_floor='.github/workflows/**
 .github/scripts/**
 .github/release-paths
+.github/CODEOWNERS
 knope.toml
 rust/Cargo.toml
+rust/crates/*/Cargo.toml
 rust/Cargo.lock
 rust/rust-toolchain.toml
 rust/deny.toml
@@ -32,10 +34,12 @@ rust/deny.toml
 rust/.cargo/**
 Makefile
 scripts/install.sh
+scripts/install-test.sh
 scripts/contract-check.sh
 scripts/conform-fixture.sh'
 # The test harness swaps in its own floor; CI runs this with the default.
 floor="${PROTECTED_MATCH_FLOOR-$default_floor}"
+owner="${PROTECTED_MATCH_OWNER-@beauwilliams}"
 
 builtin='.garita/**
 .github/workflows/**
@@ -106,11 +110,32 @@ while IFS= read -r p; do
   fail=1
 done <<<"$owned"
 
+# Only quoted entries on a `- paths:` line under `authority:` count, never a comment.
+gate_paths=$(awk '
+  /^[^[:space:]#]/ { in_auth = ($0 ~ /^authority:/) }
+  in_auth && /^[[:space:]]*- paths:/ {
+    line = $0
+    sub(/#.*$/, "", line)
+    while (match(line, /"[^"]*"/)) { print substr(line, RSTART + 1, RLENGTH - 2); line = substr(line, RSTART + RLENGTH) }
+  }
+' "$urzua")
+
+# The last matching CODEOWNERS line wins, so every line must name only the floor's owner.
+if [ -n "$floor" ]; then
+  while IFS= read -r line; do
+    set -f
+    set -- $line
+    set +f
+    shift
+    [ "$*" = "$owner" ] || { echo "protected-match: CODEOWNERS line \"$line\" names an owner other than $owner"; fail=1; }
+  done < <(grep -vE '^[[:space:]]*(#|$)' "$codeowners")
+fi
+
 while IFS= read -r p; do
   [ -n "$p" ] || continue
   grep -qxF -- "$p" <<<"$protected" || { echo "protected-match: $config drops $p from risk.protected, which is on the always-you floor"; fail=1; }
   u="${p%/\*\*}"
-  grep -qF -- "\"$u\"" "$urzua" || { echo "protected-match: $urzua has no authority gate path \"$u\", which is on the always-you floor"; fail=1; }
+  grep -qxF -- "$u" <<<"$gate_paths" || { echo "protected-match: $urzua has no authority gate path \"$u\", which is on the always-you floor"; fail=1; }
 done <<<"$floor"
 
 [ "$fail" -eq 0 ] && echo "protected-match: $(grep -c . <<<"$protected") protected paths match CODEOWNERS"

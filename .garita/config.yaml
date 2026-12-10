@@ -10,8 +10,10 @@ risk:
     - ".github/workflows/**"
     - ".github/scripts/**"
     - ".github/release-paths"
+    - ".github/CODEOWNERS"
     - "knope.toml"
     - "rust/Cargo.toml"
+    - "rust/crates/*/Cargo.toml"
     - "rust/Cargo.lock"
     - "rust/rust-toolchain.toml"
     - "rust/deny.toml"
@@ -20,6 +22,7 @@ risk:
     - "rust/.cargo/**"
     - "Makefile"
     - "scripts/install.sh"
+    - "scripts/install-test.sh"
     - "scripts/contract-check.sh"
     - "scripts/conform-fixture.sh"
   match:
@@ -32,7 +35,7 @@ risk:
         - "rust/crates/garita-io/src/engine/{select,scope,risk,policy,judge,judge_query,native,session,checks}.rs"
         - "rust/crates/garita-io/src/hooks.rs"
       class: guarded
-    - paths: [".garita/**", ".urzua/**", ".orch/**", ".podio/**", ".github/CODEOWNERS", ".gitattributes"]
+    - paths: [".garita/**", ".urzua/**", ".orch/**", ".podio/**", ".gitattributes"]
       class: guarded
 checks:
   contract-sums:

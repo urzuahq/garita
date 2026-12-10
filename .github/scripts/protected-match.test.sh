@@ -10,8 +10,8 @@ trap 'rm -rf "$tmp"' EXIT
 fail=0
 n=0
 u="$tmp/urzua.yaml"
-printf '%s\n' 'authority:' '  gates:' '    - paths: ["Makefile"]' >"$u"
-export PROTECTED_MATCH_FLOOR=""
+printf '%s\n' 'authority:' '  gates:' '    - paths: ["Makefile", ".github"]  # "rust/Cargo.lock"' >"$u"
+export PROTECTED_MATCH_FLOOR="" PROTECTED_MATCH_OWNER="@maintainer"
 
 # Sets c and o to a fresh config and CODEOWNERS pair that match.
 fresh() {
@@ -106,6 +106,10 @@ fresh; PROTECTED_MATCH_FLOOR="Makefile"; sed -i '/Makefile/d' "$c" "$o"
 expect 1 "a floor path dropped from both the config and CODEOWNERS"
 fresh; PROTECTED_MATCH_FLOOR="rust/Cargo.lock"
 expect 1 "a floor path missing from urzua's gates"
+fresh; PROTECTED_MATCH_FLOOR=".github/**"
+expect 0 "a floor directory matches its urzua gate path without /**"
+fresh; PROTECTED_MATCH_FLOOR="Makefile"; echo "/Makefile  @someone-else" >>"$o"
+expect 1 "a later CODEOWNERS line hands a floor path to another owner"
 PROTECTED_MATCH_FLOOR=""
 
 if [ "$fail" -eq 0 ]; then echo "protected-match: all cases passed"; else echo "protected-match: FAILURES"; fi

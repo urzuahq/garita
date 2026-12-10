@@ -1,8 +1,10 @@
 /.github/workflows/                                                          @beauwilliams
 /.github/scripts/                                                            @beauwilliams
 /.github/release-paths                                                       @beauwilliams
+/.github/CODEOWNERS                                                          @beauwilliams
 /knope.toml                                                                  @beauwilliams
 /rust/Cargo.toml                                                             @beauwilliams
+/rust/crates/*/Cargo.toml                                                    @beauwilliams
 /rust/Cargo.lock                                                             @beauwilliams
 /rust/rust-toolchain.toml                                                    @beauwilliams
 /rust/deny.toml                                                              @beauwilliams
@@ -11,5 +13,6 @@ build.rs                                                                     @be
 /rust/.cargo/                                                                @beauwilliams
 /Makefile                                                                    @beauwilliams
 /scripts/install.sh                                                          @beauwilliams
+/scripts/install-test.sh                                                     @beauwilliams
 /scripts/contract-check.sh                                                   @beauwilliams
 /scripts/conform-fixture.sh                                                  @beauwilliams
