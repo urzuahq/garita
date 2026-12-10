@@ -1,5 +1,6 @@
 [package]
 name = "garita-cli"
+description = "Risk-based policy control layer for agent-authored change."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
