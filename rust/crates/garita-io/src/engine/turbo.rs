@@ -77,7 +77,6 @@ pub fn read(
     parsed
         .tasks
         .into_iter()
-        .filter(|task| task.log_file.is_some() || task.exit_code != Some(0))
         .map(|task| {
             let log = match task.log_file.as_deref() {
                 None => None,

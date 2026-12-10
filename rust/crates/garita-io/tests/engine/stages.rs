@@ -9,10 +9,14 @@ use crate::support::{Repo, check, finding, rules, run_rules};
 /// `checks` are replaced by tools that fail, pass, record their call, and pass after sleeping
 /// past the 2s trigger budget the budget tests set, which every other stub stays far below.
 fn staged(repo: &Repo, top: &str, checks: &str) {
+    staged_sleeping(repo, top, checks, "2.5");
+}
+
+fn staged_sleeping(repo: &Repo, top: &str, checks: &str, slow_seconds: &str) {
     let fail = repo.tool("fail", "echo broken; exit 1");
     let ok = repo.tool("ok", "exit 0");
     let rec = repo.recorder("rec");
-    let slow = repo.tool("slow", "sleep 2.5");
+    let slow = repo.tool("slow", &format!("sleep {slow_seconds}"));
     let checks = checks
         .replace("{fail}", &fail)
         .replace("{ok}", &ok)
@@ -292,10 +296,11 @@ fn a_budget_skip_of_advisory_checks_only_warns() {
 #[test]
 fn a_named_rerun_starts_its_stages_afresh() {
     let repo = Repo::new();
-    staged(
+    staged_sleeping(
         &repo,
-        "triggers:\n  commit: { budget: { duration: 2s } }\nbudgets: { stages: skip }\n",
+        "triggers:\n  commit: { budget: { duration: 5s } }\nbudgets: { stages: skip }\n",
         SLOW_THEN_RECORD,
+        "6",
     );
     repo.run();
     let out = repo.run_named(Trigger::Commit, &["test"]);

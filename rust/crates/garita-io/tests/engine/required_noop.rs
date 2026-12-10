@@ -370,6 +370,65 @@ fn a_turbo_task_with_no_execution_record_does_not_fail_a_check_that_examined_som
     }
 }
 
+/// A required `lint` through turbo whose tasks all exit 0 and name no log file, as for tasks
+/// that are not cached: `a#lint` and `c#lint` ran, and with `b`, `b#lint` has no execution record.
+fn turbo_unlogged(policy: &str, b: bool) -> Repo {
+    let repo = Repo::new();
+    let ran = |pkg: &str| {
+        format!(
+            "{{\"taskId\":\"{pkg}#lint\",\"task\":\"lint\",\"package\":\"{pkg}\",\"directory\":\"packages/{pkg}\",\"logFile\":null,\"cache\":{{\"status\":\"MISS\"}},\"execution\":{{\"exitCode\":0}}}}"
+        )
+    };
+    let b_task = "{\"taskId\":\"b#lint\",\"task\":\"lint\",\"package\":\"b\",\"directory\":\"packages/b\",\"logFile\":null,\"cache\":{\"status\":\"MISS\"}}";
+    let tasks = if b {
+        format!("{},{b_task}", ran("a"))
+    } else {
+        format!("{},{}", ran("a"), ran("c"))
+    };
+    let body = format!(
+        "mkdir -p .turbo/runs\nprintf '%s' '{{\"tasks\":[{tasks}]}}' > .turbo/runs/L.json\nexit 0"
+    );
+    let tool = repo.tool("turbo", &body);
+    repo.config(&format!(
+        "schema_version: 1\n{policy}checks:\n  lint:\n    run: {tool} run lint\n    parser: oxlint\n    via: turbo\n    on: [ci]\n"
+    ));
+    repo.write("README.md", "r\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("README.md", "s\n");
+    repo.commit_all("head");
+    repo
+}
+
+#[test]
+fn a_turbo_check_whose_every_task_exited_zero_with_no_log_passes() {
+    for policy in [ENFORCED, OBSERVED] {
+        let repo = turbo_unlogged(policy, false);
+        let out = repo.run_at(Trigger::Ci);
+        let r = &out.report;
+        assert!(r.findings.is_empty(), "{r:#?}");
+        assert_eq!(check(r, "lint").status, CheckStatus::Pass);
+        assert_eq!(status_of(r, "lint"), Some(CheckStatus::Pass));
+        assert_eq!(met(r), Some(true));
+        assert_eq!(r.status, RunStatus::Pass);
+        assert_eq!(out.exit_code(), 0);
+        assert_receipt_agrees(&repo, r);
+    }
+}
+
+#[test]
+fn a_turbo_task_that_ran_with_no_log_counts_beside_one_with_no_execution_record() {
+    for policy in [ENFORCED, OBSERVED] {
+        let repo = turbo_unlogged(policy, true);
+        let out = repo.run_at(Trigger::Ci);
+        let r = &out.report;
+        assert!(check(r, "lint").examined.is_empty(), "{r:#?}");
+        assert_uncounted_turbo_meets(r);
+        assert_eq!(out.exit_code(), 0);
+        assert_receipt_agrees(&repo, r);
+    }
+}
+
 fn assert_uncounted_turbo_meets(r: &Report) {
     assert!(rules(r, "no-op").is_empty(), "{r:#?}");
     let f = finding(r, "empty-unit");
