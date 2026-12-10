@@ -273,7 +273,7 @@ def summarize(rows):
     per_repo = {}
     groups = {g: {"prs": 0, "pass": 0, "hold": 0, "not_run": 0} for g in WATCHED}
     for r in rows:
-        for g in r.get("groups") or []:
+        for g in r.get("groups") or watched_groups(r.get("files") or []):
             d = r.get("decision")
             groups[g]["prs"] += 1
             groups[g]["not_run" if d not in ("pass", "hold") else d] += 1
