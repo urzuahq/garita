@@ -8,7 +8,8 @@ Author: beauwilliams
 # 8 — A regenerate-and-diff check
 
 > **Accepted, 2026-11-29.** The maintainer accepted this record, in answer to "Mark garita's
-> RFCs 6-10 Accepted?": "accept all five now" (decision 388).
+> RFCs 6-10 Accepted?": "accept all five now" (decision 388). Amended 2026-12-10: Phase 1 merged
+> before Phase 0; see Phases.
 
 ## Summary
 
@@ -207,13 +208,15 @@ task runner's (RFC-1 §10), and a generator that wants one names its variable in
 
 ## Phases
 
-- **Phase 0: builtins run,** as RFC-7's Phase 0. This record does not run before it. RFC-6 lands
-  first if the check is to be placed in a stage.
+- **Phase 0: builtins run,** as RFC-7's Phase 0. It was written to come first, and Phase 1 merged
+  before it (decision 445, the maintainer's): Phase 1 as #72 (e2fc6ef, 2026-11-30) and Phase 0 as
+  #76 (d02de85, 2026-12-01). RFC-6 lands first if the check is to be placed in a stage.
 - **Phase 1:** `regenerated` with `generate`, `paths` and `env`, the extracted directory, the
-  environment allowlist, the six rules and `repro_argv`. Done when garita's own
-  `.garita/config.yaml` holds the `contract-sums` check, a test shows it failing on a hand-edited
-  `SHA256SUMS`, failing on a schema whose checksum line was deleted, and passing on a regenerated
-  one, and the working tree and index are unchanged after each.
+  environment allowlist, the six rules and `repro_argv`. It merged as #72, ahead of Phase 0 (#76),
+  by decision 445. Done when garita's own `.garita/config.yaml` holds the `contract-sums` check, a
+  test shows it failing on a hand-edited `SHA256SUMS`, failing on a schema whose checksum line was
+  deleted, and passing on a regenerated one, and the working tree and index are unchanged after
+  each.
 
 ## Open questions
 
