@@ -511,7 +511,8 @@ configurable the level."
    Until it is answered, §6's fail-closed form holds for them.
    Also open:
    - How many members of group X must approve a content-based need. Until settled, one approval from
-     a member of X meets it unless urzua's finding states a count.
+     a member of X meets it, and a need whose finding carries a field garita does not understand,
+     such as a count, stays unmet.
 2. **Per-path required reviewers.** Whether the forge's per-path `required_reviewers` rules are
    available on the plans of all five of the organization's repositories, and how their
    `file_patterns` match paths. Until both are settled, any class with `approvals` of 2 or more is
