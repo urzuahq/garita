@@ -65,37 +65,116 @@ done
 # email no account owns as unattributed. A bot's noreply address links to its
 # account only with the numeric id prefix (`<id>+<name>[bot]@users.noreply...`),
 # so a literal must have that form. The run-time form builds the same address
-# from the token action's `app-slug` output and a looked-up id; it is accepted
-# only in a workflow that reads that output.
-var='\$\{?[A-Za-z_][A-Za-z0-9_]*\}?'
+# from variables the workflow assigns from the token action's `app-slug` output
+# and a `gh api /users/<slug>[bot]` id lookup; no other variables are accepted.
+#
+# Every channel that sets an identity is read: `user.name`/`user.email`,
+# `--author`, GIT_AUTHOR_*/GIT_COMMITTER_*, and action inputs named like
+# `git-user-email`, `git-user-name` or `author`.
 literal_email='^[0-9]+\+[A-Za-z0-9._-]+\[bot\]@users\.noreply\.github\.com$'
-runtime_email="^${var}\\+${var}\\[bot\\]@users\\.noreply\\.github\\.com\$"
+runtime_email='^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\+\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\[bot\]@users\.noreply\.github\.com$'
 literal_name='^[A-Za-z0-9._-]+\[bot\]$'
-runtime_name="^${var}\\[bot\\]\$"
+runtime_name='^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\[bot\]$'
+author_form='^(.*[^[:space:]])[[:space:]]*<(.*)>$'
+occurrence='(user\.(name|email)[[:space:]=]+|GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)[[:space:]]*[:=][[:space:]]*|--author[[:space:]=][[:space:]]*)'
+input_key='^[[:space:]]*(-[[:space:]]+)?([A-Za-z0-9_-]*(user[-_]email|user[-_]name|author|committer)[A-Za-z0-9_-]*):[[:space:]]*(.*)$'
+slug_assign='^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*):[[:space:]]*\$\{\{[[:space:]]*steps\.[A-Za-z0-9_-]+\.outputs\.app-slug[[:space:]]*\}\}[[:space:]]*$'
+
+slugs=" "
+ids=" "
+
+check_name() {
+  [[ $1 =~ $literal_name ]] && return 0
+  [[ $1 =~ $runtime_name ]] && [[ $slugs == *" ${BASH_REMATCH[1]} "* ]]
+}
+
+check_email() {
+  [[ $1 =~ $literal_email ]] && return 0
+  [[ $1 =~ $runtime_email ]] && [[ $ids == *" ${BASH_REMATCH[1]} "* ]] && [[ $slugs == *" ${BASH_REMATCH[2]} "* ]]
+}
+
+check_author() {
+  [[ $1 =~ $author_form ]] || return 1
+  local n=${BASH_REMATCH[1]} e=${BASH_REMATCH[2]}
+  check_name "$n" && check_email "$e"
+}
+
+# Sets $value to the quoted word at the start of $1, or to the unquoted word up
+# to whitespace, a quote or a shell operator.
+read_value() {
+  local r=$1
+  if [[ $r == \"* ]]; then r=${r#\"}; value=${r%%\"*}
+  elif [[ $r == \'* ]]; then r=${r#\'}; value=${r%%\'*}
+  else value=${r%%[[:space:]\"\'\\\;\&\|]*}
+  fi
+}
+
+check_identity() {
+  local label=$1 kind=$2 ok=1
+  case $kind in
+    name) check_name "$value" && ok=0 ;;
+    email) check_email "$value" && ok=0 ;;
+    *) check_author "$value" && ok=0 ;;
+  esac
+  if [ "$ok" -ne 0 ]; then
+    echo "::error file=$wf,line=$lineno::git identity $label '$value' is not a GitHub-linked identity: use <id>+<name>[bot]@users.noreply.github.com, or build it at run time from the token action's app-slug output and a gh api id lookup"
+    fail=1
+  fi
+}
+
+kind_of() {
+  case ${1,,} in
+    *email*) kind=email ;;
+    *name*) kind=name ;;
+    *) kind=author ;;
+  esac
+}
 
 for wf in "$workflows_dir"/*.yml; do
   [ -e "$wf" ] || continue
-  runtime=0
-  grep -q 'outputs\.app-slug' "$wf" && runtime=1
-  while IFS= read -r hit; do
-    lineno=${hit%%:*}
-    text=${hit#*:}
-    case "$text" in [[:space:]]*'#'*) continue ;; esac
-    key=$(printf '%s' "$text" | sed -E 's/.*user\.(name|email)[ =]+.*/\1/')
-    value=$(printf '%s' "$text" | sed -E 's/.*user\.(name|email)[ =]+//; s/[[:space:]\\]+$//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')
-    ok=0
-    if [ "$key" = email ]; then
-      [[ $value =~ $literal_email ]] && ok=1
-      [ "$runtime" -eq 1 ] && [[ $value =~ $runtime_email ]] && ok=1
-    else
-      [[ $value =~ $literal_name ]] && ok=1
-      [ "$runtime" -eq 1 ] && [[ $value =~ $runtime_name ]] && ok=1
+  slugs=" "
+  ids=" "
+  if grep -q 'actions/create-github-app-token@' "$wf"; then
+    while IFS= read -r text; do
+      [[ $text =~ $slug_assign ]] && slugs+="${BASH_REMATCH[1]} "
+    done < "$wf"
+    for slug in $slugs; do
+      id_assign='^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=\$\(gh api "/users/\$\{'$slug'\}%5Bbot%5D"[[:space:]].*\.id\)[[:space:]]*$'
+      while IFS= read -r text; do
+        [[ $text =~ $id_assign ]] && ids+="${BASH_REMATCH[1]} "
+      done < "$wf"
+    done
+  fi
+
+  lineno=0
+  while IFS= read -r text; do
+    lineno=$((lineno + 1))
+    trimmed=${text#"${text%%[![:space:]]*}"}
+    [[ $trimmed == '#'* ]] && continue
+
+    rest=$text
+    while [[ $rest =~ $occurrence ]]; do
+      m=${BASH_REMATCH[0]}
+      rest=${rest#*"$m"}
+      read_value "$rest"
+      case $m in
+        user.name*) check_identity user.name name ;;
+        user.email*) check_identity user.email email ;;
+        GIT_*_NAME*) check_identity "${m%%[[:space:]:=]*}" name ;;
+        GIT_*_EMAIL*) check_identity "${m%%[[:space:]:=]*}" email ;;
+        *) check_identity --author author ;;
+      esac
+    done
+
+    if [[ $text =~ $input_key ]]; then
+      key=${BASH_REMATCH[2]}
+      read_value "${BASH_REMATCH[4]}"
+      if [[ $key != GIT_@(AUTHOR|COMMITTER)_* ]]; then
+        kind_of "$key"
+        check_identity "$key" "$kind"
+      fi
     fi
-    if [ "$ok" -eq 0 ]; then
-      echo "::error file=$wf,line=$lineno::git user.$key '$value' is not a GitHub-linked identity: use <id>+<name>[bot]@users.noreply.github.com, or build it at run time from the token action's app-slug output"
-      fail=1
-    fi
-  done < <(grep -nE 'user\.(name|email)[ =]' "$wf")
+  done < "$wf"
 done
 
 [ "$fail" -eq 0 ] && echo "::notice::release invariants hold: manifest $version, newest tag ${latest_tag:-none}, $pending fragment(s) pending"
