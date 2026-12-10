@@ -1,8 +1,8 @@
 ---
 Stable-Id: 01M9GQ4DQV38ZTMV85BQG6YHTJ
-Status: Open
+Status: Fixed
 Found-in: review of #163 (MILE-5)
-Realized-by:
+Realized-by: code:rust/crates/garita-core/src/weakening.rs, test:rust/crates/garita-core/src/weakening.rs, test:rust/crates/garita-io/tests/engine/weakening.rs
 ---
 # 4 — Python assertions wrapped in a block read as whitespace
 
@@ -37,3 +37,4 @@ is visible but not refused.
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-10 | Filed | structural |
+> | 2026-12-10 | Fixed: `if False:`, `if 0:`, `while False:` and `while 0:` are Python skip markers, so the wrap is `skip-added`; a function defined and never called is still not read; RFC-7 §3 lists the pattern | structural |

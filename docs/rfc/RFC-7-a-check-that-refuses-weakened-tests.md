@@ -206,7 +206,7 @@ and the repository's own `skip_markers` and `assertions`, which apply to every f
 - Python
   - test definitions: `^\s*(async\s+)?def\s+(test_\w+)`;
   - skip markers: `@pytest\.mark\.(skip|skipif|xfail)\b`, `\bpytest\.(skip|xfail)\s*\(`,
-    `@unittest\.(skip\w*|expectedFailure)\b`;
+    `@unittest\.(skip\w*|expectedFailure)\b`, `^\s*(if|while)\s*\(*\s*(False|0)\s*\)*\s*:`;
   - assertions: `^\s*assert\b`, `\bself\.assert\w+\s*\(`, `\bpytest\.raises\s*\(`.
 
 The boundary `(^|[^\w.$])` keeps `it(` from matching `commit(` or `submit(`, and `it.fails` from
@@ -214,6 +214,14 @@ matching `latest.fails(`. `#[should_panic]`, `test.failing` and `it.fails` inver
 only when its body fails, so the failure a change was meant to fix becomes the passing result. `.only(` is a skip
 marker because focusing one test skips every other test in the file. `todo!()` added to a test
 body turns the test into one that fails or is ignored by design.
+
+`if False:` and its kin (`if 0:`, `while False:`, `while 0:`, with or without parentheses) are Python
+skip markers because the block never runs: wrapping a test's assertions in one leaves a test that
+passes and checks nothing. A whitespace-only re-indent of those assertions stays quiet (§3), so the
+added header is the one finding. The pattern is anchored to the start of the line and ends at the
+colon, so `if False_flag:`, `if not False:`, `if x == False:` and a string that contains the text do
+not match; a chain such as `if False and x:` is out of scope. A block that can run, such as `with`,
+`for` or `try`, is not a marker.
 
 ### 4. What it reports
 

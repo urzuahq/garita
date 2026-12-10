@@ -532,7 +532,7 @@ fn a_python_test_re_indented_into_another_scope_is_a_deleted_test() {
     let repo = python_repo();
     let nested = PYTHON_TEST.replace(
         "    def test_subtracts(self):\n        assert 2 - 1 == 1\n",
-        "    if False:\n        def test_subtracts(self):\n            assert 2 - 1 == 1\n",
+        "    if flag:\n        def test_subtracts(self):\n            assert 2 - 1 == 1\n",
     );
     repo.write("tests/test_math.py", &nested);
     let report = push(&repo);
@@ -543,14 +543,40 @@ fn a_python_test_re_indented_into_another_scope_is_a_deleted_test() {
 }
 
 #[test]
-fn a_python_assertion_wrapped_in_a_block_is_not_an_edit() {
+fn a_python_assertion_wrapped_in_a_block_that_never_runs_is_a_skip() {
     let repo = python_repo();
     let wrapped = PYTHON_TEST.replace(
         "        assert 1 + 1 == 2\n",
-        "        with open('x'):\n            assert 1 + 1 == 2\n",
+        "        if False:\n            assert 1 + 1 == 2\n",
     );
     repo.write("tests/test_math.py", &wrapped);
     let report = push(&repo);
-    assert!(weakenings(&report).is_empty(), "{:?}", report.findings);
-    assert_eq!(risk(&report)["class"], "standard");
+    assert_eq!(
+        weakenings(&report),
+        [w("skip-added", "tests/test_math.py", Some(3))]
+    );
+    assert_escalated(&report, "skip-added", "tests/test_math.py", Some(3));
+}
+
+#[test]
+fn a_python_assertion_wrapped_in_a_real_block_is_not_an_edit() {
+    for header in [
+        "with pytest.raises(ValueError):",
+        "for x in cases:",
+        "if flag:",
+    ] {
+        let repo = python_repo();
+        let wrapped = PYTHON_TEST.replace(
+            "        assert 1 + 1 == 2\n",
+            &format!("        {header}\n            assert 1 + 1 == 2\n"),
+        );
+        repo.write("tests/test_math.py", &wrapped);
+        let report = push(&repo);
+        assert!(
+            weakenings(&report).is_empty(),
+            "{header}: {:?}",
+            report.findings
+        );
+        assert_eq!(risk(&report)["class"], "standard", "{header}");
+    }
 }
