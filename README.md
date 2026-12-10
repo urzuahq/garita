@@ -10,13 +10,15 @@ score that lets routine agent changes through, with its misses published.
 
 When agents write most of the code, asking a person to review every change is the bottleneck.
 garita sizes review by risk instead. A **risk class** is a level you declare in
-`.garita/config.yaml`, with the checks a change in it must pass and the approvals it needs. A
-**routine** path, such as docs, is one where a change merges once its checks pass. A **protected
-path**, such as a workflow that gates merges or the release config, is one where a change also
-waits for a person. A change takes the highest class of any path it touches.
+`.garita/config.yaml`, with the number of approvals a change in it needs, and you map paths to
+classes. A **routine** path, such as docs, is in a class with no approvals: a change there merges
+once its checks pass. A **protected path**, such as a workflow that gates merges or the release
+config, is in a class that needs an approval: a change there also waits for a person. A change
+takes the highest class of any path it touches.
 
 garita sits on top of CODEOWNERS and branch protection rather than replacing them: GitHub still
-enforces who approves, and garita says which change needs a person. garita runs the checks each class needs, from linters and tests to
+enforces who approves, and garita says which change needs a person. garita runs the checks that
+cover the paths a change touches, from linters and tests to
 [urzua](https://github.com/urzuahq/urzua), which checks a repository's records, at the narrowest
 scope that covers the risk. Agents, git hooks and CI all get the same machine-first verdict: a
 `status`, typed `findings` and a `next_action`.
