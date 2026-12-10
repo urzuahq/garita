@@ -9,6 +9,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fail=0
 n=0
+u="$tmp/urzua.yaml"
+printf '%s\n' 'authority:' '  gates:' '    - paths: ["Makefile"]' >"$u"
+export PROTECTED_MATCH_FLOOR=""
 
 # Sets c and o to a fresh config and CODEOWNERS pair that match.
 fresh() {
@@ -45,7 +48,7 @@ EOF
 
 expect() { # want description [extra args]
   local want="$1" desc="$2" got
-  "$check" "$c" "$o" >/dev/null 2>&1
+  "$check" "$c" "$o" "$u" >/dev/null 2>&1
   got=$?
   if [ "$got" -ne "$want" ]; then
     echo "  FAIL  $desc (want exit $want, got $got)"
@@ -96,6 +99,14 @@ expect 2 "a config with no protected list"
 
 fresh; c="$tmp/missing.yaml"
 expect 2 "a config that cannot be read"
+
+fresh; PROTECTED_MATCH_FLOOR="Makefile"
+expect 0 "a floor path in the config and urzua's gates"
+fresh; PROTECTED_MATCH_FLOOR="Makefile"; sed -i '/Makefile/d' "$c" "$o"
+expect 1 "a floor path dropped from both the config and CODEOWNERS"
+fresh; PROTECTED_MATCH_FLOOR="rust/Cargo.lock"
+expect 1 "a floor path missing from urzua's gates"
+PROTECTED_MATCH_FLOOR=""
 
 if [ "$fail" -eq 0 ]; then echo "protected-match: all cases passed"; else echo "protected-match: FAILURES"; fi
 exit "$fail"

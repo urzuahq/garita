@@ -3,4 +3,13 @@
 /.github/release-paths                                                       @beauwilliams
 /knope.toml                                                                  @beauwilliams
 /rust/Cargo.toml                                                             @beauwilliams
+/rust/Cargo.lock                                                             @beauwilliams
+/rust/rust-toolchain.toml                                                    @beauwilliams
+/rust/deny.toml                                                              @beauwilliams
+build.rs                                                                     @beauwilliams
+/.cargo/                                                                     @beauwilliams
+/rust/.cargo/                                                                @beauwilliams
+/Makefile                                                                    @beauwilliams
 /scripts/install.sh                                                          @beauwilliams
+/scripts/contract-check.sh                                                   @beauwilliams
+/scripts/conform-fixture.sh                                                  @beauwilliams

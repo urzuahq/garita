@@ -4,15 +4,38 @@
 # CODEOWNERS line with no protected entry. garita's built-in protected set
 # needs no entry in the config.
 #
-# usage: protected-match.sh [config [codeowners]]   (default: .garita/config.yaml .github/CODEOWNERS)
+# It also fails when either file, or urzua's authority gates, drops a path on the
+# floor below: the always-you list of decision 2607, which only a person may shrink.
+#
+# usage: protected-match.sh [config [codeowners [urzua]]]   (default: .garita/config.yaml .github/CODEOWNERS .urzua/config.yaml)
 # exit:  0 when they match, 1 on drift, 2 when a file cannot be read or parsed.
 set -uo pipefail
 
 config="${1:-.garita/config.yaml}"
 codeowners="${2:-.github/CODEOWNERS}"
-[ "$#" -le 2 ] || { echo "usage: protected-match.sh [config [codeowners]]" >&2; exit 2; }
+urzua="${3:-.urzua/config.yaml}"
+[ "$#" -le 3 ] || { echo "usage: protected-match.sh [config [codeowners [urzua]]]" >&2; exit 2; }
 [ -r "$config" ] || { echo "protected-match: cannot read $config" >&2; exit 2; }
 [ -r "$codeowners" ] || { echo "protected-match: cannot read $codeowners" >&2; exit 2; }
+[ -r "$urzua" ] || { echo "protected-match: cannot read $urzua" >&2; exit 2; }
+
+default_floor='.github/workflows/**
+.github/scripts/**
+.github/release-paths
+knope.toml
+rust/Cargo.toml
+rust/Cargo.lock
+rust/rust-toolchain.toml
+rust/deny.toml
+**/build.rs
+.cargo/**
+rust/.cargo/**
+Makefile
+scripts/install.sh
+scripts/contract-check.sh
+scripts/conform-fixture.sh'
+# The test harness swaps in its own floor; CI runs this with the default.
+floor="${PROTECTED_MATCH_FLOOR-$default_floor}"
 
 builtin='.garita/**
 .github/workflows/**
@@ -82,6 +105,13 @@ while IFS= read -r p; do
   echo "protected-match: CODEOWNERS pattern $p has no protected entry in $config"
   fail=1
 done <<<"$owned"
+
+while IFS= read -r p; do
+  [ -n "$p" ] || continue
+  grep -qxF -- "$p" <<<"$protected" || { echo "protected-match: $config drops $p from risk.protected, which is on the always-you floor"; fail=1; }
+  u="${p%/\*\*}"
+  grep -qF -- "\"$u\"" "$urzua" || { echo "protected-match: $urzua has no authority gate path \"$u\", which is on the always-you floor"; fail=1; }
+done <<<"$floor"
 
 [ "$fail" -eq 0 ] && echo "protected-match: $(grep -c . <<<"$protected") protected paths match CODEOWNERS"
 exit "$fail"

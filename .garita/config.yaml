@@ -12,10 +12,19 @@ risk:
     - ".github/release-paths"
     - "knope.toml"
     - "rust/Cargo.toml"
+    - "rust/Cargo.lock"
+    - "rust/rust-toolchain.toml"
+    - "rust/deny.toml"
+    - "**/build.rs"
+    - ".cargo/**"
+    - "rust/.cargo/**"
+    - "Makefile"
     - "scripts/install.sh"
+    - "scripts/contract-check.sh"
+    - "scripts/conform-fixture.sh"
   match:
     - { paths: ["docs/**", "**/*.md", ".changeset/**", "scripts/*-test.sh"], class: routine }
-    - { paths: ["rust/**", "scripts/**", "Makefile"], class: standard }
+    - { paths: ["rust/**", "scripts/**"], class: standard }
     - { paths: ["docs/rfc/**", "rust/crates/garita-core/tests/contract/VERSION", "rust/crates/garita-core/tests/contract/SHA256SUMS", "rust/crates/garita-core/tests/contract/*.schema.json"], class: guarded }
     - paths:
         - "rust/crates/garita-core/src/{verdict,report,risk,policy,judge,glob,native}.rs"
@@ -23,7 +32,7 @@ risk:
         - "rust/crates/garita-io/src/engine/{select,scope,risk,policy,judge,judge_query,native,session,checks}.rs"
         - "rust/crates/garita-io/src/hooks.rs"
       class: guarded
-    - paths: [".urzua/**", ".orch/**", ".podio/**", ".github/CODEOWNERS", "rust/Cargo.lock", "**/build.rs", ".cargo/**", "rust/.cargo/**", "rust/deny.toml", "rust/rust-toolchain.toml", ".gitattributes", "Makefile"]
+    - paths: [".garita/**", ".urzua/**", ".orch/**", ".podio/**", ".github/CODEOWNERS", ".gitattributes"]
       class: guarded
 checks:
   contract-sums:
