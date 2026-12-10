@@ -37,7 +37,8 @@ def judge(args, repo_dir, base, head):
     return report, round((time.monotonic() - started) * 1000)
 
 
-def replay_card(args, card):
+def replay_card(args, card, judge_fn=None):
+    judge_fn = judge_fn or judge
     ap = card.get("apply") or {}
     row = {"id": card["id"], "title": card.get("title"), "since": card["since"], "skipped": bool(card.get("skipped"))}
     if not ap.get("patch") or not ap.get("repo"):
@@ -63,7 +64,7 @@ def replay_card(args, card):
                             "error": f"patch does not apply at the base: {applied.stderr.strip()[:160]}"}
                 git(wt, *IDENTITY, "commit", "--quiet", "--no-verify", "-m", f"Apply card {card['id']}")
                 head = git(wt, "rev-parse", "HEAD").stdout.strip()
-                report, wall_ms = judge(args, bare, base, head)
+                report, wall_ms = judge_fn(args, bare, base, head)
             finally:
                 git(bare, "worktree", "remove", "--force", str(wt))
     except (RuntimeError, subprocess.TimeoutExpired, json.JSONDecodeError, IndexError, OSError) as e:
@@ -78,6 +79,7 @@ def replay_card(args, card):
         "model": verdict.get("model"), "prompt_version": verdict.get("prompt_version"),
         "latency_ms": report.get("duration_ms"), "wall_ms": wall_ms,
         "input_tokens": examined.get("input_tokens"), "diff_chars_sent": examined.get("diff_chars_sent"),
+        **(report.get("extra") or {}),
     }
 
 
