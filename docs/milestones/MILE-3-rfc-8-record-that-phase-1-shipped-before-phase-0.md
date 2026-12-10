@@ -1,6 +1,6 @@
 ---
 Stable-Id: 01M8RDE72CQMG4BV6PGK3TM77C
-Status: Planned
+Status: Done
 Phase: 0
 Track: rfc-8
 Blocked-on: —
@@ -17,11 +17,12 @@ Maintainer decision 445 merged RFC-8 Phase 1 ahead of Phase 0. RFC-8's text stil
 
 ## Done means
 
-- `docs/rfc/RFC-8-a-regenerate-and-diff-check.md`, in its Phases section, states that Phase 1 merged before Phase 0 and cites maintainer decision 445; `grep -n "445" docs/rfc/RFC-8-a-regenerate-and-diff-check.md` finds the line.
-- The same section names #72 and #76 as the pull requests that delivered Phase 1 and Phase 0.
+- `docs/rfc/RFC-8-a-regenerate-and-diff-check.md`, in its Phases section, states that Phase 1 merged before Phase 0 and cites maintainer decision 445; `grep -n "445" docs/rfc/RFC-8-a-regenerate-and-diff-check.md` finds the line. — evidence: spec:docs/rfc/RFC-8-a-regenerate-and-diff-check.md
+- The same section names #72 and #76 as the pull requests that delivered Phase 1 and Phase 0. — evidence: spec:docs/rfc/RFC-8-a-regenerate-and-diff-check.md
 
 > **Revision log**
 >
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
+| 2026-12-10 | Done: RFC-8's Phases section now says Phase 1 (#72, e2fc6ef) merged before Phase 0 (#76, d02de85), by decision 445. Both items cite the amended file. | evidence |
