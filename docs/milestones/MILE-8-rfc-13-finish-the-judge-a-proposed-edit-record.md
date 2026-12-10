@@ -1,9 +1,8 @@
 ---
 Stable-Id: 01M8STNYTSBBZSGJXG69WBFEN3
-Status: Planned
+Status: Done
 Phase: 0
 Track: rfc-13
-Blocked-on: urzua's answer to the part of RFC-13 open question (a) on reading its configuration at a given commit
 ---
 # 8 — RFC-13: finish the judge-a-proposed-edit record
 
@@ -19,10 +18,10 @@ Open questions (a) to (d) depend on urzua. urzua has answered (b) to (d) and par
 
 ## Done means
 
-- urzua's answers to (a) to (d) are in the record, each with the date and who gave it, and each default that an answer replaces is removed or restated. Question (e), context from the work tree, is settled in the record by its stated default and needs no answer from urzua.
-- RFC-13 §4 uses the finding shape from (b), and its Phase 1 text no longer lists (a) and (b) as unanswered.
-- RFC-13 is merged to main with Status Draft, and `urzua check` passes.
-- RFC-13's References point to RFC-12 and RFC-11 as merged (MILE-7, MILE-6), if both have landed by then.
+- urzua's answers to (a) to (d) are in the record, each with the date and who gave it, and each default that an answer replaces is removed or restated. Question (e), context from the work tree, is settled in the record by its stated default and needs no answer from urzua. — evidence: spec:docs/rfc/RFC-13-judging-a-proposed-edit.md
+- RFC-13 §4 uses the finding shape from (b), and its Phase 1 text no longer lists (a) and (b) as unanswered. — evidence: spec:docs/rfc/RFC-13-judging-a-proposed-edit.md
+- RFC-13 is merged to main with Status Draft, and `urzua check` passes. — evidence: spec:docs/rfc/RFC-13-judging-a-proposed-edit.md
+- RFC-13's References point to RFC-12 and RFC-11 as merged (MILE-7, MILE-6), if both have landed by then. — evidence: spec:docs/rfc/RFC-13-judging-a-proposed-edit.md
 
 > **Revision log**
 >
@@ -30,3 +29,4 @@ Open questions (a) to (d) depend on urzua. urzua has answered (b) to (d) and par
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
 > | 2026-12-02 | urzua's answers to (b) to (d) and the entry point of (a) folded into RFC-13; (e) settled by its default; configuration at a commit stays open with its fail-closed default | structural |
+> | 2026-12-10 | Done: delivered by #101 (d6c2c6e); each item cites the record it amended | evidence |
