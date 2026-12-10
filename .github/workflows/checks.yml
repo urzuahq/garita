@@ -82,6 +82,19 @@ jobs:
       - name: cargo build
         working-directory: rust
         run: cargo build -p garita-cli --locked
+      - name: the run reports conform to the stages spec (RFC-15), with everystate 0.4.5 pinned and checksummed
+        run: |
+          set -euo pipefail
+          version=0.4.5
+          sha256=cb46fd98f2da9b2dd45264e448d971f8d445a17e2c7c31b2d4d5117f6309ed64
+          mkdir -p "$RUNNER_TEMP/everystate" && cd "$RUNNER_TEMP/everystate"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o everystate.crate "https://static.crates.io/crates/everystate/everystate-$version.crate"
+          echo "$sha256  everystate.crate" | shasum -a 256 -c -
+          tar -xzf everystate.crate
+          cargo install --quiet --locked --root "$RUNNER_TEMP/everystate" --path "everystate-$version"
+          export PATH="$RUNNER_TEMP/everystate/bin:$PATH"
+          cd "$GITHUB_WORKSPACE"
+          scripts/stage-conform.sh rust/target/debug/garita
       - name: a repository where garita doctor passes, with garita on PATH
         run: |
           scripts/conform-fixture.sh rust/target/debug/garita "$RUNNER_TEMP/garita-fixture"

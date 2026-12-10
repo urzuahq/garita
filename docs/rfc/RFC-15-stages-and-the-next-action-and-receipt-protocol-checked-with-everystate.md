@@ -1,6 +1,6 @@
 ---
 Stable-Id: 01M9GQPEM1ZVE6X2B9D5597Z4S
-Status: Draft
+Status: Discussion
 Date: 2026-12-10
 Author: beauwilliams
 ---
