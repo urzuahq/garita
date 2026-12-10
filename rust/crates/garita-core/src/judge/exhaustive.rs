@@ -1,5 +1,5 @@
-//! RFC-10 style exhaustive suites for RFC-13 §1 and §2: combining the two sides' definitions,
-//! routing paths to checks, and the strictest verdict, each against a reference stated directly.
+//! RFC-10 style exhaustive suites for RFC-13 §1 and §2: the checks the target ref marks, routing
+//! paths to checks, and the strictest verdict, each against a reference stated directly.
 
 use std::time::Duration;
 
@@ -80,8 +80,8 @@ fn selected(check: &Check, path: &str) -> bool {
     (check.globs.is_empty() || hits(&check.globs, path)) && !hits(&check.exclude, path)
 }
 
-/// What one session check is, seen from outside: its side, tool, paths, timeout and floor.
-type Seen = (Side, String, Vec<&'static str>, Duration, Severity);
+/// What one session check is, seen from outside: its tool, paths, timeout and floor.
+type Seen = (String, Vec<&'static str>, Duration, Severity);
 
 fn tool(form: &CheckForm) -> String {
     match form {
@@ -90,127 +90,61 @@ fn tool(form: &CheckForm) -> String {
     }
 }
 
-/// RFC-13 §2 stated directly.
-fn reference(base: &Option<Check>, tip: &Option<Check>) -> Vec<Seen> {
-    match (base, tip) {
-        (Some(b), Some(t)) if b.form == t.form => {
-            let Some(timeout) = [b.session, t.session].into_iter().flatten().min() else {
-                return Vec::new();
-            };
-            let owned = PATHS
-                .into_iter()
-                .filter(|p| {
-                    let wanted = b.globs.is_empty()
-                        || t.globs.is_empty()
-                        || hits(&b.globs, p)
-                        || hits(&t.globs, p);
-                    let dropped = hits(&b.exclude, p) && hits(&t.exclude, p);
-                    wanted && !dropped
-                })
-                .collect();
-            let floor = if b.min_severity == Severity::Info || t.min_severity == Severity::Info {
-                Severity::Info
-            } else {
-                Severity::Error
-            };
-            vec![(Side::Both, tool(&b.form), owned, timeout, floor)]
-        }
-        _ => [(Side::MergeBase, base), (Side::Tip, tip)]
-            .into_iter()
-            .filter_map(|(side, c)| {
-                let c = c.as_ref()?;
-                let owned = PATHS.into_iter().filter(|p| selected(c, p)).collect();
-                Some((side, tool(&c.form), owned, c.session?, c.min_severity))
-            })
-            .collect(),
-    }
+/// RFC-13 §2 stated directly: a check marked at the target ref runs as it is defined there.
+fn reference(check: &Option<Check>) -> Vec<Seen> {
+    check
+        .iter()
+        .filter_map(|c| {
+            let owned = PATHS.into_iter().filter(|p| selected(c, p)).collect();
+            Some((tool(&c.form), owned, c.session?, c.min_severity))
+        })
+        .collect()
 }
 
-const COMBINE_COVERS: [&str; 5] = [
-    "one definition, marked",
-    "alike on both sides, one marked",
-    "alike on both sides, globs wider than either",
-    "alike on both sides, an exclude on one side only keeps the path",
-    "different tools, both marked",
-];
-
-fn combining(mutation: Mutation) -> usize {
+#[test]
+fn the_session_checks_agree_with_the_reference() {
     let defs = definitions();
     assert_eq!(defs.len(), 73);
-    let mut covers = Covers::new(&COMBINE_COVERS);
-    let mut cases = 0;
-    for base in &defs {
-        for tip in &defs {
-            let (b, t) = (config_of(base), config_of(tip));
-            let actual: Vec<Seen> = combine_in(Some(&b), Some(&t), mutation)
-                .iter()
-                .map(|c| {
-                    let owned = PATHS.into_iter().filter(|p| c.owns(p)).collect();
-                    (c.side, tool(&c.form), owned, c.timeout, c.min_severity)
-                })
-                .collect();
-            let expected = reference(base, tip);
-            assert_eq!(actual, expected, "combine disagrees: {base:?} {tip:?}");
-            if let (Some(b), Some(t)) = (base, tip) {
-                let alike = b.form == t.form;
-                let marked = usize::from(b.session.is_some()) + usize::from(t.session.is_some());
-                covers.hit(COMBINE_COVERS[1], alike && marked == 1);
-                let wider = expected.first().is_some_and(|(_, _, owned, _, _)| {
-                    owned.iter().any(|p| !selected(b, p)) && owned.iter().any(|p| !selected(t, p))
-                });
-                covers.hit(COMBINE_COVERS[2], alike && wider);
-                covers.hit(
-                    COMBINE_COVERS[3],
-                    alike
-                        && marked > 0
-                        && PATHS.iter().any(|p| {
-                            hits(&b.exclude, p)
-                                && !hits(&t.exclude, p)
-                                && !b.globs.is_empty()
-                                && hits(&b.globs, p)
-                        }),
-                );
-                covers.hit(COMBINE_COVERS[4], !alike && marked == 2);
-            } else {
-                covers.hit(COMBINE_COVERS[0], !expected.is_empty());
-            }
-            cases += 1;
-        }
+    let mut marked = 0;
+    for def in &defs {
+        let actual: Vec<Seen> = session_checks(&config_of(def))
+            .iter()
+            .map(|c| {
+                let owned = PATHS.into_iter().filter(|p| c.owns(p)).collect();
+                (tool(&c.form), owned, c.timeout, c.min_severity)
+            })
+            .collect();
+        let expected = reference(def);
+        assert_eq!(actual, expected, "session_checks disagrees: {def:?}");
+        marked += expected.len();
     }
-    covers.assert_reached("combine");
-    cases
+    assert_eq!(marked, 48);
 }
 
-#[test]
-fn combining_the_two_sides_agrees_with_the_reference() {
-    assert_eq!(combining(Mutation::None), 5_329);
-}
-
-#[test]
-#[should_panic(expected = "combine disagrees")]
-fn twin_intersecting_the_globs_disagrees() {
-    combining(Mutation::IntersectGlobs);
-}
-
-const REASONS: [Reason; 7] = [
+const REASONS: [Reason; 8] = [
     Reason::NotCanonical,
     Reason::GitDir,
     Reason::Unreadable,
     Reason::BuiltInProtected,
     Reason::NeedsPerson,
     Reason::Ask,
+    Reason::NotRead,
     Reason::NoPersonNeeded,
 ];
+
+fn allowed(reason: Reason) -> bool {
+    matches!(reason, Reason::NoPersonNeeded | Reason::NotRead)
+}
 
 fn answer_with(path: &str, reason: Reason) -> PathAnswer {
     PathAnswer {
         path: path.to_string(),
         kind: match reason {
-            Reason::NoPersonNeeded => Kind::Allow,
+            r if allowed(r) => Kind::Allow,
             Reason::Ask => Kind::Ask,
             _ => Kind::Refuse,
         },
-        needs_person: reason != Reason::NoPersonNeeded,
+        needs_person: !allowed(reason),
         reason,
         whom: None,
         class: None,
@@ -238,7 +172,7 @@ fn verdicts(mutation: Mutation) -> usize {
                 .find(|c| c.session.is_some())
                 .unwrap()
         });
-        combine(Some(&c), None).remove(0)
+        session_checks(&c).remove(0)
     };
     let base: ObjectId = "5d41402abc4b2a76b9719d911017c592a3f0b2c1".parse().unwrap();
     let names = [["docs/a.md", "src/b.rs"], ["src/a.rs", "docs/b.md"]];
@@ -301,9 +235,7 @@ fn verdicts(mutation: Mutation) -> usize {
                     let (verdict, paths) = decide_in(&base, None, &asked, given, mutation);
                     let expected: Vec<Kind> = (0..count)
                         .map(|i| {
-                            let refused = reasons[i] != Reason::NoPersonNeeded
-                                || causes & (1 << i) != 0
-                                || call;
+                            let refused = !allowed(reasons[i]) || causes & (1 << i) != 0 || call;
                             if refused { Kind::Refuse } else { Kind::Allow }
                         })
                         .collect();
@@ -319,7 +251,7 @@ fn verdicts(mutation: Mutation) -> usize {
                     assert_eq!(verdict.bound.len(), count);
                     covers.hit(
                         VERDICT_COVERS[2],
-                        call && reasons.iter().all(|r| *r == Reason::NoPersonNeeded),
+                        call && reasons.iter().all(|r| allowed(*r)),
                     );
                     covers.hit(VERDICT_COVERS[3], top == Kind::Allow);
                     covers.hit(
@@ -337,7 +269,7 @@ fn verdicts(mutation: Mutation) -> usize {
 
 #[test]
 fn routing_and_the_verdict_agree_with_the_reference() {
-    assert_eq!(verdicts(Mutation::None), 2 * (7 * 4 + 49 * 8));
+    assert_eq!(verdicts(Mutation::None), 2 * (8 * 4 + 64 * 8));
 }
 
 #[test]

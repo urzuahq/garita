@@ -13,10 +13,12 @@ use super::plan::{Plan, Unit};
 use super::turbo::{self, TaskLog};
 use crate::process::{self, Invocation, Outcome};
 use crate::receipts;
+use crate::shown::shown;
 
 /// Where output goes when not even a scratch file can hold it; the verdict does not depend on it.
 pub(super) const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const TAIL_BYTES: u64 = 64 * 1024;
+const REPORT_CAP: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct UnitRun {
@@ -24,6 +26,8 @@ pub struct UnitRun {
     /// `Err` when garita itself failed around the tool.
     pub outcome: Result<Outcome, RunError>,
     pub turbo: Option<Result<Vec<TaskLog>, String>>,
+    /// The report the tool wrote to the file garita named, or why it could not be read.
+    pub report: Option<Result<String, String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -100,6 +104,7 @@ fn lost() -> Executed {
                 "the worker running this check stopped without a result",
             )),
             turbo: None,
+            report: None,
         }],
         started: now,
         finished: now,
@@ -115,6 +120,8 @@ fn execute(root: &Path, run_id: &str, plan: &Plan<'_>) -> Executed {
     let name = &plan.check.name;
     let main = receipts::output_path(root, run_id, name).ok();
     let scratch = main.is_none().then(|| Scratch::new(run_id, name));
+    let reports = (!plan.turbo && plan.parser.reads_report_file())
+        .then(|| Scratch::new(run_id, &format!("{name}-reports")));
     let mut runs = Vec::new();
     let mut parts = Vec::new();
     for (i, unit) in plan.units.iter().enumerate() {
@@ -123,7 +130,8 @@ fn execute(root: &Path, run_id: &str, plan: &Plan<'_>) -> Executed {
             (Some(_), _) => receipts::output_path(root, run_id, &format!("{name}.part{i}")).ok(),
             (None, _) => scratch.as_ref().and_then(|s| s.file(i)),
         };
-        let run = run_unit(root, plan, unit, path.as_deref());
+        let report = reports.as_ref().map(|r| r.named(&format!("{i}.json")));
+        let run = run_unit(root, plan, unit, path.as_deref(), report);
         if let Some(path) = path {
             parts.push((unit, path));
         }
@@ -150,6 +158,7 @@ fn execute(root: &Path, run_id: &str, plan: &Plan<'_>) -> Executed {
         }
     };
     drop(scratch);
+    drop(reports);
     if let (Some(main), true) = (&output, parts.len() > 1) {
         if let Err(e) = join_parts(main, &parts) {
             let reason = format!("could not join the output of {name}: {e}");
@@ -162,6 +171,7 @@ fn execute(root: &Path, run_id: &str, plan: &Plan<'_>) -> Executed {
                 },
                 outcome: Err(RunError::environment(reason)),
                 turbo: None,
+                report: None,
             });
         }
     }
@@ -198,7 +208,11 @@ impl Scratch {
     }
 
     fn file(&self, unit: usize) -> Option<PathBuf> {
-        self.0.as_ref().map(|dir| dir.join(format!("{unit}.log")))
+        self.named(&format!("{unit}.log"))
+    }
+
+    fn named(&self, name: &str) -> Option<PathBuf> {
+        self.0.as_ref().map(|dir| dir.join(name))
     }
 }
 
@@ -210,11 +224,41 @@ impl Drop for Scratch {
     }
 }
 
-fn run_unit(root: &Path, plan: &Plan<'_>, unit: &Unit, output: Option<&Path>) -> UnitRun {
+/// `report` is `Some` for a parser that reads its report from a file: the private file garita
+/// offers the tool, or `None` when it could not make one.
+fn run_unit(
+    root: &Path,
+    plan: &Plan<'_>,
+    unit: &Unit,
+    output: Option<&Path>,
+    report: Option<Option<PathBuf>>,
+) -> UnitRun {
     let cwd = root.join(&unit.cwd);
+    let mut argv = unit.argv.clone();
+    let report = match report {
+        None => None,
+        Some(None) => {
+            return UnitRun {
+                unit: unit.clone(),
+                outcome: Err(RunError::environment(
+                    "could not make a private directory for the tool's report",
+                )),
+                turbo: None,
+                report: None,
+            };
+        }
+        Some(Some(own)) => plan
+            .parser
+            .report_path(&mut argv, &own.to_string_lossy())
+            .map(|named| cwd.join(named)),
+    };
     let before = plan.turbo.then(|| turbo::snapshot(&cwd));
+    let report = report.map(|path| {
+        let stamp = fs::symlink_metadata(&path).ok().map(|m| Stamp::of(&m));
+        (path, stamp)
+    });
     let mut invocation = Invocation::new(
-        unit.argv.clone(),
+        argv,
         &cwd,
         plan.timeout,
         output.unwrap_or(Path::new(NULL_DEVICE)),
@@ -228,11 +272,106 @@ fn run_unit(root: &Path, plan: &Plan<'_>, unit: &Unit, output: Option<&Path>) ->
         }
         _ => None,
     };
+    // Read before the next unit runs, since units may name the same file.
+    let report = match (&outcome, report) {
+        (Ok(Outcome::Ran(_)), Some((path, stamp))) => {
+            Some(read_report(root, &path, stamp.as_ref()))
+        }
+        _ => None,
+    };
     UnitRun {
         unit: unit.clone(),
         outcome,
         turbo,
+        report,
     }
+}
+
+/// What tells one file at a path from another, or from itself before a write.
+#[derive(Debug, PartialEq, Eq)]
+struct Stamp {
+    id: (u64, u64),
+    changed: (i64, i64),
+    modified: Option<SystemTime>,
+    len: u64,
+}
+
+impl Stamp {
+    #[cfg(unix)]
+    fn of(m: &fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            id: (m.dev(), m.ino()),
+            changed: (m.ctime(), m.ctime_nsec()),
+            modified: m.modified().ok(),
+            len: m.len(),
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn of(m: &fs::Metadata) -> Self {
+        Self {
+            id: (0, 0),
+            changed: (0, 0),
+            modified: m.modified().ok(),
+            len: m.len(),
+        }
+    }
+}
+
+/// The report a tool wrote during this unit: a regular file, not reached through a symlink,
+/// created or changed since `before` was taken, and at most [`REPORT_CAP`] bytes.
+fn read_report(root: &Path, path: &Path, before: Option<&Stamp>) -> Result<String, String> {
+    let place = shown(root, path);
+    let mut file = open_no_follow(path).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            format!("it wrote no JSON report to {place}")
+        } else if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            format!("its JSON report {place} is a symbolic link, which garita does not follow")
+        } else {
+            format!("its JSON report {place} could not be opened: {e}")
+        }
+    })?;
+    let unreadable = |e: io::Error| format!("its JSON report {place} could not be read: {e}");
+    let metadata = file.metadata().map_err(unreadable)?;
+    if !metadata.is_file() {
+        return Err(format!("its JSON report {place} is not a regular file"));
+    }
+    if before == Some(&Stamp::of(&metadata)) {
+        return Err(format!(
+            "it wrote no JSON report to {place}: the file there is unchanged since before this run"
+        ));
+    }
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(REPORT_CAP + 1)
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > REPORT_CAP {
+        return Err(format!(
+            "its JSON report {place} is larger than {} MiB",
+            REPORT_CAP >> 20
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| format!("its JSON report {place} is not UTF-8"))
+}
+
+/// Opens without following a final symlink, and without blocking on a FIFO.
+#[cfg(unix)]
+fn open_no_follow(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn open_no_follow(path: &Path) -> io::Result<File> {
+    if fs::symlink_metadata(path)?.file_type().is_symlink() {
+        return Err(io::Error::other("a symbolic link"));
+    }
+    File::open(path)
 }
 
 /// One command per unit as a single readable line: `(cd dir && tool args)` outside the root.

@@ -24,8 +24,8 @@ and macOS on Apple Silicon.
 - `garita run` works: it reads `.garita/config.yaml`, resolves the scope from git, runs the checks
   with no shell, applies budgets, writes a receipt and prints one JSON verdict. It exits 0 when
   nothing blocks, 1 when something does, and 2 when it could not run.
-- Built-in adapters read oxlint, oxfmt and tsc output, and any other command through its exit code.
-  A task run through turbo is read from turbo's own run summary.
+- Built-in adapters read oxlint, oxfmt, tsc, cargo and Vitest output, and any other command
+  through its exit code. A task run through turbo is read from turbo's own run summary.
 - The `cargo` parser reads `cargo clippy`, `check`, `build` and `test` with
   `--message-format=json`, which garita adds when the command lacks it. Each compiler
   diagnostic becomes a finding with its lint code as the rule (`clippy::needless_return`,
@@ -42,6 +42,22 @@ and macOS on Apple Silicon.
       run: cargo test --workspace
       parser: cargo
       kind: test
+  ```
+- The `vitest` parser reads Vitest's JSON reporter. garita adds `--reporter=json` when the command
+  has no `--reporter`, and has each run write its report to a private file of its own with
+  `--outputFile.json`, unless the command names one; it never takes a report or its path from what
+  the tests print. Each failed test is an error at its test file, on the line of its first stack
+  frame in that file, and a test file that fails to load is one too. `examined.files` counts the
+  test files; a run with no test files, or with every test skipped, is a no-op, not a pass. With
+  `partition`, each package runs from its own directory and paths come back relative to the
+  repository:
+
+  ```yaml
+  checks:
+    test:
+      run: vitest run --reporter=json
+      parser: vitest
+      partition: { by: dir, roots: ["packages/*"] }
   ```
 - A check declared `native: <tool>` runs a tool that speaks agent-cli-kit's contract: garita reads
   the tool's `describe`, checks its contract version, runs its gate command and reads its report
@@ -67,14 +83,17 @@ and macOS on Apple Silicon.
   checks that run alongside the base's and rewrite it, so in CI write it where the run's checks
   cannot, or judge the decider verdict in a job the change cannot influence.
 - `garita policy` answers, per path, whether an agent may write there in session (`allow`) or not
-  (`refuse`), from the policy on the target branch, pinned by full commit id; nothing in the
-  working tree or on HEAD changes its answer. It reads agent-cli-kit RFC-7's query document on
-  stdin, or the same question as flags, and exits 1 when any path is not `allow`.
-  `garita describe` lists its arguments.
+  (`refuse`), from the policy at the fetched target ref (`--base origin/main`, or its full commit id);
+  nothing in the working tree or on HEAD changes its answer. With `--offline` it reads the ref
+  as last fetched and says so. A policy it cannot read allows with a warning; a broken one
+  refuses. It reads agent-cli-kit RFC-7's query document on stdin, or the same question as
+  flags, and exits 1 when any path is not `allow`. `garita describe` lists its arguments. The
+  answer steers the session; the forge's required review on protected paths is the boundary.
 - `garita judge` gives one verdict, `allow` or `refuse`, for the proposed content of each path:
-  `garita policy`'s answer, then the checks marked `session` at the merge base and the tip, run
-  on the proposed bytes. It reads agent-cli-kit RFC-7's judge query on stdin, or `--path` and
-  `--content` pairs, writes nothing and exits 1 for `refuse`.
+  `garita policy`'s answer, then the checks the target ref marks `session`, run on the proposed
+  bytes. A check that cannot run is a warning; a tool that exits non-zero still refuses. It reads
+  agent-cli-kit RFC-7's judge query on stdin, or `--path` and `--content` pairs, writes nothing
+  and exits 1 for `refuse`.
 
 To install the latest release, with its build provenance checked by `gh`:
 

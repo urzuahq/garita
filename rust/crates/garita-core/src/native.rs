@@ -13,8 +13,6 @@ pub const SCOPE_PATHS: &str = "paths";
 pub const SCOPE_BASE_REF: &str = "base-ref";
 /// The option a gate command declares when it judges one path's proposed content on stdin.
 pub const STDIN_PATH: &str = "--stdin-path";
-/// The option that names the tool's configuration file.
-pub const CONFIG_OPTION: &str = "--config";
 /// The option a gate command declares when it reads the change's actors from a file the CI host
 /// wrote; garita forwards the path and never reads the file.
 pub const ACTORS_OPTION: &str = "--actors";
@@ -228,18 +226,10 @@ pub fn argv(
     argv
 }
 
-/// `program`, the command's words, the configuration it is pinned to, and the one path whose
-/// proposed content is on stdin; each value is joined to its option so a dash-led path stays one.
-pub fn stdin_argv(
-    program: &str,
-    command: &DescribedCommand,
-    config: Option<&str>,
-    path: &str,
-) -> Vec<String> {
+/// `program`, the command's words, and the one path whose proposed content is on stdin; the
+/// path is joined to its option so a dash-led path stays one.
+pub fn stdin_argv(program: &str, command: &DescribedCommand, path: &str) -> Vec<String> {
     let mut argv = argv(program, command, &Input::Default, None);
-    if let Some(config) = config {
-        argv.push(format!("{CONFIG_OPTION}={config}"));
-    }
     argv.push(format!("{STDIN_PATH}={path}"));
     argv
 }

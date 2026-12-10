@@ -7,6 +7,11 @@ on:
         description: The ref to check out. Defaults to the triggering ref.
         required: false
         type: string
+      os:
+        description: JSON array of runner labels for the Rust matrix.
+        required: false
+        type: string
+        default: '["ubuntu-latest","macos-latest"]'
 
 permissions:
   contents: read
@@ -20,7 +25,7 @@ jobs:
       ref: ${{ inputs.ref }}
       working-directory: rust
       leak-prefix: garita-
-      os: '["ubuntu-latest","macos-latest"]'
+      os: ${{ inputs.os }}
 
   repo:
     name: repo (knope, workflow lint, script tests)
@@ -87,6 +92,7 @@ jobs:
           schemas-dir: rust/crates/garita-core/tests/contract
           version-file: rust/crates/garita-core/tests/contract/VERSION
           working-directory: ${{ runner.temp }}/garita-fixture/repo
+          allow-prerelease: true
 
   result:
     name: result

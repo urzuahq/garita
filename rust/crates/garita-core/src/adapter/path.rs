@@ -28,6 +28,18 @@ pub fn rebase(cwd: &str, path: &str) -> String {
     }
 }
 
+/// An absolute `path` relative to the repository `root` (absolute, with symlinks resolved, as
+/// [`super::ParseContext::root`]) when it lies inside it, else normalised.
+pub(super) fn under_root(root: &str, path: &str) -> String {
+    let path = rebase("", path);
+    let root = root.replace('\\', "/");
+    let root = root.trim_end_matches('/');
+    match path.strip_prefix(root).and_then(|r| r.strip_prefix('/')) {
+        Some(inside) if !root.is_empty() => rebase("", inside),
+        _ => path,
+    }
+}
+
 /// `path` written relative to the repository `root` with `/` separators (`.` for the root
 /// itself) when it lies inside it, and as its normalised absolute path when it does not. `.` and
 /// `..` components are resolved lexically; a relative `path` is taken to be relative to `root`.
@@ -68,7 +80,7 @@ fn normalise(path: &Path) -> PathBuf {
     out
 }
 
-fn is_absolute(path: &str) -> bool {
+pub(super) fn is_absolute(path: &str) -> bool {
     let bytes = path.as_bytes();
     path.starts_with('/') || matches!(bytes, [drive, b':', b'/', ..] if drive.is_ascii_alphabetic())
 }

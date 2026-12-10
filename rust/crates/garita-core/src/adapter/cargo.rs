@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
+use super::path::under_root;
 use super::{Outcome, ParseContext, Parsed, ToolFinding, ToolOutput, clip, nonzero, rebase};
 use crate::report::{Examined, Severity};
 
@@ -331,15 +332,7 @@ fn locate(file: &str, manifest: Option<&str>, context: &ParseContext<'_>) -> Str
         None => None,
     };
     match absolute {
-        Some(path) if !context.root.is_empty() => {
-            let path = rebase("", &path);
-            let root = context.root.replace('\\', "/");
-            let root = root.trim_end_matches('/');
-            match path.strip_prefix(root).and_then(|r| r.strip_prefix('/')) {
-                Some(inside) => rebase("", inside),
-                None => path,
-            }
-        }
+        Some(path) if !context.root.is_empty() => under_root(context.root, &path),
         _ => rebase(context.cwd, &file),
     }
 }

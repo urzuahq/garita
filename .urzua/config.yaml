@@ -100,7 +100,7 @@ record_types:
       evidence_class: evidence
     required_fields: [Status, Found-in, Stable-Id]
     header_shape: yaml-frontmatter
-    known_fields: [Last-audited, Realized-by, Implements, Blocked-on]
+    known_fields: [Last-audited, Realized-by, Implements, Blocked-on, Depends-on, Blocks]
     statuses:
       values: [Open, Fixed, WontFix]
       success: [Fixed]
@@ -129,8 +129,19 @@ record_types:
       order: {from: template}
       required:
         - {name: What was wrong, aliases: [What is wrong]}
-    pointer_fields: [Implements]
+    pointer_fields: [Implements, Depends-on, Blocks]
     narrative_fields: [Blocked-on]
+relation_pairs:
+  - name: sequencing
+    forward: "Depends-on"
+    inverse: "Blocks"
+    reciprocity: none
+    cross_type: true
+    acyclic: true
+roadmap:
+  pairs: ["sequencing"]
+  work_types: [milestone, bug]
+  group_by: ["Phase", "Track"]
 rules:
   diff.decider-required: {level: error, require_evidence: true}
   header.required-fields: error

@@ -20,6 +20,7 @@ jobs:
       contents: read
     with:
       ref: ${{ github.event.pull_request.merge_commit_sha }}
+      os: '["ubuntu-latest","macos-latest"]'
 
   release:
     needs: verify

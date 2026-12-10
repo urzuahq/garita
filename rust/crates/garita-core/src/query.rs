@@ -34,21 +34,14 @@ pub struct QueryPath {
     pub content: Option<Vec<u8>>,
 }
 
-/// garita's own keys on the document: the repository pins RFC-12 §1 names.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Pins {
-    pub git_dir: Option<String>,
-    pub work_tree: Option<String>,
-    pub root_id: Option<String>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Query {
     pub query: QueryKind,
     pub base: ObjectId,
     pub person: Option<String>,
     pub paths: Vec<QueryPath>,
-    pub pins: Pins,
+    /// garita's own key: the work tree that holds the paths (RFC-12 §1).
+    pub work_tree: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -61,11 +54,7 @@ struct RawQuery {
     person: Option<String>,
     paths: Vec<RawPath>,
     #[serde(default, deserialize_with = "not_null")]
-    git_dir: Option<String>,
-    #[serde(default, deserialize_with = "not_null")]
     work_tree: Option<String>,
-    #[serde(default, deserialize_with = "not_null")]
-    root_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -111,14 +100,8 @@ pub fn parse(text: &str) -> Result<Query, RunError> {
     if raw.person.as_deref() == Some("") {
         return Err(usage("person is a forge login or null, never empty"));
     }
-    for (key, value) in [
-        ("git_dir", &raw.git_dir),
-        ("work_tree", &raw.work_tree),
-        ("root_id", &raw.root_id),
-    ] {
-        if value.as_deref() == Some("") {
-            return Err(usage(format!("{key} is empty")));
-        }
+    if raw.work_tree.as_deref() == Some("") {
+        return Err(usage("work_tree is empty"));
     }
     if raw.paths.is_empty() {
         return Err(usage("the query names no path"));
@@ -157,11 +140,7 @@ pub fn parse(text: &str) -> Result<Query, RunError> {
         base,
         person: raw.person,
         paths,
-        pins: Pins {
-            git_dir: raw.git_dir,
-            work_tree: raw.work_tree,
-            root_id: raw.root_id,
-        },
+        work_tree: raw.work_tree,
     })
 }
 
@@ -223,9 +202,9 @@ mod tests {
     }
 
     #[test]
-    fn a_policy_query_reads_its_paths_person_and_garitas_own_pins() {
+    fn a_policy_query_reads_its_paths_person_and_garitas_own_work_tree() {
         let q = parse(&doc(
-            r#""paths":[{"path":"a"},{"path":"b/c"}],"git_dir":"/r/.git","work_tree":"/r","root_id":"1:2""#,
+            r#""paths":[{"path":"a"},{"path":"b/c"}],"work_tree":"/r""#,
         ))
         .unwrap();
         assert_eq!(q.query, QueryKind::Policy);
@@ -235,9 +214,10 @@ mod tests {
             q.paths.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(),
             ["a", "b/c"]
         );
-        assert_eq!(q.pins.root_id.as_deref(), Some("1:2"));
+        assert_eq!(q.work_tree.as_deref(), Some("/r"));
         let q = parse(&doc(r#""paths":[{"path":"a"}]"#).replace("null", "\"alice\"")).unwrap();
         assert_eq!(q.person.as_deref(), Some("alice"));
+        assert_eq!(q.work_tree, None);
     }
 
     #[test]
@@ -264,8 +244,10 @@ mod tests {
             doc(r#""paths":[{"path":"a"},{"path":"a"}]"#),
             doc(r#""paths":[{"path":"a","extra":1}]"#),
             doc(&format!(r#"{ok_paths},"extra":1"#)),
-            doc(&format!(r#"{ok_paths},"git_dir":null"#)),
-            doc(&format!(r#"{ok_paths},"root_id":"""#)),
+            doc(&format!(r#"{ok_paths},"work_tree":null"#)),
+            doc(&format!(r#"{ok_paths},"work_tree":"""#)),
+            doc(&format!(r#"{ok_paths},"git_dir":"/r/.git""#)),
+            doc(&format!(r#"{ok_paths},"root_id":"1:2""#)),
             doc(r#""paths":[]"#),
             doc(r#""paths":[{"path":""}]"#),
             doc(r#""paths":[{"path":"a","content":null}]"#),
