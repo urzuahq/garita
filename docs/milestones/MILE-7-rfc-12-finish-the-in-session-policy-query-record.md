@@ -1,6 +1,6 @@
 ---
 Stable-Id: 01M8STNYC6CWEC4XE67KM7THAV
-Status: Planned
+Status: Done
 Phase: 0
 Track: rfc-12
 ---
@@ -18,10 +18,10 @@ RFC-12 has nine open questions, each with a fail-closed default. Several are the
 
 ## Done means
 
-- RFC-12 is merged to main with Status Draft, and `urzua check` passes.
-- Each of the nine open questions is either answered in the record, with the answer's date and the decision that gave it, or carried forward under an "Open" heading that states its fail-closed default and which phase it blocks.
-- The record's Amends section names the maintainer's acceptance of the matching change to RFC-3 and RFC-10 (§3), or states that it is still pending and which phase waits on it.
-- The record's References point to RFC-11 as merged (MILE-6) rather than to #89, if MILE-6 has landed by then.
+- RFC-12 is merged to main with Status Draft, and `urzua check` passes. — evidence: spec:docs/rfc/RFC-12-an-in-session-policy-query.md
+- Each of the nine open questions is either answered in the record, with the answer's date and the decision that gave it, or carried forward under an "Open" heading that states its fail-closed default and which phase it blocks. — evidence: spec:docs/rfc/RFC-12-an-in-session-policy-query.md
+- The record's Amends section names the maintainer's acceptance of the matching change to RFC-3 and RFC-10 (§3), or states that it is still pending and which phase waits on it. — evidence: spec:docs/rfc/RFC-12-an-in-session-policy-query.md
+- The record's References point to RFC-11 as merged (MILE-6) rather than to #89, if MILE-6 has landed by then. — evidence: spec:docs/rfc/RFC-12-an-in-session-policy-query.md
 
 > **Revision log**
 >
@@ -29,3 +29,4 @@ RFC-12 has nine open questions, each with a fail-closed default. Several are the
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
 > | 2026-12-02 | Dropped Blocked-on: #93 merged; RFC-12 carries all nine open questions forward | structural |
+> | 2026-12-10 | Done: delivered by #102 (2b90740); each item cites the record it amended | evidence |
