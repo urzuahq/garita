@@ -1080,6 +1080,79 @@ fn a_config_may_declare_risk_unless_it_is_a_mapping_without_the_key() {
     assert!(Config::may_declare_risk("- a\n"));
 }
 
+fn with_doctor(levels: &str) -> String {
+    format!("schema_version: 1\ndoctor:\n  levels:\n{levels}")
+}
+
+fn messages(yaml: &str) -> Vec<String> {
+    errs(yaml).iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn a_config_without_a_doctor_section_overrides_no_level() {
+    assert!(ok("schema_version: 1\n").doctor.levels.is_empty());
+}
+
+#[test]
+fn doctor_levels_sets_the_level_of_codeowners_drift() {
+    for (word, level) in [
+        ("info", Severity::Info),
+        ("warning", Severity::Warning),
+        ("error", Severity::Error),
+    ] {
+        let c = ok(&with_doctor(&format!("    codeowners-drift: {word}\n")));
+        assert_eq!(c.doctor.level("doctor/codeowners-drift"), Some(level));
+    }
+}
+
+#[test]
+fn doctor_levels_refuses_a_level_that_is_not_info_warning_or_error() {
+    let yaml = with_doctor("    codeowners-drift: fatal\n");
+    assert_eq!(paths(&yaml), ["doctor.levels.codeowners-drift"]);
+}
+
+#[test]
+fn doctor_levels_refuses_a_finding_whose_level_the_rfc_fixes() {
+    for id in [
+        "rulesets-unreadable",
+        "branch-rewritable",
+        "review-bypassable",
+        "base-not-default",
+        "merged-with-bypass",
+    ] {
+        let yaml = with_doctor(&format!("    {id}: info\n"));
+        let found = messages(&yaml);
+        let path = format!("doctor.levels.{id}");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].starts_with(&path), "{found:?}");
+        assert!(found[0].contains("RFC-11"), "{found:?}");
+    }
+}
+
+#[test]
+fn doctor_levels_refuses_an_unknown_finding_id() {
+    let found = messages(&with_doctor("    no-such-finding: info\n"));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with("doctor.levels.no-such-finding: unknown"),
+        "{found:?}"
+    );
+    assert!(found[0].contains("codeowners-drift"), "{found:?}");
+}
+
+#[test]
+fn doctor_and_its_levels_reject_unknown_keys_and_wrong_types() {
+    assert_eq!(
+        paths("schema_version: 1\ndoctor:\n  other: 1\n"),
+        ["doctor.other"]
+    );
+    assert_eq!(paths("schema_version: 1\ndoctor: x\n"), ["doctor"]);
+    assert_eq!(
+        paths("schema_version: 1\ndoctor:\n  levels: x\n"),
+        ["doctor.levels"]
+    );
+}
+
 const STAGED: &str = "schema_version: 1
 stages: [static, test]
 budgets: { stages: skip }

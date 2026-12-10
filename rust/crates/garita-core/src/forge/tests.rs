@@ -150,8 +150,12 @@ fn main() -> Target {
     }
 }
 
+fn doctor(yaml: &str) -> DoctorConfig {
+    Config::parse(yaml).unwrap().doctor
+}
+
 fn run_with(forge: &Recorded, yaml: &str) -> Vec<Finding> {
-    judge(forge, &main(), &policy(yaml))
+    judge(forge, &main(), &policy(yaml), &doctor(yaml))
 }
 
 fn run(forge: &Recorded) -> Vec<Finding> {
@@ -209,7 +213,7 @@ fn a_base_other_than_the_default_branch_is_a_warning_and_both_are_judged() {
         branch: Some("release".into()),
         ..main()
     };
-    let found = judge(&forge, &target, &policy(POLICY));
+    let found = judge(&forge, &target, &policy(POLICY), &doctor(POLICY));
     let f = one(&found, "doctor/base-not-default");
     assert_eq!(f.severity, Severity::Warning);
     assert!(f.message.contains("`release`") && f.message.contains("`main`"));
@@ -693,6 +697,76 @@ fn an_owned_path_no_class_needing_a_person_matches_is_drift() {
     assert!(drift[0].message.contains("line 1") && drift[0].message.contains("1 path(s)"));
     assert!(drift[1].message.contains("`/website/`") && drift[1].message.contains("2 path(s)"));
     assert_eq!(drift[1].severity, Severity::Error);
+}
+
+fn drifting() -> Recorded {
+    let mut forge = Recorded::healthy();
+    forge.codeowners("* @acme/maintainers\n/website/ @acme/web\n");
+    forge.edit("/repos/acme/widgets/git/trees/main?recursive=1", |v| {
+        let tree = v["tree"].as_array_mut().unwrap();
+        tree.push(json!({ "path": "website/index.html", "type": "blob" }));
+    });
+    forge
+}
+
+fn drift_levels(yaml: &str) -> Vec<Severity> {
+    let found = run_with(&drifting(), yaml);
+    only(&found, "doctor/codeowners-drift")
+        .iter()
+        .map(|f| f.severity)
+        .collect()
+}
+
+fn with_drift_level(level: &str) -> String {
+    format!("{POLICY}doctor:\n  levels:\n    codeowners-drift: {level}\n")
+}
+
+#[test]
+fn codeowners_drift_is_an_error_by_default() {
+    assert_eq!(drift_levels(POLICY), [Severity::Error]);
+}
+
+#[test]
+fn doctor_levels_sets_the_level_of_codeowners_drift_to_info_warning_or_error() {
+    for (word, level) in [
+        ("info", Severity::Info),
+        ("warning", Severity::Warning),
+        ("error", Severity::Error),
+    ] {
+        assert_eq!(drift_levels(&with_drift_level(word)), [level], "{word}");
+    }
+}
+
+#[test]
+fn codeowners_drift_stays_a_warning_under_enforce_false_unless_the_key_is_set() {
+    let lax = POLICY.replace(
+        "  default: routine\n",
+        "  default: routine\n  enforce: false\n",
+    );
+    assert_eq!(drift_levels(&lax), [Severity::Warning]);
+}
+
+#[test]
+fn an_explicit_drift_level_wins_over_the_enforce_derived_default() {
+    let lax = POLICY.replace(
+        "  default: routine\n",
+        "  default: routine\n  enforce: false\n",
+    );
+    let lax_error = format!("{lax}doctor:\n  levels:\n    codeowners-drift: error\n");
+    assert_eq!(drift_levels(&lax_error), [Severity::Error]);
+    let strict_info = with_drift_level("info");
+    assert_eq!(drift_levels(&strict_info), [Severity::Info]);
+}
+
+#[test]
+fn a_drift_level_leaves_every_other_finding_at_its_own_level() {
+    let mut forge = drifting();
+    forge.drop_rule("deletion", REVIEWS);
+    let found = run_with(&forge, &with_drift_level("info"));
+    assert_eq!(
+        one(&found, "doctor/branch-rewritable").severity,
+        Severity::Error
+    );
 }
 
 #[test]

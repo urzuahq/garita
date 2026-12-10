@@ -7,6 +7,7 @@ pub mod github;
 mod tests;
 
 use crate::adapter::ToolFinding;
+use crate::config::DoctorConfig;
 use crate::report::{Finding, Severity};
 use crate::risk::{BUILTIN_PROTECTED, Person, RiskPolicy};
 
@@ -36,6 +37,12 @@ pub const RULES: [&str; 18] = [
     "doctor/actions-can-approve",
     "doctor/rules-editable-by-app",
 ];
+
+/// The findings whose level a config may set: those RFC-11 §3 leaves open.
+pub const SETTABLE: [&str; 1] = ["doctor/codeowners-drift"];
+
+/// Findings RFC-11 §3 names that no check raises yet; their levels are fixed too.
+pub const NOT_YET_RAISED: [&str; 2] = ["doctor/merged-with-bypass", "doctor/status-unpinned"];
 
 const REVIEW_RULES: [&str; 3] = ["pull_request", "deletion", "non_fast_forward"];
 const APP_WRITE: [&str; 3] = ["administration", "organization_administration", "members"];
@@ -91,7 +98,12 @@ pub fn unreadable(what: &str) -> Finding {
 
 /// Every finding for `target` under `policy`, read from the target tip. The forge's default
 /// branch is judged too when the target is another branch.
-pub fn judge(forge: &dyn Forge, target: &Target, policy: &RiskPolicy) -> Vec<Finding> {
+pub fn judge(
+    forge: &dyn Forge,
+    target: &Target,
+    policy: &RiskPolicy,
+    doctor: &DoctorConfig,
+) -> Vec<Finding> {
     if !policy.classes.iter().any(|c| c.approvals >= 1) {
         return Vec::new();
     }
@@ -102,6 +114,7 @@ pub fn judge(forge: &dyn Forge, target: &Target, policy: &RiskPolicy) -> Vec<Fin
     };
     let mut judge = Judge {
         policy,
+        doctor,
         level: if policy.enforce {
             Severity::Error
         } else {
@@ -168,6 +181,7 @@ fn held(rulesets: Option<bool>, classic: Option<bool>) -> Held {
 
 struct Judge<'a> {
     policy: &'a RiskPolicy,
+    doctor: &'a DoctorConfig,
     level: Severity,
     out: Vec<Finding>,
     prefix: String,
@@ -546,7 +560,12 @@ impl Judge<'_> {
                 "{} line {} (`{}`) owns {count} path(s), such as `{first}`, that no class needing a person matches",
                 active.location, line.number, line.pattern
             );
-            self.push(self.level, "doctor/codeowners-drift", message);
+            let level = self.doctor.level("doctor/codeowners-drift");
+            self.push(
+                level.unwrap_or(self.level),
+                "doctor/codeowners-drift",
+                message,
+            );
         }
     }
 

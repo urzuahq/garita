@@ -774,6 +774,9 @@ fn garita_describe_lists_every_doctor_finding_id_as_extended_contract() {
         for (at, _) in source.match_indices("\"doctor/") {
             let id = &source[at + 1..];
             let id = &id[..id.find('"').unwrap()];
+            if garita_core::forge::NOT_YET_RAISED.contains(&id) {
+                continue;
+            }
             assert!(
                 listed.contains(&id),
                 "{id} is not in describe's doctor rules"
