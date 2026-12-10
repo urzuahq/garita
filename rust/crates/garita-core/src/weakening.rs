@@ -220,6 +220,7 @@ static PYTHON: LazyLock<Row> = LazyLock::new(|| Row {
         r"@pytest\.mark\.(skip|skipif|xfail)\b",
         r"\bpytest\.(skip|xfail)\s*\(",
         r"@unittest\.(skip\w*|expectedFailure)\b",
+        r"^\s*(if|while)\s*\(*\s*(False|0)\s*\)*\s*:",
     ]),
     assertions: regexes(&[
         r"^\s*assert\b",
@@ -603,6 +604,56 @@ mod tests {
             let all = found(path, &hunks);
             assert!(all.contains(&(Rule::SkipAdded, Some(4))), "{line}: {all:?}");
         }
+    }
+
+    #[test]
+    fn a_python_block_that_never_runs_is_a_skip_marker() {
+        for line in [
+            "        if False:",
+            "if 0:",
+            "    while False:",
+            "    while 0:",
+            "    if (False):",
+            "    while ( 0 ) :",
+            "    if False:  # off for now",
+        ] {
+            let hunks = format!("@@ -3,0 +4 @@\n+{line}\n");
+            assert_eq!(
+                found("tests/test_a.py", &hunks),
+                [(Rule::SkipAdded, Some(4))],
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_python_block_that_can_run_or_a_string_holding_one_is_not_a_skip_marker() {
+        for line in [
+            "    if False_flag:",
+            "    if not False:",
+            "    if 0.5:",
+            "    if 01:",
+            "    if x == False:",
+            "    elif False:",
+            "    if False and x:",
+            "    msg = \"if False:\"",
+            "    # if False:",
+            "    iffy = False:",
+        ] {
+            let hunks = format!("@@ -3,0 +4 @@\n+{line}\n");
+            assert!(found("tests/test_a.py", &hunks).is_empty(), "{line}");
+        }
+        assert!(found("tests/test_a.py", "@@ -3 +2,0 @@\n-    if False:\n").is_empty());
+        assert!(found("tests/a.test.ts", "@@ -3,0 +4 @@\n+if (false) {\n").is_empty());
+    }
+
+    #[test]
+    fn wrapping_python_assertions_in_a_block_that_never_runs_reports_one_skip() {
+        let hunks = "@@ -3 +3,2 @@\n-        assert 1 + 1 == 2\n+        if False:\n+            assert 1 + 1 == 2\n";
+        assert_eq!(
+            found("tests/test_a.py", hunks),
+            [(Rule::SkipAdded, Some(3))]
+        );
     }
 
     #[test]
