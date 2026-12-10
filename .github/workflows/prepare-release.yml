@@ -156,10 +156,16 @@ jobs:
           case "$APP_BOT_ID" in
             ''|*[!0-9]*) echo "::error::could not read the numeric id of ${APP_SLUG}[bot]"; exit 1 ;;
           esac
+          tree=$(git rev-parse 'HEAD^{tree}')
+          parent=$(git rev-parse 'HEAD^')
           git -c core.hooksPath=/dev/null \
             -c user.name="${APP_SLUG}[bot]" \
             -c user.email="${APP_BOT_ID}+${APP_SLUG}[bot]@users.noreply.github.com" \
             commit -q --amend --no-edit --reset-author
+          if [ "$(git rev-parse 'HEAD^{tree}')" != "$tree" ] || [ "$(git rev-parse 'HEAD^')" != "$parent" ]; then
+            echo "::error::the amend changed more than the commit's author"
+            exit 1
+          fi
           git log -1 --format='release commit authored by %an <%ae>'
       - name: push the release branch
         env:

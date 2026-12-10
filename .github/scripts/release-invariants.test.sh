@@ -138,12 +138,123 @@ expect 1 "a literal name that is not a bot account" wf_guard
 identity runtime '      - id: app-token
         uses: actions/create-github-app-token@v3
       - run: |
+          APP_BOT_ID=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
           git -c user.name="${APP_SLUG}[bot]" \
             -c user.email="${APP_BOT_ID}+${APP_SLUG}[bot]@users.noreply.github.com" \
             commit --amend --no-edit
         env:
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}'
-expect 0 "the run-time form built from the token action's app-slug" wf_guard
+expect 0 "the run-time form built from the token action's app-slug and a looked-up id" wf_guard
+
+identity runtime_echo '      - run: |
+          echo "${{ steps.app-token.outputs.app-slug }}"
+          git -c user.name="${Y}[bot]" \
+            -c user.email="${X}+${Y}[bot]@users.noreply.github.com" \
+            commit --amend --no-edit'
+expect 1 "the run-time form with arbitrary variables in a workflow that only echoes app-slug" wf_guard
+
+identity runtime_noid_lookup '      - id: app-token
+        uses: actions/create-github-app-token@v3
+      - run: |
+          git -c user.email="${X}+${APP_SLUG}[bot]@users.noreply.github.com" commit --amend --no-edit
+        env:
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}'
+expect 1 "the run-time form with an id that no gh api lookup assigned" wf_guard
+
+identity runtime_foreign_slug '      - id: app-token
+        uses: actions/create-github-app-token@v3
+      - run: |
+          APP_BOT_ID=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
+          git -c user.email="${APP_BOT_ID}+${OTHER}[bot]@users.noreply.github.com" commit --amend --no-edit
+        env:
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}'
+expect 1 "the run-time form with a slug that is not the token action's output" wf_guard
+
+identity comment_trailing '        run: |
+          git config user.email "bad@example.com" # temp'
+expect 1 "a bad email followed by a trailing comment" wf_guard
+
+identity comment_hash_arg '        run: |
+          git config user.email "bad@example.com" && echo "#1"'
+expect 1 "a bad email followed by a quoted # argument" wf_guard
+
+identity comment_line '        run: |
+          # git config user.email "bad@example.com"'
+expect 0 "an indented comment line is not a git identity" wf_guard
+
+identity multikey_bad_email '        run: |
+          git -c user.email=bad@example.com -c user.name="x[bot]" \
+            commit --amend --no-edit'
+expect 1 "a bad email before a good name on one line" wf_guard
+
+identity multikey_bad_name '        run: |
+          git -c user.name="Someone" -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit --amend --no-edit'
+expect 1 "a bad name before a good email on one line" wf_guard
+
+identity multikey_ok '        run: |
+          git -c user.email=41898282+github-actions[bot]@users.noreply.github.com -c user.name="github-actions[bot]" \
+            commit --amend --no-edit'
+expect 0 "a good email and name on one line" wf_guard
+
+identity quoted_key '        run: |
+          git -c "user.email=41898282+github-actions[bot]@users.noreply.github.com" commit --amend --no-edit'
+expect 0 "a good email with the quote before the key" wf_guard
+
+identity quoted_key_bad '        run: |
+          git -c "user.email=bad@example.com" commit --amend --no-edit'
+expect 1 "a bad email with the quote before the key" wf_guard
+
+identity author_bad '        run: git commit --author="Someone <someone@example.com>" -m x'
+expect 1 "--author with a human identity" wf_guard
+identity author_ok '        run: git commit --author="github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>" -m x'
+expect 0 "--author with the linked bot identity" wf_guard
+
+identity env_author_bad '        env:
+          GIT_AUTHOR_NAME: Someone
+          GIT_AUTHOR_EMAIL: bad@example.com'
+expect 1 "GIT_AUTHOR_* in an env map with bad values" wf_guard
+identity env_author_ok '        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com'
+expect 0 "GIT_AUTHOR_* in an env map with the linked bot identity" wf_guard
+
+identity env_committer_bad '        env:
+          GIT_COMMITTER_EMAIL: bad@example.com'
+expect 1 "GIT_COMMITTER_EMAIL in an env map with a bad value" wf_guard
+identity env_committer_ok '        env:
+          GIT_COMMITTER_NAME: "github-actions[bot]"
+          GIT_COMMITTER_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"'
+expect 0 "GIT_COMMITTER_* in an env map with the linked bot identity" wf_guard
+
+identity inline_env_bad '        run: GIT_COMMITTER_EMAIL=bad@example.com GIT_COMMITTER_NAME="github-actions[bot]" git commit -m x'
+expect 1 "GIT_COMMITTER_* set inline with a bad email" wf_guard
+identity inline_env_ok '        run: GIT_AUTHOR_NAME="github-actions[bot]" GIT_AUTHOR_EMAIL=41898282+github-actions[bot]@users.noreply.github.com git commit -m x'
+expect 0 "GIT_AUTHOR_* set inline with the linked bot identity" wf_guard
+
+identity input_email_bad '      - uses: some/commit-action@v1
+        with:
+          git-user-email: bad@example.com'
+expect 1 "a git-user-email action input with a bad value" wf_guard
+identity input_email_ok '      - uses: some/commit-action@v1
+        with:
+          git-user-name: github-actions[bot]
+          git-user-email: 41898282+github-actions[bot]@users.noreply.github.com'
+expect 0 "git-user-name and git-user-email action inputs with the linked bot identity" wf_guard
+
+identity input_name_bad '      - uses: some/commit-action@v1
+        with:
+          git-user-name: Someone'
+expect 1 "a git-user-name action input with a bad value" wf_guard
+
+identity input_author_bad '      - uses: some/pr-action@v1
+        with:
+          author: Someone <someone@example.com>'
+expect 1 "an author action input with a human identity" wf_guard
+identity input_author_ok '      - uses: some/pr-action@v1
+        with:
+          author: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"'
+expect 0 "an author action input with the linked bot identity" wf_guard
 
 identity runtime_noslug '      - run: |
           git config user.name "${SLUG}[bot]"
