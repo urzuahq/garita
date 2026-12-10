@@ -28,4 +28,4 @@ The default skip markers and the diff rules miss four ways of weakening a test t
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
-> | 2026-12-10 | Done: all four gaps closed in one pull request. Rust `#[should_panic]`, JavaScript `test.failing` and `it.fails` are default skip markers; a commented-out JavaScript or TypeScript test is a deleted test; the diff no longer ignores whitespace, and garita pairs whitespace-only edits itself except a re-indented Python test definition, which is `test-weakening/deleted-test` (RFC-7 §3 amended). Each pattern has a test that failed before and one that stays quiet on unrelated code. | evidence |
+> | 2026-12-10 | Done: all four gaps closed in #163. Rust `#[should_panic]`, JavaScript `test.failing` and `it.fails` are default skip markers; a commented-out JavaScript or TypeScript test is a deleted test; the diff no longer ignores whitespace, and garita pairs whitespace-only edits itself except a re-indented Python test definition, which is `test-weakening/deleted-test` (RFC-7 §3 amended). Each pattern has a test that failed before and one that stays quiet on unrelated code. | evidence |
