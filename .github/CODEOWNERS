@@ -7,11 +7,14 @@
 /rust/crates/*/Cargo.toml                                                    @beauwilliams
 /rust/Cargo.lock                                                             @beauwilliams
 /rust/rust-toolchain.toml                                                    @beauwilliams
+/rust/rust-toolchain                                                         @beauwilliams
 /rust/deny.toml                                                              @beauwilliams
 build.rs                                                                     @beauwilliams
 /.cargo/                                                                     @beauwilliams
 /rust/.cargo/                                                                @beauwilliams
 /Makefile                                                                    @beauwilliams
+/GNUmakefile                                                                 @beauwilliams
+/makefile                                                                    @beauwilliams
 /scripts/install.sh                                                          @beauwilliams
 /scripts/install-test.sh                                                     @beauwilliams
 /scripts/contract-check.sh                                                   @beauwilliams

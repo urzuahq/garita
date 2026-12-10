@@ -28,11 +28,14 @@ rust/Cargo.toml
 rust/crates/*/Cargo.toml
 rust/Cargo.lock
 rust/rust-toolchain.toml
+rust/rust-toolchain
 rust/deny.toml
 **/build.rs
 .cargo/**
 rust/.cargo/**
 Makefile
+GNUmakefile
+makefile
 scripts/install.sh
 scripts/install-test.sh
 scripts/contract-check.sh
@@ -129,6 +132,15 @@ if [ -n "$floor" ]; then
     shift
     [ "$*" = "$owner" ] || { echo "protected-match: CODEOWNERS line \"$line\" names an owner other than $owner"; fail=1; }
   done < <(grep -vE '^[[:space:]]*(#|$)' "$codeowners")
+fi
+
+if [ -n "$floor" ]; then
+  grep -qE "^[[:space:]]+maintainers:[[:space:]]*\{logins:[[:space:]]*\[${owner#@}\]\}[[:space:]]*$" "$urzua" \
+    || { echo "protected-match: $urzua must name maintainers as {logins: [${owner#@}]} alone"; fail=1; }
+  grep -qE '^[[:space:]]+- \{ name: protected, approvals: [1-9][0-9]* \}[[:space:]]*$' "$config" \
+    || { echo "protected-match: $config must keep the protected class at one approval or more"; fail=1; }
+  grep -qE '^[[:space:]]+(by: maintainers|- paths: .*by: maintainers)' "$urzua" \
+    || { echo "protected-match: $urzua's path gate must be decided by maintainers"; fail=1; }
 fi
 
 while IFS= read -r p; do

@@ -10,7 +10,7 @@ trap 'rm -rf "$tmp"' EXIT
 fail=0
 n=0
 u="$tmp/urzua.yaml"
-printf '%s\n' 'authority:' '  gates:' '    - paths: ["Makefile", ".github"]  # "rust/Cargo.lock"' >"$u"
+printf '%s\n' 'authority:' '  deciders:' '    maintainers: {logins: [maintainer]}' '  gates:' '    - paths: ["Makefile", ".github"]  # "rust/Cargo.lock"' '      by: maintainers' >"$u"
 export PROTECTED_MATCH_FLOOR="" PROTECTED_MATCH_OWNER="@maintainer"
 
 # Sets c and o to a fresh config and CODEOWNERS pair that match.
@@ -110,6 +110,11 @@ fresh; PROTECTED_MATCH_FLOOR=".github/**"
 expect 0 "a floor directory matches its urzua gate path without /**"
 fresh; PROTECTED_MATCH_FLOOR="Makefile"; echo "/Makefile  @someone-else" >>"$o"
 expect 1 "a later CODEOWNERS line hands a floor path to another owner"
+fresh; PROTECTED_MATCH_FLOOR="Makefile"; sed -i 's/approvals: 1/approvals: 0/' "$c"
+expect 1 "the protected class lowered to no approvals"
+fresh; PROTECTED_MATCH_FLOOR="Makefile"; u2="$u"; u="$tmp/urzua-other.yaml"; sed 's/logins: \[maintainer\]/logins: [maintainer, a-bot]/' "$u2" >"$u"
+expect 1 "another login added to the maintainers"
+u="$u2"
 PROTECTED_MATCH_FLOOR=""
 
 if [ "$fail" -eq 0 ]; then echo "protected-match: all cases passed"; else echo "protected-match: FAILURES"; fi
