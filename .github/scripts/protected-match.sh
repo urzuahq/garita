@@ -4,15 +4,45 @@
 # CODEOWNERS line with no protected entry. garita's built-in protected set
 # needs no entry in the config.
 #
-# usage: protected-match.sh [config [codeowners]]   (default: .garita/config.yaml .github/CODEOWNERS)
+# It also fails when either file, or urzua's authority gates, drops a path on the
+# floor below: the always-you list of decision 2607, which only a person may shrink.
+#
+# usage: protected-match.sh [config [codeowners [urzua]]]   (default: .garita/config.yaml .github/CODEOWNERS .urzua/config.yaml)
 # exit:  0 when they match, 1 on drift, 2 when a file cannot be read or parsed.
 set -uo pipefail
 
 config="${1:-.garita/config.yaml}"
 codeowners="${2:-.github/CODEOWNERS}"
-[ "$#" -le 2 ] || { echo "usage: protected-match.sh [config [codeowners]]" >&2; exit 2; }
+urzua="${3:-.urzua/config.yaml}"
+[ "$#" -le 3 ] || { echo "usage: protected-match.sh [config [codeowners [urzua]]]" >&2; exit 2; }
 [ -r "$config" ] || { echo "protected-match: cannot read $config" >&2; exit 2; }
 [ -r "$codeowners" ] || { echo "protected-match: cannot read $codeowners" >&2; exit 2; }
+[ -r "$urzua" ] || { echo "protected-match: cannot read $urzua" >&2; exit 2; }
+
+default_floor='.github/workflows/**
+.github/scripts/**
+.github/release-paths
+.github/CODEOWNERS
+knope.toml
+rust/Cargo.toml
+rust/crates/*/Cargo.toml
+rust/Cargo.lock
+rust/rust-toolchain.toml
+rust/rust-toolchain
+rust/deny.toml
+**/build.rs
+.cargo/**
+rust/.cargo/**
+Makefile
+GNUmakefile
+makefile
+scripts/install.sh
+scripts/install-test.sh
+scripts/contract-check.sh
+scripts/conform-fixture.sh'
+# The test harness swaps in its own floor; CI runs this with the default.
+floor="${PROTECTED_MATCH_FLOOR-$default_floor}"
+owner="${PROTECTED_MATCH_OWNER-@beauwilliams}"
 
 builtin='.garita/**
 .github/workflows/**
@@ -82,6 +112,43 @@ while IFS= read -r p; do
   echo "protected-match: CODEOWNERS pattern $p has no protected entry in $config"
   fail=1
 done <<<"$owned"
+
+# Only quoted entries on a `- paths:` line under `authority:` count, never a comment.
+gate_paths=$(awk '
+  /^[^[:space:]#]/ { in_auth = ($0 ~ /^authority:/) }
+  in_auth && /^[[:space:]]*- paths:/ {
+    line = $0
+    sub(/#.*$/, "", line)
+    while (match(line, /"[^"]*"/)) { print substr(line, RSTART + 1, RLENGTH - 2); line = substr(line, RSTART + RLENGTH) }
+  }
+' "$urzua")
+
+# The last matching CODEOWNERS line wins, so every line must name only the floor's owner.
+if [ -n "$floor" ]; then
+  while IFS= read -r line; do
+    set -f
+    set -- $line
+    set +f
+    shift
+    [ "$*" = "$owner" ] || { echo "protected-match: CODEOWNERS line \"$line\" names an owner other than $owner"; fail=1; }
+  done < <(grep -vE '^[[:space:]]*(#|$)' "$codeowners")
+fi
+
+if [ -n "$floor" ]; then
+  grep -qE "^[[:space:]]+maintainers:[[:space:]]*\{logins:[[:space:]]*\[${owner#@}\]\}[[:space:]]*$" "$urzua" \
+    || { echo "protected-match: $urzua must name maintainers as {logins: [${owner#@}]} alone"; fail=1; }
+  grep -qE '^[[:space:]]+- \{ name: protected, approvals: [1-9][0-9]* \}[[:space:]]*$' "$config" \
+    || { echo "protected-match: $config must keep the protected class at one approval or more"; fail=1; }
+  grep -qE '^[[:space:]]+(by: maintainers|- paths: .*by: maintainers)' "$urzua" \
+    || { echo "protected-match: $urzua's path gate must be decided by maintainers"; fail=1; }
+fi
+
+while IFS= read -r p; do
+  [ -n "$p" ] || continue
+  grep -qxF -- "$p" <<<"$protected" || { echo "protected-match: $config drops $p from risk.protected, which is on the always-you floor"; fail=1; }
+  u="${p%/\*\*}"
+  grep -qxF -- "$u" <<<"$gate_paths" || { echo "protected-match: $urzua has no authority gate path \"$u\", which is on the always-you floor"; fail=1; }
+done <<<"$floor"
 
 [ "$fail" -eq 0 ] && echo "protected-match: $(grep -c . <<<"$protected") protected paths match CODEOWNERS"
 exit "$fail"
