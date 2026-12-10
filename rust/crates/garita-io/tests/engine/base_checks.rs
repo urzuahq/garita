@@ -380,8 +380,9 @@ fn a_partitioned_required_check_with_no_directory_left_is_skipped_not_passed() {
     repo.commit_all("move");
     let out = repo.run_at(Trigger::Ci);
     assert_eq!(check(&out.report, "gate").status, CheckStatus::Skipped);
-    assert_eq!(rules(&out.report, "gate"), ["no-input"]);
+    assert_eq!(rules(&out.report, "gate"), ["no-input", "risk"]);
     assert_eq!(met(&out.report), Some(false));
+    assert_eq!(out.report.status, RunStatus::Fail);
 }
 
 /// A `slow` check at `ci`, with `trigger` as the `ci` trigger's settings.

@@ -89,12 +89,28 @@ fn an_observed_class_whose_required_check_is_not_run_reports_a_risk_finding() {
 }
 
 #[test]
-fn an_enforced_class_that_misses_a_requirement_reports_no_risk_finding() {
+fn an_enforced_class_whose_required_check_fails_reports_a_risk_error_on_it() {
     let repo = gated(ENFORCED, "exit 1\n");
     let out = repo.run_at(Trigger::Ci);
     assert_eq!(met(&out.report), Some(false));
-    assert!(risk_findings(&out.report).is_empty(), "{:#?}", out.report);
+    let found = risk_findings(&out.report);
+    assert_eq!(found.len(), 1, "{:#?}", out.report);
+    assert_eq!(found[0].severity, Severity::Error);
+    assert_eq!(found[0].check.as_deref(), Some("gate"));
     assert_eq!(out.report.exit_code(), 1);
+    assert_eq!(
+        out.report.next_action.as_deref(),
+        Some("garita run --trigger ci gate")
+    );
+}
+
+#[test]
+fn an_enforced_class_whose_required_check_crashes_under_a_warning_fails_the_run() {
+    let repo = gated(&format!("{ENFORCED}on_crash: warn\n"), "kill -9 $$\n");
+    let out = repo.run_at(Trigger::Ci);
+    assert_eq!(met(&out.report), Some(false));
+    assert_eq!(finding(&out.report, "risk").severity, Severity::Error);
+    assert_eq!(out.report.status, RunStatus::Fail, "{:#?}", out.report);
 }
 
 #[test]
@@ -334,7 +350,7 @@ fn a_required_check_skipped_for_want_of_a_file_is_not_named_beside_a_failure() {
 }
 
 #[test]
-fn a_required_check_demoted_at_commit_is_named_with_its_status() {
+fn a_required_check_demoted_at_commit_is_left_to_its_later_trigger() {
     let repo = Repo::new();
     let delay = repo.base().join("delay");
     fs::write(&delay, "0.4").unwrap();
@@ -350,15 +366,8 @@ fn a_required_check_demoted_at_commit_is_named_with_its_status() {
     fs::write(&delay, "0").unwrap();
     let second = repo.run().report;
     assert_eq!(check(&second, "slow").status, CheckStatus::Skipped);
-    assert_eq!(met(&second), Some(false));
-    let found = risk_findings(&second);
-    assert_eq!(found.len(), 1, "{:#?}", second.findings);
-    assert_eq!(found[0].severity, Severity::Info);
-    assert!(
-        found[0].message.contains("`slow` (skipped)"),
-        "{}",
-        found[0].message
-    );
+    assert_eq!(met(&second), None);
+    assert!(risk_findings(&second).is_empty(), "{:#?}", second.findings);
     assert_eq!(second.exit_code(), 0);
     assert_eq!(repo.receipt_of(&second).report.findings, second.findings);
 }

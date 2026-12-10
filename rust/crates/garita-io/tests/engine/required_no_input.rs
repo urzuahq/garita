@@ -1,6 +1,9 @@
 use std::fs;
 
-use garita_core::report::{CheckStatus, MetBy, Report, RequiredCheck, RunStatus, Trigger};
+use garita_core::receipt::ResultWord;
+use garita_core::report::{
+    CheckStatus, MetBy, Report, RequiredCheck, RunStatus, Severity, Trigger,
+};
 
 use crate::support::{Repo, assert_contract, check, rules, run_rules};
 
@@ -56,6 +59,40 @@ fn required<'a>(risk: &'a garita_core::report::Risk, name: &str) -> &'a Required
 fn assert_receipt_agrees(repo: &Repo, report: &Report) {
     assert_contract(report);
     assert_eq!(repo.receipt_of(report).report, *report);
+}
+
+/// The run fails on a `risk` error that names `name`, whose re-run is `argv`.
+fn assert_blocks_on(repo: &Repo, report: &Report, name: &str, argv: &[&str]) {
+    let risk: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.rule == "risk")
+        .collect();
+    assert_eq!(risk.len(), 1, "{:#?}", report.findings);
+    assert_eq!(risk[0].severity, Severity::Error);
+    assert_eq!(risk[0].check.as_deref(), Some(name));
+    assert!(risk[0].message.contains("`core`"), "{}", risk[0].message);
+    assert_eq!(report.status, RunStatus::Fail, "{report:#?}");
+    assert_eq!(report.exit_code(), 1);
+    let want: Vec<String> = argv.iter().map(|a| (*a).to_string()).collect();
+    assert_eq!(report.next_action_argv, Some(want));
+    assert_eq!(repo.receipt_of(report).result, ResultWord::Failed);
+}
+
+/// The run reports one `risk` finding at `info` about the run and passes.
+fn assert_observed_miss(report: &Report) {
+    let risk: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.rule == "risk")
+        .collect();
+    assert_eq!(risk.len(), 1, "{:#?}", report.findings);
+    assert_eq!(
+        (risk[0].severity, risk[0].check.as_deref()),
+        (Severity::Info, None)
+    );
+    assert_eq!(report.status, RunStatus::Pass, "{report:#?}");
+    assert_eq!(report.next_action_argv, None);
 }
 
 /// `rust` was skipped for no input and still meets the class, without a `risk` finding.
@@ -196,11 +233,60 @@ fn a_demoted_required_check_leaves_the_class_unmet() {
     let out = repo.run_at(Trigger::Ci);
     let r = &out.report;
     assert_eq!(check(r, "slow").status, CheckStatus::Skipped, "{r:#?}");
-    assert_eq!(rules(r, "slow"), ["demoted"]);
+    assert_eq!(rules(r, "slow"), ["demoted", "risk"]);
     let risk = risk(r);
     assert_eq!(required(&risk, "slow").status, Some(CheckStatus::Skipped));
     assert_eq!((risk.met, risk.reached), (Some(false), None));
     assert!(risk.required.iter().all(|c| c.met_by.is_none()));
+    assert_blocks_on(
+        &repo,
+        r,
+        "slow",
+        &["garita", "run", "--trigger", "ci", "slow"],
+    );
+    assert_receipt_agrees(&repo, r);
+}
+
+/// A config whose `slow` check goes over its budget under `demote`, at `on`, with `top`.
+fn demoting(top: &str, on: &str) -> impl Fn(&Repo) -> String {
+    move |r: &Repo| {
+        let slow = r.tool("slow", "sleep 0.4");
+        config(
+            &format!("{top}budgets: {{ on_exceed: demote }}\n"),
+            &format!(
+                "  slow:\n    run: {slow}\n    budget: {{ duration: 150ms }}\n    on: [{on}]\n"
+            ),
+        )
+    }
+}
+
+#[test]
+fn a_demoted_required_check_of_an_observed_class_reports_an_info_finding() {
+    let both = demoting(OBSERVED, "ci, merge");
+    let repo = branched(&both, &both, "docs/a.md");
+    repo.run_at(Trigger::Ci);
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(rules(r, "slow"), ["demoted"]);
+    assert_eq!(risk(r).met, Some(false));
+    assert_observed_miss(r);
+    assert_receipt_agrees(&repo, r);
+}
+
+#[test]
+fn a_required_check_demoted_from_commit_is_left_to_its_later_trigger() {
+    let both = demoting(ENFORCED, "commit, ci");
+    let repo = branched(&both, &both, "docs/a.md");
+    repo.run_at(Trigger::Commit);
+    let out = repo.run_at(Trigger::Commit);
+    let r = &out.report;
+    assert_eq!(check(r, "slow").status, CheckStatus::Skipped, "{r:#?}");
+    assert_eq!(rules(r, "slow"), ["demoted"]);
+    let risk = risk(r);
+    assert!(risk.required.iter().all(|c| c.check != "slow"), "{risk:#?}");
+    assert_ne!(risk.met, Some(false));
+    assert!(r.findings.iter().all(|f| f.rule != "risk"), "{r:#?}");
+    assert_eq!(r.status, RunStatus::Pass);
     assert_receipt_agrees(&repo, r);
 }
 
@@ -268,6 +354,8 @@ fn assert_not_counted(repo: &Repo, report: &Report) {
     let risk = risk(report);
     assert_eq!(required(&risk, "rust").met_by, None, "{risk:#?}");
     assert_eq!((risk.met, risk.reached), (Some(false), None));
+    assert_eq!(report.status, RunStatus::Fail, "{report:#?}");
+    assert_eq!(repo.receipt_of(report).result, ResultWord::Failed);
     assert_receipt_agrees(repo, report);
 }
 
@@ -277,8 +365,39 @@ fn files_flag_cannot_narrow_a_covered_change_into_a_no_input_pass() {
     let mut request = repo.request(Trigger::Ci);
     request.files = Some(vec!["docs/a.md".into()]);
     let out = repo.run_request(&request);
-    assert_eq!(rules(&out.report, "rust"), ["no-input"]);
+    assert_eq!(rules(&out.report, "rust"), ["no-input", "risk"]);
     assert_not_counted(&repo, &out.report);
+}
+
+#[test]
+fn a_no_input_skip_under_explicit_files_fails_an_enforced_class() {
+    let repo = docs_only(ENFORCED);
+    let mut request = repo.request(Trigger::Ci);
+    request.files = Some(vec!["docs/a.md".into()]);
+    let out = repo.run_request(&request);
+    let r = &out.report;
+    assert_eq!(check(r, "rust").status, CheckStatus::Skipped, "{r:#?}");
+    assert_eq!(risk(r).met, Some(false));
+    assert_blocks_on(
+        &repo,
+        r,
+        "rust",
+        &["garita", "run", "--trigger", "ci", "rust"],
+    );
+    assert_receipt_agrees(&repo, r);
+}
+
+#[test]
+fn a_no_input_skip_under_explicit_files_of_an_observed_class_reports_an_info_finding() {
+    let repo = docs_only(OBSERVED);
+    let mut request = repo.request(Trigger::Ci);
+    request.files = Some(vec!["docs/a.md".into()]);
+    let out = repo.run_request(&request);
+    let r = &out.report;
+    assert_eq!(rules(r, "rust"), ["no-input"]);
+    assert_eq!(risk(r).met, Some(false));
+    assert_observed_miss(r);
+    assert_receipt_agrees(&repo, r);
 }
 
 #[test]
@@ -288,7 +407,7 @@ fn a_staged_covered_edit_whose_working_file_is_removed_does_not_meet_at_commit()
     repo.stage(&["src/a.rs"]);
     std::fs::remove_file(repo.root().join("src/a.rs")).unwrap();
     let out = repo.run_at(Trigger::Commit);
-    assert_eq!(rules(&out.report, "rust"), ["no-input"]);
+    assert_eq!(rules(&out.report, "rust"), ["no-input", "risk"]);
     assert_not_counted(&repo, &out.report);
 }
 
@@ -297,7 +416,7 @@ fn a_committed_covered_edit_missing_from_the_worktree_does_not_meet_at_ci() {
     let repo = feature("ci", "", |r| r.write("src/a.rs", "edited\n"));
     std::fs::remove_file(repo.root().join("src/a.rs")).unwrap();
     let out = repo.run_at(Trigger::Ci);
-    assert_eq!(rules(&out.report, "rust"), ["no-input"]);
+    assert_eq!(rules(&out.report, "rust"), ["no-input", "risk"]);
     assert_not_counted(&repo, &out.report);
 }
 
@@ -343,7 +462,7 @@ fn deleting_the_only_covered_file_leaves_the_class_unmet() {
         r.git(&["rm", "-q", "src/a.rs"]);
     });
     let out = repo.run_at(Trigger::Ci);
-    assert_eq!(rules(&out.report, "rust"), ["no-input"]);
+    assert_eq!(rules(&out.report, "rust"), ["no-input", "risk"]);
     assert_not_counted(&repo, &out.report);
 }
 
@@ -354,7 +473,7 @@ fn renaming_a_covered_file_out_of_the_glob_leaves_the_class_unmet() {
         r.git(&["mv", "src/a.rs", "lib/a.rs"]);
     });
     let out = repo.run_at(Trigger::Ci);
-    assert_eq!(rules(&out.report, "rust"), ["no-input"]);
+    assert_eq!(rules(&out.report, "rust"), ["no-input", "risk"]);
     assert_not_counted(&repo, &out.report);
 }
 
@@ -374,7 +493,10 @@ fn a_partitioned_check_whose_covered_file_moves_out_of_every_root_leaves_the_cla
     repo.write("other/a.rs", "edited\n");
     repo.commit_all("head");
     let out = repo.run_at(Trigger::Ci);
-    assert_eq!(rules(&out.report, "rust"), ["outside-root", "no-input"]);
+    assert_eq!(
+        rules(&out.report, "rust"),
+        ["outside-root", "no-input", "risk"]
+    );
     assert_not_counted(&repo, &out.report);
 }
 
@@ -419,7 +541,7 @@ fn a_staged_covered_edit_under_a_changed_commit_scope_leaves_the_class_unmet() {
     repo.write("src/a.rs", "staged\n");
     repo.stage(&["src/a.rs"]);
     let out = repo.run_at(Trigger::Commit);
-    assert_eq!(rules(&out.report, "rust"), ["no-input"]);
+    assert_eq!(rules(&out.report, "rust"), ["no-input", "risk"]);
     assert_not_counted(&repo, &out.report);
 }
 
