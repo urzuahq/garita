@@ -9,6 +9,7 @@ mod hooks;
 mod judge;
 mod judge_native;
 mod native;
+mod needs_person;
 mod observed;
 mod outcomes;
 mod policy;

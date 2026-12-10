@@ -11,7 +11,7 @@ mod plan;
 mod policy;
 mod record;
 mod regenerate;
-mod risk;
+pub(crate) mod risk;
 pub(crate) mod scope;
 mod select;
 pub(crate) mod session;

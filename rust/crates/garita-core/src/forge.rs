@@ -3,6 +3,7 @@
 
 pub mod codeowners;
 pub mod github;
+pub mod needs_person;
 #[cfg(test)]
 mod tests;
 
@@ -16,8 +17,15 @@ use github::{Actor, Classic, Read, Reader, Ruleset, Unreadable};
 /// The status RFC-11 §6 has garita post for needs with no static path.
 pub const NEEDS_PERSON: &str = "garita/needs-person";
 
+/// The environment that holds the key of the App posting `garita/needs-person` (the proposed
+/// answer to RFC-11 open question 5).
+pub const NEEDS_PERSON_ENVIRONMENT: &str = "garita-needs-person";
+
+/// GitHub Actions' integration id, which any workflow's token posts statuses as.
+const ACTIONS_APP: u64 = 15368;
+
 /// Every finding id this module raises: garita's extended contract (RFC-1 §5).
-pub const RULES: [&str; 18] = [
+pub const RULES: [&str; 19] = [
     "doctor/base-not-default",
     "doctor/rulesets-unreadable",
     "doctor/ruleset-not-active",
@@ -34,6 +42,7 @@ pub const RULES: [&str; 18] = [
     "doctor/codeowners-ignored",
     "doctor/codeowners-unprotected",
     "doctor/codeowners-drift",
+    "doctor/status-unpinned",
     "doctor/actions-can-approve",
     "doctor/rules-editable-by-app",
 ];
@@ -42,7 +51,7 @@ pub const RULES: [&str; 18] = [
 pub const SETTABLE: [&str; 1] = ["doctor/codeowners-drift"];
 
 /// Findings RFC-11 §3 names that no check raises yet; their levels are fixed too.
-pub const NOT_YET_RAISED: [&str; 2] = ["doctor/merged-with-bypass", "doctor/status-unpinned"];
+pub const NOT_YET_RAISED: [&str; 1] = ["doctor/merged-with-bypass"];
 
 const REVIEW_RULES: [&str; 3] = ["pull_request", "deletion", "non_fast_forward"];
 const APP_WRITE: [&str; 3] = ["administration", "organization_administration", "members"];
@@ -63,6 +72,11 @@ pub trait Forge {
     fn get(&self, path: &str) -> Reply;
     /// The same, asking for a file's raw bytes.
     fn get_raw(&self, path: &str) -> Reply;
+    /// POSTs `fields` as one JSON object of strings.
+    fn post(&self, path: &str, fields: &[(&str, &str)]) -> Reply {
+        let _ = (path, fields);
+        Reply::Failed("this forge reads and cannot post".to_string())
+    }
 }
 
 /// The repository and the branch a pull request targets.
@@ -123,6 +137,7 @@ pub fn judge(
         out: Vec::new(),
         prefix: String::new(),
         pinned: Vec::new(),
+        statuses: Vec::new(),
         by_property: false,
     };
     let repository = match reader.repository() {
@@ -157,6 +172,7 @@ pub fn judge(
         judge.branch(&reader, branch, default_branch);
     }
     judge.review_count();
+    judge.status_unpinned(&reader, target_branch);
     judge.repository(&reader, repository.organization);
     out.append(&mut judge.out);
     out
@@ -187,6 +203,8 @@ struct Judge<'a> {
     prefix: String,
     /// The Apps a required garita status is pinned to.
     pinned: Vec<u64>,
+    /// Each required garita status, its App, and what requires it.
+    statuses: Vec<(String, Option<u64>, String)>,
     /// Whether an applicable ruleset targets repositories by a custom property.
     by_property: bool,
 }
@@ -244,8 +262,19 @@ impl Judge<'_> {
         for set in seen.rulesets() {
             self.by_property |= set.by_property;
             for (context, app) in set.checks() {
-                if let (true, Some(app)) = (context.starts_with("garita/"), app) {
-                    self.pinned.push(app);
+                if !context.starts_with("garita/") {
+                    continue;
+                }
+                self.pinned.extend(app);
+                let by = format!("{}{}", self.prefix, set.shown());
+                self.statuses.push((context, app, by));
+            }
+        }
+        if let Some(Some(classic)) = &seen.classic {
+            for (context, app) in &classic.checks {
+                if context.starts_with("garita/") {
+                    let by = format!("{}branch protection", self.prefix);
+                    self.statuses.push((context.clone(), *app, by));
                 }
             }
         }
@@ -615,6 +644,54 @@ impl Judge<'_> {
         }
     }
 
+    /// RFC-11 §6, "Who can post it": what `doctor` can verify of who posts a required garita
+    /// status, and a warning for the rest while open question 5 is open.
+    fn status_unpinned(&mut self, reader: &Reader<'_>, target: &str) {
+        self.prefix.clear();
+        let rule = "doctor/status-unpinned";
+        for (context, app, by) in std::mem::take(&mut self.statuses) {
+            let why = match app {
+                None => "is pinned to no App, so any token that may write statuses can post it",
+                Some(ACTIONS_APP) => {
+                    "is pinned to GitHub Actions, so any branch's workflow with statuses: write can post it to another pull request's head"
+                }
+                Some(_) => continue,
+            };
+            self.push(
+                Severity::Warning,
+                rule,
+                format!("`{context}`, required by {by}, {why}"),
+            );
+        }
+        let env = NEEDS_PERSON_ENVIRONMENT;
+        match reader.environment(env) {
+            Err(Unreadable(why)) => self.push(
+                Severity::Warning,
+                rule,
+                format!("the environment `{env}` that holds the posting App's key cannot be read: {why}"),
+            ),
+            Ok(None) => self.push(
+                Severity::Warning,
+                rule,
+                format!("there is no environment `{env}` to hold the posting App's key, so where the key lives cannot be verified"),
+            ),
+            Ok(Some((policy, branches))) => {
+                if let Some(why) = environment_gap(&policy, &branches, target) {
+                    self.push(
+                        Severity::Warning,
+                        rule,
+                        format!("the environment `{env}` that holds the posting App's key {why}"),
+                    );
+                }
+            }
+        }
+        self.push(
+            Severity::Warning,
+            rule,
+            "who posts `garita/needs-person` is not fully verified: doctor cannot see a key kept outside Actions, or that the posting job runs no code from the head and takes nothing from the triggering payload (RFC-11 open question 5)".to_string(),
+        );
+    }
+
     fn repository(&mut self, reader: &Reader<'_>, organization: bool) {
         self.prefix.clear();
         if let Some(true) = self.read(reader.actions_can_approve()) {
@@ -640,6 +717,44 @@ impl Judge<'_> {
             self.push(Severity::Warning, "doctor/rules-editable-by-app", message);
         }
     }
+}
+
+/// Why an environment's deployment-branch policy admits more than `target` (RFC-11 §6).
+fn environment_gap(
+    policy: &serde_json::Value,
+    branches: &[serde_json::Value],
+    target: &str,
+) -> Option<String> {
+    if policy.is_null() {
+        return Some("has no deployment-branch policy, so any branch's workflow can use it".into());
+    }
+    if policy["protected_branches"].as_bool() != Some(false)
+        || policy["custom_branch_policies"].as_bool() != Some(true)
+    {
+        return Some(
+            "does not limit its deployments to named branches (protected_branches false, custom_branch_policies true)"
+                .into(),
+        );
+    }
+    let [only] = branches else {
+        return Some(format!(
+            "has {} branch policies, not exactly one naming `{target}`",
+            branches.len()
+        ));
+    };
+    let name = only["name"].as_str().unwrap_or_default();
+    let Some(kind) = only["type"].as_str() else {
+        return Some(format!(
+            "admits `{name}` with no type, so whether it names a branch or a tag cannot be read"
+        ));
+    };
+    let glob = name.contains(['*', '?', '[', ']']);
+    if kind != "branch" || name != target || glob {
+        return Some(format!(
+            "admits the {kind} pattern `{name}`, not the target branch `{target}` alone"
+        ));
+    }
+    None
 }
 
 fn only_needs_person(set: &Ruleset) -> bool {

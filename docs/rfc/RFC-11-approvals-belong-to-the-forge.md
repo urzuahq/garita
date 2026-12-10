@@ -108,12 +108,13 @@ met. It keeps no tally, file or seat rule of its own.
 
 garita reads the reviews GitHub reports for the pull request and applies these rules:
 
-- Only reviews whose `commit_id` equals the head SHA count. This is garita's own filter. GitHub's
-  dismissal of stale reviews stays on, as decision 784 says, but garita does not rely on it alone.
-- A user's latest review at the head decides for that user, ignoring `COMMENTED` and `PENDING`
-  reviews, as GitHub does. If it is `APPROVED`, the user may fill group X. A later
-  `CHANGES_REQUESTED` review, or an approval whose state GitHub reports as `DISMISSED`, means that
-  user's approval does not count.
+- Only approvals whose `commit_id` equals the head SHA count. This is garita's own filter.
+  GitHub's dismissal of stale reviews stays on, as decision 784 says, but garita does not rely on
+  it alone.
+- A user's latest review decides for that user, ignoring `COMMENTED` and `PENDING` reviews, as
+  GitHub does. If it is `APPROVED` at the head, the user may fill group X. A later
+  `CHANGES_REQUESTED` review on any commit, or an approval whose state GitHub reports as
+  `DISMISSED`, means that user's approval does not count.
 - A need "group X" is met only by approvals from members of X, from GitHub's team membership.
   One approval from a member of X meets the need unless urzua's finding states a count. Settling
   counts is an open point (open question 1).
@@ -135,7 +136,7 @@ Each exclusion has one source:
 | the pusher of the head commit | garita, from the sender of the pull request's `opened` or `synchronize` event that set the head SHA. When that cannot be read, the pusher is unknown and the need is unmet. GitHub's "approval of the most recent push" setting gates only the forge's required review and does not filter the reviews garita reads. `doctor` still checks that setting (`doctor/review-last-push-not-required`, §3) as a second layer |
 | the change's author | garita, from the pull request's author as GitHub reports it |
 | a bot: a review whose user type is `Bot` | garita, from the review's user type. Such an account never fills group X. GitHub reports a machine user as `User`, so keeping machine users out of group X is the group's own membership |
-| an account that is not a member of X | garita, from GitHub's latest review per user at the head, and GitHub's team membership of X |
+| an account that is not a member of X | garita, from GitHub's latest review per user, which counts only when it approves the head, and GitHub's team membership of X |
 
 ### 2. `needs_person`
 
@@ -511,7 +512,11 @@ configurable the level."
    Until it is answered, §6's fail-closed form holds for them.
    Also open:
    - How many members of group X must approve a content-based need. Until settled, one approval from
-     a member of X meets it unless urzua's finding states a count.
+     a member of X meets it, and a need whose finding carries a field garita does not understand,
+     such as a count, stays unmet.
+   - How the `logins` of urzua's finding map to the forge's accounts. Until settled, garita reads
+     group X as a GitHub team, and a need with a non-empty `logins` fails closed: it stays unmet as
+     `needs-person/group-unmet`, naming `logins`, whoever approves.
 2. **Per-path required reviewers.** Whether the forge's per-path `required_reviewers` rules are
    available on the plans of all five of the organization's repositories, and how their
    `file_patterns` match paths. Until both are settled, any class with `approvals` of 2 or more is
@@ -530,6 +535,61 @@ configurable the level."
    that poster, since that event runs the workflow file from the pull request's merge ref. One App
    and one poster per target branch is assumed. Until it is answered, §6's default holds:
    `doctor/status-unpinned` as a `warning`.
+
+   **Proposed answer, awaiting the maintainer's confirmation (MILE-13).** It is not decided. Until
+   the maintainer confirms it, §6's default holds and `doctor/status-unpinned` stays a `warning`.
+
+   - **The App.** A GitHub App used for nothing else, which the maintainer creates. It is
+     installed on the repository with `statuses: write`, `pull_requests: read`, `contents: read`
+     and organization `members: read`, and nothing on `administration`, write on `members` or the
+     custom properties, so `doctor/rules-editable-by-app` passes it. The ruleset requiring
+     `garita/needs-person` pins it to this App's id (`integration_id`). One App and one poster per
+     target branch. Until this answer is confirmed, `doctor` checks only that the pin names an App
+     other than GitHub Actions: it does not know this App's id, so a status pinned to any other
+     App passes that check.
+   - **Where its key lives.** Only as a secret of an environment named `garita-needs-person`, the
+     name `doctor` reads. No repository or organization secret holds it.
+   - **The branch policy on that environment.** Custom branch policies with
+     `protected_branches: false`, and exactly one policy, of type `branch`, naming the target
+     branch with no glob. `doctor` reads the environment and reports a missing one, or any other
+     policy, as `doctor/status-unpinned`; a policy with no `type` is reported too, never read as a
+     branch.
+   - **The poster.** A workflow on the target branch with one job in that environment. It checks
+     out the target branch without persisting credentials, fetches the pull request's head as
+     objects only (`refs/pull/<N>/head`), builds garita from the target checkout, mints an
+     installation token from the key, and runs
+     `garita needs-person --pr <N> --target origin/<target> --post`. garita reads the head's paths
+     and policies from git objects in a worktree with nothing checked out, reads the head commit
+     and the author from the API, and takes the target from its flag; nothing in the triggering
+     payload names a branch it uses. Its triggers are `pull_request_target` (opened, synchronize,
+     reopened, edited), whose run takes its workflow file from the target branch and whose ref the
+     environment admits only for a pull request into that branch; `push` to the target, which
+     re-judges every open pull request into it; and `workflow_run` of the review relay below.
+   - **Reviews.** A relay workflow on `pull_request_review` (submitted, dismissed, edited), with no
+     permissions and no secrets, does nothing itself. Its completion starts the poster through
+     `workflow_run`, which runs at the default branch's ref, so the environment admits it when the
+     target is the default branch. The poster finds the pull request from the run's head commit
+     through `GET /repos/{o}/{r}/commits/{sha}/pulls`, since the payload's `pull_requests` is empty
+     for a fork. The relay runs from the pull request's merge ref, so a head can delete or edit it;
+     that only stops the re-judgment, and the status stays as last posted until the next push.
+   - **A merge-queue commit.** The queue's `merge_group` run executes the queued commit's own
+     workflow files, so it never holds the key. A `workflow_run` poster, started when the
+     `merge_group` run of CI completes, judges the queue commit: the pull request its branch
+     names (`gh-readonly-queue/<target>/pr-<N>-<sha>`), judged as above, and the status posted on
+     the queue commit only when its first parent is the target tip it was judged against. That mode
+     of `garita needs-person` is not built yet; until it is, nothing posts on a queue commit and the
+     queue blocks, which fails closed.
+   - **Content-based needs.** The poster reads "needs group X" from a report its own job writes
+     at the head with tools the target branch installs (`--needs`). A report that did not run,
+     cannot be read, names a commit other than the head, or holds urzua's decider finding with no
+     group fails the status. When the target tip's policy declares a native check, the only kind
+     whose findings carry a group (urzua emits "needs group X", §1), leaving the report out fails
+     the status too, since its needs went unjudged. A need with a field garita does not understand,
+     such as a count, or with a non-empty `logins`, stays unmet while open question 1 is open.
+     Otherwise the status covers only the needs with no static path.
+   - **What `doctor` still cannot verify:** a key kept outside Actions, that the posting job runs no
+     code from the head, and that no other place holds the key. It keeps reporting those as
+     `doctor/status-unpinned` at `warning`.
 6. **Bypass of classic branch protection.** Branch protection records no rule suite, so
    `doctor/merged-with-bypass` (§3) cannot see an admin's bypass of it. Whether to read the merge
    another way (for example a merged pull request whose review decision was not approved while

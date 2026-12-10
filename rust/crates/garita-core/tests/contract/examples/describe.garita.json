@@ -242,10 +242,71 @@
         "doctor/codeowners-ignored",
         "doctor/codeowners-unprotected",
         "doctor/codeowners-drift",
+        "doctor/status-unpinned",
         "doctor/actions-can-approve",
         "doctor/rules-editable-by-app"
       ],
       "safe": true,
+      "scopes": [],
+      "stdin": null
+    },
+    {
+      "args": [
+        {
+          "kind": "option",
+          "means": "The pull request's number; its head commit is read from GitHub and judged, and the status is posted to it.",
+          "name": "--pr",
+          "repeatable": false,
+          "required": true,
+          "type": "integer"
+        },
+        {
+          "kind": "option",
+          "means": "The target branch's remote-tracking ref, such as origin/main, from the poster's own configuration; the change is judged against its tip's policy whatever branch the pull request or the triggering payload names (RFC-11 §6).",
+          "name": "--target",
+          "repeatable": false,
+          "required": true,
+          "type": "string"
+        },
+        {
+          "kind": "flag",
+          "means": "Post the garita/needs-person status to the head commit through gh; without it the status is judged and reported, and nothing is posted.",
+          "name": "--post",
+          "repeatable": false,
+          "required": false
+        },
+        {
+          "kind": "flag",
+          "means": "With --post, post the status only when it is failure: a success is judged and reported and nothing is posted, so a run that may not turn the status to passing, such as one started by a review while RFC-11 open question 5 is open, only re-judges toward failure.",
+          "name": "--only-failure",
+          "repeatable": false,
+          "required": false
+        },
+        {
+          "kind": "option",
+          "means": "A garita or agent-cli-kit report whose findings carry needs.group, the content-based needs the status covers. It is only as trustworthy as the step that wrote it: write it in the poster's own job with tools the target branch installs. A report that did not run, cannot be read or names a commit other than the head keeps the status failing, and so does leaving it out when the target tip's policy declares a native check.",
+          "name": "--needs",
+          "repeatable": false,
+          "required": false,
+          "type": "path"
+        }
+      ],
+      "metrics": [],
+      "name": "needs-person",
+      "profile": "run",
+      "rules": [
+        "needs-person/escalation",
+        "needs-person/class-unreadable",
+        "needs-person/no-merge-base",
+        "needs-person/old-path",
+        "needs-person/base-stricter",
+        "needs-person/group-unmet",
+        "needs-person/group-met",
+        "needs-person/forge-reviews",
+        "needs-person/base-differs",
+        "needs-person/success-withheld"
+      ],
+      "safe": false,
       "scopes": [],
       "stdin": null
     },
