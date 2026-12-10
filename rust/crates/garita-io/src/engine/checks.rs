@@ -106,6 +106,12 @@ pub fn required_by(config: &Config, trigger: Trigger) -> impl Iterator<Item = &C
         .filter(move |c| c.on.contains(&trigger) && !c.advisory)
 }
 
+/// Whether a class that requires up to system `requires` counts `check` among its required
+/// checks: a System 1 check only when the class requires System 1 and the check is enforced.
+pub fn counts(check: &Check, requires: Option<u8>) -> bool {
+    check.system() == 0 || (check.enforces() && requires.is_some_and(|r| r >= check.system()))
+}
+
 /// A finding for each check the merge base requires at `trigger`, and `tip` does not, that the
 /// head drops or defines otherwise, counting the top-level keys a check inherits; only for checks
 /// `used` says were.

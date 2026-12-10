@@ -11,6 +11,7 @@ use garita_core::report::{
     CheckEntry, CheckKind, CheckStatus, Examined, Finding, RunError, Severity, Trigger,
     rerun_command,
 };
+use garita_core::system1;
 
 use super::exec::{Executed, UnitRun, command_line};
 use super::finding::{finding, millis, plural, seconds};
@@ -180,6 +181,9 @@ impl Tally<'_> {
         if let Some(signal) = finished.signal {
             return self.crash(&format!("was killed by signal {signal}"));
         }
+        if let Some(settings) = self.plan.check.system1 {
+            return self.scored(settings, finished);
+        }
         match &run.turbo {
             Some(tasks) => self.turbo(tasks, finished),
             None => {
@@ -237,6 +241,32 @@ impl Tally<'_> {
             Parsed::NotRun { reason } => {
                 let message = format!("checks.{name}: {}", reason.message);
                 self.not_run = Some(reason.with_message(message));
+            }
+        }
+    }
+
+    /// A System 1 check's one finding: its score against the declared threshold, or why it gave
+    /// none.
+    fn scored(&mut self, settings: system1::Settings, finished: &Finished) {
+        self.units += 1;
+        match system1::judge(
+            settings,
+            finished.exit_code,
+            &finished.stdout,
+            self.plan.required,
+        ) {
+            system1::Verdict::Scored {
+                severity,
+                rule,
+                message,
+                ..
+            } => {
+                let name = self.name().to_string();
+                self.findings.push(finding(&name, severity, rule, message));
+            }
+            system1::Verdict::NoScore(why) => {
+                self.note(notable(&finished.stderr, &finished.stdout));
+                self.crash(&why);
             }
         }
     }
@@ -408,10 +438,10 @@ impl Tally<'_> {
     }
 
     fn crash(&mut self, why: &str) {
-        let severity = if self.plan.required || self.config.on_crash == OnCrash::Fail {
-            Severity::Error
-        } else {
-            Severity::Warning
+        let severity = match self.plan.check.system1 {
+            Some(settings) => system1::no_score_severity(settings, self.plan.required),
+            None if self.plan.required || self.config.on_crash == OnCrash::Fail => Severity::Error,
+            None => Severity::Warning,
         };
         let name = self.name().to_string();
         let message = format!("{name} {why}; it gave no verdict of its own");

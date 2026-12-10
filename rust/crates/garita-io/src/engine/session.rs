@@ -242,10 +242,17 @@ impl<'a> Session<'a> {
         if self.requires_none {
             return false;
         }
+        if !checks::counts(check, self.class_requires()) {
+            return false;
+        }
         match self.checks().required_names() {
             Some(names) => names.contains(&check.name.as_str()),
             None => !check.advisory,
         }
+    }
+
+    fn class_requires(&self) -> Option<u8> {
+        self.risk.as_ref().and_then(|r| r.requires)
     }
 
     fn checks(&self) -> Checks<'_> {
@@ -707,6 +714,7 @@ impl<'a> Session<'a> {
         } else {
             required(
                 &self.checks(),
+                self.class_requires(),
                 scope,
                 &self.touched,
                 &report.checks,
@@ -869,9 +877,11 @@ fn unknown_error(picks: &[Pick<'_>]) -> Option<RunError> {
 /// failed, even while the class is observed and its `crash` or `no-op` finding keeps its own
 /// severity. One the merge base's `{files}` definition skipped for no
 /// input is met (RFC-3 §3), unless `--files` set the scope or the definition selects a path the
-/// class was matched on. Every one is System 0 until a check can declare a system.
+/// class was matched on. A System 1 check counts only where the class requires System 1 and the
+/// check is enforced.
 fn required(
     checks: &Checks<'_>,
+    requires: Option<u8>,
     scope: Option<&Resolved>,
     touched: &[String],
     entries: &[CheckEntry],
@@ -901,13 +911,15 @@ fn required(
             .map(|e| e.name.as_str())
             .collect(),
     };
+    let system = |name: &str| checks.find(name).map(|o| o.check);
     names
         .into_iter()
+        .filter(|name| system(name).is_none_or(|c| checks::counts(c, requires)))
         .map(|name| {
             let entry = entries.iter().find(|e| e.name == name);
             RequiredCheck {
                 check: name.to_string(),
-                system: 0,
+                system: system(name).map_or(0, Check::system),
                 status: match entry {
                     Some(_) if failed(name) => Some(CheckStatus::Fail),
                     entry => entry.map(|e| e.status),

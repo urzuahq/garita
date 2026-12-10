@@ -14,7 +14,9 @@ Author: beauwilliams
 > target branch's tip, the stricter of the two judges a change, and a change with no merge base has
 > an unreadable class (§3, §6). The evidence is issues #85 and #87 and PRs #86 and #90; the draft in
 > PR #89 lists this amendment. Amended 2026-12-07 (decision 1058, answered 2026-12-02): matching is done exactly and again with Unicode case folding and NFC, and
-> the two-policy combination intersects `evidence` (§3); see Decided so far.
+> the two-policy combination intersects `evidence` (§3); see Decided so far. Amended 2026-12-10 to
+> record shipped behaviour, for the maintainer to accept: a System 1 check's declared shape, the
+> score's direction and observe mode (§4), and the `score` in §6's example to match.
 
 ## Summary
 
@@ -264,7 +266,19 @@ RFC-1's principle is "deterministic by default". With risk classes that means:
   stale verdict does not count. Without the task in the pin, an old "this is the right test" would
   still be cited after the task changed.
 - **A decision model returns a score, not prose.** A System 1 check declares the `threshold` its
-  score is judged against, and the verdict records both.
+  score is judged against, and the verdict records both. Amended 2026-12-10: in this version a
+  System 1 check is a `run` check with `system: 1`, a `threshold` from 0 to 1 and `observe`, `true`
+  when omitted. Its command prints one JSON object on stdout, `{"score", "decision", "threshold",
+  "provider", "model", "latency_ms", "reasons"}`, of which only `score`, from 0 to 1, is required
+  and other keys are ignored; it exits 0 whatever the score and 2 when it cannot score. A score at
+  or above the declared threshold holds the change; garita decides this from its own threshold,
+  not the tool's `decision`. In observe mode the check reports one `system1/observed` finding at
+  `info` with the score, threshold, would-be decision, provider and model, never blocks, and does
+  not count toward a class's requirement. With `observe: false` a hold is `system1/hold` at
+  `error` where the class requires System 1 and at `warning` elsewhere. A scorer that exits
+  non-zero, prints no readable score or times out gave no answer: a `crash` at `warning`, or at
+  `error` where it is required (§3). A class may require System 1 only when an enforced,
+  non-advisory System 1 check runs at `ci` or `merge` (§5).
 - **A class should require only a measured check.** A System 1 or System 2 check that blocks should
   state how often it misses and how often it speaks wrongly, measured on recorded changes.
 
@@ -314,7 +328,7 @@ proposed to agent-cli-kit.
   "checks": [
     { "name": "lint", "system": 0, "status": "pass" },
     { "name": "right-test", "system": 1, "status": "pass",
-      "verdict": { "score": 0.93, "threshold": 0.8, "model": "…", "tree": "…", "task": "…",
+      "verdict": { "score": 0.12, "threshold": 0.8, "model": "…", "tree": "…", "task": "…",
                    "receipt": "…" } },
     { "name": "test-review", "system": 2, "status": "skipped" }
   ]

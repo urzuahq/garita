@@ -538,13 +538,27 @@ impl Risk {
         let unknown = required.iter().any(|r| r.status.is_none());
         (self.reached, self.met) = match (failed, unknown) {
             _ if required.is_empty() => (None, None),
-            (true, _) => (None, Some(false)),
+            (true, _) => (reached(&required), Some(false)),
             (false, true) => (None, None),
-            (false, false) => (Some(0), Some(true)),
+            (false, false) => (reached(&required), Some(true)),
         };
         self.required = required;
         self
     }
+}
+
+/// The highest system for which every required check of it and of each system below meets its
+/// class, counting up from 0.
+fn reached(required: &[RequiredCheck]) -> Option<u8> {
+    let highest = required.iter().map(|r| r.system).max()?;
+    (0..=highest)
+        .take_while(|s| {
+            required
+                .iter()
+                .filter(|r| r.system == *s)
+                .all(RequiredCheck::meets)
+        })
+        .last()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
