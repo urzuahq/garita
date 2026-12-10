@@ -876,12 +876,22 @@ fn unpinned(found: &[Finding]) -> Vec<&str> {
 
 #[test]
 fn who_posts_the_status_carries_a_warning_while_open_question_5_is_open() {
-    let found = judge(&Recorded::healthy(), &main(), &policy(POLICY), &doctor(POLICY));
+    let found = judge(
+        &Recorded::healthy(),
+        &main(),
+        &policy(POLICY),
+        &doctor(POLICY),
+    );
     let warned = unpinned(&found);
     assert_eq!(warned.len(), 1, "{found:#?}");
     assert!(warned[0].contains("open question 5"), "{}", warned[0]);
     let observing = POLICY.replace("risk:\n", "risk:\n  enforce: false\n");
-    let found = judge(&Recorded::healthy(), &main(), &policy(&observing), &doctor(&observing));
+    let found = judge(
+        &Recorded::healthy(),
+        &main(),
+        &policy(&observing),
+        &doctor(&observing),
+    );
     assert_eq!(unpinned(&found).len(), 1);
 }
 
