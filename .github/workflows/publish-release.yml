@@ -37,10 +37,8 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.merge_commit_sha }}
       - uses: urzuahq/platform/ci/actions/install-knope@21886db0427ea52c580734377df87e3ee8f5cb36 # v0.6.0
-      - name: configure git identity for the release tag
-        run: |
-          git config user.name "garita-release-bot"
-          git config user.email "garita-release-bot@users.noreply.github.com"
+      # With a [github] config knope creates the tag through the releases API, as the token's owner,
+      # so no local git identity is involved.
       - name: tag and create the GitHub release
         run: knope release --verbose
         env:
