@@ -3,18 +3,25 @@
   <img alt="garita" src="docs/assets/lockup-light.svg" width="300">
 </picture>
 
-Risk-based policy control layer for agent-authored change. garita sizes what each change must pass
-by the risk of the paths it touches: it runs the checks those paths need, from linters and tests to
-a model's risk score, at the narrowest scope that covers the risk, and tells agents, git hooks and
-CI whether the change can merge or who must approve. A docs typo merges once its checks pass; a CI
-workflow change waits for a person. The answer is one machine-first verdict: a `status`, typed
-`findings` and a `next_action`.
+garita decides how much review each change needs, from the paths it touches. Every change runs its
+checks; routine changes merge on green checks, risky ones need a person's approval. garita's own
+policy and your CI config always fall in the highest class you declare. Next, being tested: a risk
+score that lets routine agent changes through, with its misses published.
 
-garita is part of the urzuahq ecosystem. The records, with
-[urzua](https://github.com/urzuahq/urzua) as their engine, are the governance plane: people decide
-there. garita is the policy control layer: it enforces what the records and the declared risk say
-on every change. [decision-agent-kit](https://github.com/urzuahq/decision-agent-kit) is the kit for the
-decision-model checks garita can run, such as whether an agent's turn is really done.
+When agents write most of the code, asking a person to review every change is the bottleneck.
+garita sizes review by risk instead. A **risk class** is a level you declare in
+`.garita/config.yaml`, with the checks a change in it must pass and the approvals it needs. A
+**routine** path, such as docs, is one where a change merges once its checks pass. A **protected
+path**, such as a workflow that gates merges or the release config, is one where a change also
+waits for a person. A change takes the highest class of any path it touches.
+
+garita sits on top of CODEOWNERS and branch protection rather than replacing them: GitHub still
+enforces who approves, and garita says which change needs a person. garita runs the checks each class needs, from linters and tests to
+[urzua](https://github.com/urzuahq/urzua), which checks a repository's records, at the narrowest
+scope that covers the risk. Agents, git hooks and CI all get the same machine-first verdict: a
+`status`, typed `findings` and a `next_action`.
+[decision-agent-kit](https://github.com/urzuahq/decision-agent-kit) provides the decision-model
+checks garita can run, such as whether an agent's turn is really done.
 
 ## Status
 
