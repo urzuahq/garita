@@ -368,8 +368,8 @@ proposed to agent-cli-kit.
   (RFC-3 questions 7-12)": "accept all six recommendations" (decision 411).
 - `met` is `true` when every check in `required` passed or warned, in either case without a `no-op`
   finding, or was skipped with a `no-input` finding that §3 counts as met; `false` when one did not,
-  or when `reached` is below `requires` (amended 2026-12-10), such as at a trigger where no
-  enforced System 1 check runs; and `null` while one has no status, as under `garita risk`, which runs none. It is also `null`
+  or when `reached` is below `requires` (amended 2026-12-10), such as at a trigger where other
+  checks are required but no enforced System 1 check runs; and `null` while one has no status, as under `garita risk`, which runs none. It is also `null`
   when the class requires no check at the trigger. Amended 2026-11-29, in answer to "Amend Accepted
   RFC-3: met is null when a class requires no checks?": "yes, amend" (decision 353). It is computed
   from those checks alone and says nothing about approvals or about the class: a class that requires
