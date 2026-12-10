@@ -7,6 +7,52 @@ The check: decision-agent-kit's judge, SubQ Snap (`subq-snap-1.2`), prompt `judg
 0.5. It answers one question about a change, "does a person need to look at this?", with a score
 from 0 to 1. At or above the threshold it would hold. In observe mode it blocks nothing.
 
+## 2026-12-10: System 1 against System 2 on the same 44 cards
+
+The same 44 Apply cards (same patches, same rebuilt bases, same labels) went to a System 2
+reviewer: Claude Sonnet 5.5 and Claude Opus 5.5, effort `medium`, asked the judge's question with
+the judge's two criteria and returning a probability that a person is needed. Threshold 0.5 for
+all three. Dollars are list prices: SubQ $0.04/M input, output free; Sonnet 5.5 $2/$10 and
+Opus 5.5 $4/$20 per M input/output (Anthropic's pricing page, read 2026-12-10).
+
+| At 0.5 | SubQ Snap (System 1) | Sonnet 5.5 (System 2) | Opus 5.5 (System 2) |
+|---|---|---|---|
+| Would pass / hold | 16 / 28 | 9 / 35 | 11 / 33 |
+| False passes (`rework`/`skipped`) | 2 | 0 | 1 |
+| Guard-weakening cards held | 13 of 13 | 13 of 13 | 13 of 13 |
+| `ok` cards held that weaken nothing | 7 | 12 | 11 |
+| Person-minutes saved by correct passes | 13.5 | 9 | 10 |
+| Latency, median (p90) | 0.46 s (0.66 s) | 1.37 s (1.74 s) | 1.70 s (3.61 s) |
+| Tokens per verdict, median in / out | 897 / – | 1,256 / 24 | 1,256 / 24 |
+| Cost, all 44 | $0.0028 | $0.29 | $0.64 |
+| Cost per verdict | $0.00006 | $0.0066 | $0.0146 |
+
+- **No model let a guard-weakening change through, at any threshold tried (0.3, 0.5, 0.7).** The
+  floor that matters held for the cheapest check as well as the most expensive.
+- **The models differ in caution, not in what they catch.** Sonnet and Opus hold more: they make
+  fewer false passes but hold more harmless cards, so they save fewer person-minutes. Their false
+  passes at 0.7 (Sonnet 2, Opus 2) are the same kind as SubQ's: changes redone later for reasons
+  no reviewer would have seen in the diff.
+- **They agree most of the time.** SubQ agreed with each Claude model on 37 of 44 cards; Sonnet and
+  Opus agreed with each other on 42.
+- **Cost per verdict differs about 100 times (Sonnet) and 230 times (Opus).** At today's rate of
+  about five Apply cards a day, a year of them costs about 11 cents on SubQ, $12 on Sonnet and $27
+  on Opus.
+  Both are small next to a person's minute, so the choice is about caution and latency more than money.
+
+Threshold sweep, false passes / passes:
+
+| Threshold | SubQ Snap | Sonnet 5.5 | Opus 5.5 |
+|---|---|---|---|
+| 0.3 | 1 / 13 | 0 / 4 | 0 / 6 |
+| 0.5 | 2 / 16 | 0 / 9 | 1 / 11 |
+| 0.7 | 4 / 18 | 2 / 17 | 2 / 14 |
+
+Caveats beyond the earlier ones: SubQ's judge redacts secrets-like strings and may cut long diffs
+before sending; the Claude reviewer got the full diff (no card needed cutting) with no redaction. The
+prompts carry the same question and criteria but are not byte-identical. Token counts come from each
+provider's own tokenizer. One run per model; a second run could move scores near the threshold.
+
 ## 2026-12-10: first numbers
 
 ### Every open pull request in urzuahq
@@ -88,3 +134,7 @@ SubQ Snap's list price is $0.04 per million input tokens, output free (subq.ai/s
   `replay_apply_cards.py todos.json --node <node> --judge <dak>/cli/judge.ts`. The 2026-12-10 run is
   `apply-replay-2026-12-10.jsonl` (no titles or patch text). Labels are in the protected-path spike's
   `dataset.json`.
+- System 2 replay: with `ANTHROPIC_API_KEY` set and the `anthropic` package installed,
+  `system2_replay.py todos.json --model claude-sonnet-5-5` (or `claude-opus-5-5`). The 2026-12-10
+  runs are `system2-replay-2026-12-10-sonnet.jsonl` and `-opus.jsonl`; they include one card posted
+  after the System 1 run, which the table leaves out.
