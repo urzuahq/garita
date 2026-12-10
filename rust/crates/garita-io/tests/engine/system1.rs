@@ -170,3 +170,82 @@ fn a_required_scorer_that_cannot_run_fails_its_class() {
         assert_eq!(out.exit_code(), 1, "{body}");
     }
 }
+
+#[test]
+fn a_push_run_without_a_system_1_verdict_does_not_meet_a_class_that_requires_it() {
+    let repo = Repo::new();
+    let lint = repo.tool("lint", "true");
+    let rest = format!("  lint:\n    run: {lint}\n    on: [push, ci]\n");
+    let repo = scored_in(repo, REQUIRES_1, &printing(0.1), ENFORCE, &rest);
+    let out = repo.run_at(Trigger::Push);
+    let r = &out.report;
+    assert_eq!(
+        required(r, "lint"),
+        Some((0, Some(CheckStatus::Pass))),
+        "{r:#?}"
+    );
+    assert_eq!(required(r, "scorer"), None);
+    assert_eq!(risk_of(r), (Some(false), Some(0)));
+    let observed = REQUIRES_1.replace("risk:\n", "risk:\n  enforce: false\n");
+    let repo = Repo::new();
+    let lint = repo.tool("lint", "true");
+    let rest = format!("  lint:\n    run: {lint}\n    on: [push, ci]\n");
+    let repo = scored_in(repo, &observed, &printing(0.1), ENFORCE, &rest);
+    let r = &repo.run_at(Trigger::Push).report;
+    let f = finding(r, "risk");
+    assert_eq!(f.severity, Severity::Info);
+    assert!(
+        f.message.contains("no required check reached system 1"),
+        "{}",
+        f.message
+    );
+}
+
+#[test]
+fn a_ci_run_whose_base_requires_the_scorer_only_at_merge_does_not_meet_system_1() {
+    let repo = Repo::new();
+    let lint = repo.tool("lint", "true");
+    let scorer = repo.tool("scorer", &printing(0.1));
+    repo.config(&format!(
+        "schema_version: 1\n{REQUIRES_1}checks:\n  lint:\n    run: {lint}\n    on: [ci]\n  scorer:\n    run: {scorer}\n    system: 1\n    threshold: 0.8\n    on: [merge]\n{ENFORCE}"
+    ));
+    repo.write("README.md", "r\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo.write("README.md", "s\n");
+    repo.commit_all("head");
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(
+        required(r, "lint"),
+        Some((0, Some(CheckStatus::Pass))),
+        "{r:#?}"
+    );
+    assert_eq!(required(r, "scorer"), None);
+    let risk = r.risk.clone().unwrap().unwrap();
+    assert_eq!(risk.requires, Some(1));
+    assert_eq!((risk.met, risk.reached), (Some(false), Some(0)));
+}
+
+#[test]
+fn an_observed_check_over_budget_warns_under_on_exceed_fail() {
+    let budget = "    budget: { duration: 150ms }\n    on_exceed: fail\n";
+    let body = format!("sleep 0.4; {}", printing(0.1));
+    for (settings, severity) in [
+        (budget.to_string(), Severity::Warning),
+        (format!("{budget}{ENFORCE}"), Severity::Error),
+    ] {
+        let repo = scored(REQUIRES_0, &body, &settings, "");
+        let out = repo.run_at(Trigger::Ci);
+        let r = &out.report;
+        assert_eq!(
+            finding(r, "budget").severity,
+            severity,
+            "{settings}: {r:#?}"
+        );
+        if severity == Severity::Warning {
+            assert_eq!(check(r, "scorer").status, CheckStatus::Warn);
+            assert_eq!(out.exit_code(), 0);
+        }
+    }
+}

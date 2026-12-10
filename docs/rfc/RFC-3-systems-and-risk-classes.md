@@ -16,7 +16,8 @@ Author: beauwilliams
 > PR #89 lists this amendment. Amended 2026-12-07 (decision 1058, answered 2026-12-02): matching is done exactly and again with Unicode case folding and NFC, and
 > the two-policy combination intersects `evidence` (§3); see Decided so far. Amended 2026-12-10 to
 > record shipped behaviour, for the maintainer to accept: a System 1 check's declared shape, the
-> score's direction and observe mode (§4), and the `score` in §6's example to match.
+> score's direction and observe mode (§4), `met` false while `reached` is below `requires` (§6),
+> and the `score` in §6's example to match.
 
 ## Summary
 
@@ -277,8 +278,12 @@ RFC-1's principle is "deterministic by default". With risk classes that means:
   not count toward a class's requirement. With `observe: false` a hold is `system1/hold` at
   `error` where the class requires System 1 and at `warning` elsewhere. A scorer that exits
   non-zero, prints no readable score or times out gave no answer: a `crash` at `warning`, or at
-  `error` where it is required (§3). A class may require System 1 only when an enforced,
-  non-advisory System 1 check runs at `ci` or `merge` (§5).
+  `error` where it is required (§3); `on_crash` does not apply to it. Over its budget, an observed
+  check's `budget` finding is a `warning` whatever `on_exceed` says. Its `run` takes no `{files}`
+  or `{affected}`, since one run gives one score, and it takes no `parser`, `via`, `partition` or
+  `min_severity`: its one finding is garita's own, which `min_severity` never suppresses (RFC-1
+  §3). A class may require System 1 only when an enforced, non-advisory System 1 check runs at
+  `ci` or `merge` (§5).
 - **A class should require only a measured check.** A System 1 or System 2 check that blocks should
   state how often it misses and how often it speaks wrongly, measured on recorded changes.
 
@@ -362,8 +367,9 @@ proposed to agent-cli-kit.
   the code reports. Decided 2026-11-29, in answer to "garita: six edge cases of the class rules
   (RFC-3 questions 7-12)": "accept all six recommendations" (decision 411).
 - `met` is `true` when every check in `required` passed or warned, in either case without a `no-op`
-  finding, or was skipped with a `no-input` finding that §3 counts as met; `false` when one did not;
-  and `null` while one has no status, as under `garita risk`, which runs none. It is also `null`
+  finding, or was skipped with a `no-input` finding that §3 counts as met; `false` when one did not,
+  or when `reached` is below `requires` (amended 2026-12-10), such as at a trigger where no
+  enforced System 1 check runs; and `null` while one has no status, as under `garita risk`, which runs none. It is also `null`
   when the class requires no check at the trigger. Amended 2026-11-29, in answer to "Amend Accepted
   RFC-3: met is null when a class requires no checks?": "yes, amend" (decision 353). It is computed
   from those checks alone and says nothing about approvals or about the class: a class that requires

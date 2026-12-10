@@ -462,8 +462,8 @@ pub fn budget_finding(config: &Config, check: &Check, took: Duration) -> Option<
         return None;
     }
     let severity = match config.on_exceed(check) {
-        OnExceed::Fail => Severity::Error,
-        OnExceed::Warn | OnExceed::Demote => Severity::Warning,
+        OnExceed::Fail if check.enforces() => Severity::Error,
+        OnExceed::Fail | OnExceed::Warn | OnExceed::Demote => Severity::Warning,
     };
     let message = format!(
         "{} took {}, over its budget of {}",

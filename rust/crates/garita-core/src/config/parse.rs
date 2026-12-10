@@ -1140,7 +1140,12 @@ impl Walker {
             self.invalid(&join(path, "system"), message);
         }
         let note = "garita reads a System 1 check's score itself, from one run of its command";
-        self.forbid(f, path, &["parser", "via", "partition"], note);
+        self.forbid(
+            f,
+            path,
+            &["parser", "via", "partition", "min_severity"],
+            note,
+        );
         let threshold_path = join(path, "threshold");
         let threshold = match f.get("threshold") {
             Some(v) => {
@@ -1250,6 +1255,11 @@ impl Walker {
         if check.cwd.is_some() && check.partition.is_some() {
             let message = "a check runs in one `cwd` or once per `partition` root, not both";
             self.invalid(&join(path, "cwd"), message);
+        }
+        if check.system1.is_some() && command.has_placeholder() {
+            let message = "a System 1 check is one run of its scorer and gives one score; remove `{files}` and `{affected}` from `run`";
+            self.invalid(&join(path, "run"), message);
+            return;
         }
         if command.placeholders().contains(&Placeholder::Affected) && check.via.is_none() {
             let message = "`{affected}` is filled by a task runner; add `via: turbo`";

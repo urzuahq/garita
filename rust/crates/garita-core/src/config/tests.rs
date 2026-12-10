@@ -882,7 +882,7 @@ fn a_class_session_is_refuse_or_ask_and_refuse_when_omitted() {
     }
 }
 
-const SCORER: &str = "  scorer:\n    run: score {files}\n    system: 1\n    threshold: 0.8\n";
+const SCORER: &str = "  scorer:\n    run: score\n    system: 1\n    threshold: 0.8\n";
 
 fn with_scorer(risk: &str, scorer: &str) -> String {
     format!("schema_version: 1\nrisk:\n{risk}checks:\n{scorer}")
@@ -998,6 +998,22 @@ fn system_1_keys_belong_to_a_system_1_run_check() {
         (
             "    run: x\n    via: turbo\n    system: 1\n    threshold: 0.5\n",
             "checks.c.via",
+        ),
+        (
+            "    run: x\n    system: 0\n    observe: false\n",
+            "checks.c.observe",
+        ),
+        (
+            "    run: x\n    system: 1\n    threshold: 0.5\n    partition: { by: dir, roots: ['p/*'] }\n",
+            "checks.c.partition",
+        ),
+        (
+            "    run: x\n    system: 1\n    threshold: 0.5\n    min_severity: error\n",
+            "checks.c.min_severity",
+        ),
+        (
+            "    run: x {files}\n    system: 1\n    threshold: 0.5\n",
+            "checks.c.run",
         ),
     ];
     for (body, path) in cases {

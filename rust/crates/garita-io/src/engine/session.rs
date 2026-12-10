@@ -935,12 +935,15 @@ fn missed(risk: &Risk) -> Option<Finding> {
     if risk.enforced != Some(false) || risk.met != Some(false) {
         return None;
     }
-    let listed: Vec<String> = risk
+    let mut listed: Vec<String> = risk
         .required
         .iter()
         .filter(|r| !r.meets())
         .filter_map(|r| Some(format!("`{}` ({})", r.check, status_word(r.status?))))
         .collect();
+    if let Some(requires) = risk.requires.filter(|_| listed.is_empty()) {
+        listed.push(format!("no required check reached system {requires}"));
+    }
     let message = format!(
         "the `{}` class is observed, not enforced, and its required checks were not met: {}",
         risk.class.as_deref()?,
