@@ -213,7 +213,7 @@ fn a_later_request_for_changes_takes_the_approval_away_and_a_comment_does_not() 
 }
 
 #[test]
-fn a_later_request_for_changes_or_dismissal_on_an_earlier_commit_takes_the_approval_away() {
+fn a_later_review_requesting_changes_or_dismissed_on_an_earlier_commit_takes_the_approval_away() {
     let mut forge = recorded();
     for state in ["CHANGES_REQUESTED", "DISMISSED"] {
         forge.reviews(json!([
