@@ -1,9 +1,8 @@
 ---
 Stable-Id: 01M8STP0NQA5FJNYGERCTJVZYW
-Status: Planned
+Status: InProgress
 Phase: 1
 Track: rfc-11
-Blocked-on: MILE-6 (RFC-11 amended for decision 784), and the maintainer's confirmation of the `risk.people` key (RFC-11 §3, new beyond decision 643)
 ---
 # 12 — Phase 1: doctor ruleset and CODEOWNERS checks
 
@@ -31,3 +30,4 @@ The maintainer said on 2026-12-01: "in terms of the plan, I think everything loo
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
+> | 2026-12-10 | Unblocked: MILE-6 is Done, and the maintainer confirmed `risk.people` (decision 2991). In progress | evidence |

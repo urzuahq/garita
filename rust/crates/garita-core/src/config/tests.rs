@@ -1,5 +1,5 @@
 use super::*;
-use crate::risk::Session;
+use crate::risk::{Person, Session};
 
 const RFC1_EXAMPLE: &str = r#"
 schema_version: 1
@@ -1596,5 +1596,60 @@ fn a_glob_too_large_to_match_in_bounded_time_is_rejected() {
             "  classes: [{{ name: a }}]\n  protected: [ok, {huge}]\n"
         ))),
         ["risk.protected[1]"]
+    );
+}
+
+#[test]
+fn risk_people_lists_teams_and_organization_admins() {
+    let risk = ok(&with_risk(
+        "  classes: [{ name: only }]\n  people:\n    - { actor_type: Team, actor_id: 42 }\n    - { actor_type: OrganizationAdmin }\n    - { actor_type: OrganizationAdmin, actor_id: 1 }\n",
+    ))
+    .risk
+    .unwrap();
+    assert_eq!(
+        risk.people,
+        [
+            Person::Team(42),
+            Person::OrganizationAdmin,
+            Person::OrganizationAdmin
+        ]
+    );
+}
+
+#[test]
+fn risk_people_missing_or_empty_accepts_no_bypass() {
+    let missing = ok(&with_risk("  classes: [{ name: only }]\n"))
+        .risk
+        .unwrap();
+    assert!(missing.people.is_empty());
+    let empty = ok(&with_risk("  classes: [{ name: only }]\n  people: []\n"))
+        .risk
+        .unwrap();
+    assert!(empty.people.is_empty());
+}
+
+#[test]
+fn risk_people_rejects_other_actor_types_and_shapes() {
+    let e = errs(&with_risk(
+        "  classes: [{ name: only }]\n  people:\n    - { actor_type: Integration, actor_id: 7 }\n    - { actor_type: RepositoryRole, actor_id: 5 }\n    - { actor_type: DeployKey }\n    - { actor_type: Team }\n    - { actor_type: Team, actor_id: 0 }\n    - { actor_type: Team, actor_id: x }\n    - { actor_type: OrganizationAdmin, actor_id: x }\n    - { actor_type: Team, actor_id: 3, login: x }\n    - Team\n",
+    ));
+    let at: Vec<&str> = e.iter().map(ConfigError::path).collect();
+    assert_eq!(
+        at,
+        [
+            "risk.people[0].actor_type",
+            "risk.people[1].actor_type",
+            "risk.people[2].actor_type",
+            "risk.people[3].actor_id",
+            "risk.people[4].actor_id",
+            "risk.people[5].actor_id",
+            "risk.people[6].actor_id",
+            "risk.people[7].login",
+            "risk.people[8]",
+        ]
+    );
+    assert_eq!(
+        paths(&with_risk("  classes: [{ name: only }]\n  people: Team\n")),
+        ["risk.people"]
     );
 }

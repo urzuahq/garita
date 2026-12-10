@@ -208,6 +208,7 @@ fn policies(max_rules: usize) -> Vec<RiskPolicy> {
                         enforce: true,
                         rules: rules.clone(),
                         escalate: Vec::new(),
+                        people: Vec::new(),
                     });
                 }
             }

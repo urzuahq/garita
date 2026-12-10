@@ -83,6 +83,16 @@ pub struct RiskPolicy {
     pub enforce: bool,
     pub rules: Vec<MatchRule>,
     pub escalate: Vec<Escalation>,
+    /// The bypass actors the repository names as people (RFC-11 §3); empty accepts no bypass.
+    pub people: Vec<Person>,
+}
+
+/// A `risk.people` entry, typed as the rulesets API types a bypass actor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Person {
+    Team(u64),
+    /// Every organization admin, matched by the actor type alone.
+    OrganizationAdmin,
 }
 
 /// A path a change touches; a rename or copy also names the path it came from.
@@ -432,6 +442,7 @@ mod tests {
             protected: vec!["deploy/**".to_string()],
             enforce: true,
             escalate: Vec::new(),
+            people: Vec::new(),
             rules: vec![
                 rule(&["docs/**", "**/*.md"], 0),
                 rule(&["crates/core/**"], 1),
@@ -626,6 +637,7 @@ mod tests {
             protected: Vec::new(),
             enforce: true,
             escalate: Vec::new(),
+            people: Vec::new(),
             rules: Vec::new(),
         };
         let m = p.match_change(&paths(&["a", ".garita/x"]));
@@ -671,6 +683,7 @@ mod tests {
             protected: Vec::new(),
             enforce: true,
             escalate: Vec::new(),
+            people: Vec::new(),
             rules,
         }
     }
