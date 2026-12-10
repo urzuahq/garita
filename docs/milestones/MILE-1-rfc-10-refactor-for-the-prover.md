@@ -1,6 +1,6 @@
 ---
 Stable-Id: 01M8RDE23ZPSEXFZJVJFR6VRR8
-Status: Planned
+Status: Done
 Phase: 1
 Track: rfc-10
 ---
@@ -18,8 +18,8 @@ The go/no-go spike on 2026-12-01, reported to the maintainer with decision 581, 
 
 ## Done means
 
-- The RFC-10 amendment for the chosen path is merged: `docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md` names the path, and `git log -- docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md` shows the merged amendment.
-- The tests that amendment names exist under `rust/crates/garita-core/`, and `cargo test -p garita-core`, run from `rust/`, passes with every twin failing on its property and every cover reached.
+- The RFC-10 amendment for the chosen path is merged: `docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md` names the path, and `git log -- docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md` shows the merged amendment. — evidence: test:docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md
+- The tests that amendment names exist under `rust/crates/garita-core/`, and `cargo test -p garita-core`, run from `rust/`, passes with every twin failing on its property and every cover reached. — evidence: test:rust/crates/garita-core/src/glob/exhaustive.rs, test:rust/crates/garita-core/src/glob.rs, test:rust/crates/garita-core/src/risk/exhaustive.rs
 
 > **Revision log**
 >
@@ -27,3 +27,4 @@ The go/no-go spike on 2026-12-01, reported to the maintainer with decision 581, 
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
 > | 2026-12-02 | Kani dropped (decision 928): exhaustive tests only | structural |
+> | 2026-12-10 | Done: built in #100 (c562c2a), with the exhaustive glob suite, harnesses (i) and (ii), the `Mutation` twins and the concrete `MAX_ALTERNATIVES` and `[^a]` tests, and #114 (ac0ea3d), with the case-folding arm, its property and twin; the amendments are #88, #99 and #108. Each item cites the files holding the tests. Harness (iii) and the YAML property test are RFC-10 Phase 2 and outside this milestone's Done means. Runtime, test profile, one suite at a time: 43.7 s summed on 24 cores; pinned to 4 cores the glob suite takes 41.5 s and the agreement suite 19.9 s, which with the others is about 83 s, over RFC-10 §2's 60 s on a runner that small. No CI runner figure for the suites alone is recorded. | evidence |
