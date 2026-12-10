@@ -1,5 +1,0 @@
----
-default: minor
----
-
-`garita doctor` checks that GitHub enforces the reviews the target branch's policy asks for. When a class at the tip of the target branch (`--base`, else the base `garita run` would pick) has `approvals` of 1 or more, it reads that branch's rulesets, branch protection, CODEOWNERS and repository settings through `gh api`, and reports RFC-11's findings: `review-pr-not-required`, `review-codeowners-not-required`, `review-stale-kept`, `review-last-push-not-required`, `review-count-low`, `review-bypassable`, `branch-rewritable`, `needs-person-not-required`, `needs-person-stale`, `codeowners-gap`, `codeowners-ignored`, `codeowners-unprotected`, `codeowners-drift`, `actions-can-approve`, `rules-editable-by-app`, `ruleset-not-active` and `base-not-default`, each under `doctor/`. A source it cannot read, including a missing `gh` or a remote that is not on GitHub, is `doctor/rulesets-unreadable` at `error`, and the other checks still report. Findings are `error` under `enforce: true` and `warning` under `enforce: false`, except the levels RFC-11 gives. `garita describe` lists `doctor`'s `--base` and every finding id it raises.
