@@ -5,7 +5,8 @@
 # needs no entry in the config.
 #
 # It also fails when either file, or urzua's authority gates, drops a path on the
-# floor below: the always-you list of decision 2607, which only a person may shrink.
+# floor below: the always-you list of decision 2607, which only a person may shrink
+# (decision 3030 took rust/Cargo.toml and rust/Cargo.lock off it).
 #
 # usage: protected-match.sh [config [codeowners [urzua]]]   (default: .garita/config.yaml .github/CODEOWNERS .urzua/config.yaml)
 # exit:  0 when they match, 1 on drift, 2 when a file cannot be read or parsed.
@@ -24,9 +25,7 @@ default_floor='.github/workflows/**
 .github/release-paths
 .github/CODEOWNERS
 knope.toml
-rust/Cargo.toml
 rust/crates/*/Cargo.toml
-rust/Cargo.lock
 rust/rust-toolchain.toml
 rust/rust-toolchain
 rust/deny.toml
