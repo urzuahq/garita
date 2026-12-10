@@ -1,8 +1,10 @@
 ---
 Stable-Id: 01M9B0BA4Y46XMF2JY2QRTZB2F
-Status: Draft
+Status: Accepted
 Date: 2026-12-08
+Accepted: 2026-12-10
 Author: beauwilliams
+Deciders: beauwilliams
 ---
 # 14 — From install to a first green gate
 
