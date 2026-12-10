@@ -113,8 +113,10 @@ garita reads the reviews GitHub reports for the pull request and applies these r
   it alone.
 - A user's latest review decides for that user, ignoring `COMMENTED` and `PENDING` reviews, as
   GitHub does. If it is `APPROVED` at the head, the user may fill group X. A later
-  `CHANGES_REQUESTED` review on any commit, or an approval whose state GitHub reports as
-  `DISMISSED`, means that user's approval does not count.
+  `CHANGES_REQUESTED` review on any commit, or a latest review whose state GitHub reports as
+  `DISMISSED`, means that user's approval does not count. That is stricter than GitHub: a request
+  for changes that is later dismissed still cancels the same user's earlier approval at the head,
+  until they approve the head again.
 - A need "group X" is met only by approvals from members of X, from GitHub's team membership.
   One approval from a member of X meets the need unless urzua's finding states a count. Settling
   counts is an open point (open question 1).
