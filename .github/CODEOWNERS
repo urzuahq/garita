@@ -1,21 +1,11 @@
-/.github/                                                                    @beauwilliams
-/.garita/                                                                    @beauwilliams
-/.orch/                                                                      @beauwilliams
-/.podio/                                                                     @beauwilliams
-/.urzua/                                                                     @beauwilliams
-/rust/Cargo.toml                                                             @beauwilliams
+# garita's protected list (decision 2607): the maintainer reviews these; the
+# rest merges once CI is green and a second agent reviewed the exact head.
+/.github/workflows/                                                          @beauwilliams
+/.github/scripts/                                                            @beauwilliams
+/.github/release-paths                                                       @beauwilliams
 /knope.toml                                                                  @beauwilliams
+/rust/Cargo.toml                                                             @beauwilliams
 /rust/Cargo.lock                                                             @beauwilliams
-**/build.rs                                                                  @beauwilliams
-/.cargo/                                                                     @beauwilliams
-/rust/.cargo/                                                                @beauwilliams
-/Makefile                                                                    @beauwilliams
-/.gitattributes                                                              @beauwilliams
-/rust/rust-toolchain.toml                                                    @beauwilliams
-/rust/deny.toml                                                              @beauwilliams
-/rust/crates/garita-core/tests/contract/VERSION                              @beauwilliams
+/CHANGELOG.md                                                                @beauwilliams
 /scripts/install.sh                                                          @beauwilliams
-*.tla                                                                        @beauwilliams
-*.TLA                                                                        @beauwilliams
-*.qnt                                                                        @beauwilliams
-*.QNT                                                                        @beauwilliams
+/Makefile                                                                    @beauwilliams
