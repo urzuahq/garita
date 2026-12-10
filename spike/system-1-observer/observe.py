@@ -85,6 +85,17 @@ def glob_to_regex(pattern):
     return re.compile("".join(out) + r"\Z")
 
 
+WATCHED = {
+    "build-config": ["**/Cargo.toml", "**/rust-toolchain", "**/rust-toolchain.toml", "**/build.rs",
+                     "**/Makefile", "**/GNUmakefile", "**/makefile", "**/install.sh", "**/install-test.sh"],
+    "cargo-lock": ["**/Cargo.lock"],
+}
+
+
+def watched_groups(files):
+    return sorted(g for g, pats in WATCHED.items() if protected_matches(files, pats))
+
+
 def protected_matches(files, patterns):
     regexes = [glob_to_regex(p) for p in patterns]
     return [f for f in files if any(r.match(f) for r in regexes)]
@@ -228,6 +239,7 @@ def score_pr(gh, args, full, pr, protected_cache):
             protected_cache[(full, base)] = []
     row["files"] = files
     row["protected"] = protected_matches(files, protected_cache[(full, base)])
+    row["groups"] = watched_groups(files)
     verdict, err, code = run_scorer(args.scorer, diff, pr.get("title"), pr.get("body"), args.timeout)
     row["scorer_exit"] = code
     if verdict is None:
@@ -259,7 +271,12 @@ def summarize(rows):
     rows = latest_rows(rows)
     total = {"prs": len(rows), "scored": 0, "pass": 0, "hold": 0, "not_run": 0}
     per_repo = {}
+    groups = {g: {"prs": 0, "pass": 0, "hold": 0, "not_run": 0} for g in WATCHED}
     for r in rows:
+        for g in r.get("groups") or []:
+            d = r.get("decision")
+            groups[g]["prs"] += 1
+            groups[g]["not_run" if d not in ("pass", "hold") else d] += 1
         rep = per_repo.setdefault(r["repo"], {"prs": 0, "scored": 0, "pass": 0, "hold": 0, "not_run": 0})
         rep["prs"] += 1
         d = r.get("decision")
@@ -268,6 +285,7 @@ def summarize(rows):
             t[bucket] += 1
             if bucket != "not_run":
                 t["scored"] += 1
+    total["groups"] = groups
     return rows, total, per_repo
 
 
@@ -316,6 +334,11 @@ def render(rows, out_dir):
     for repo in sorted(per_repo):
         c = per_repo[repo]
         parts.append(f"<tr><td>{e(repo)}</td><td class=n>{c['scored']}</td><td class=n>{c['pass']}</td>"
+                     f"<td class=n>{c['hold']}</td><td class=n>{c['not_run']}</td></tr>")
+    parts.append("</tbody></table></div><h2>Watched paths (decision 2705)</h2><div class=scroll><table><thead><tr>"
+                 "<th>Group</th><th>PRs</th><th>Pass</th><th>Hold</th><th>Not run</th></tr></thead><tbody>")
+    for g, c in total["groups"].items():
+        parts.append(f"<tr><td>{e(g)}</td><td class=n>{c['prs']}</td><td class=n>{c['pass']}</td>"
                      f"<td class=n>{c['hold']}</td><td class=n>{c['not_run']}</td></tr>")
     parts.append("</tbody></table></div><h2>Pull requests</h2><div class=scroll><table><thead><tr>"
                  "<th>PR</th><th>Score</th><th>Would</th><th>Protected paths</th><th>Scorer</th></tr></thead><tbody>")

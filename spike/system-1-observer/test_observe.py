@@ -166,6 +166,7 @@ class ObserverTest(unittest.TestCase):
         self.run_once()
         out = self.d / "site"
         total = observe.render(observe.read_log(self.log), out)
+        total.pop("groups")
         self.assertEqual(total, {"prs": 4, "scored": 3, "pass": 2, "hold": 1, "not_run": 1})
         page = (out / "index.html").read_text()
         self.assertIn("https://github.com/o/r1/pull/1", page)
@@ -180,12 +181,18 @@ class ObserverTest(unittest.TestCase):
              "decision": "pass", "provider": "spike-stand-in", "threshold": 0.5},
         ]
         total = observe.render(rows, self.d / "site")
+        total.pop("groups")
         self.assertEqual(total, {"prs": 1, "scored": 1, "pass": 1, "hold": 0, "not_run": 0})
         self.assertIn("Observe mode: blocks nothing; stand-in scorer until the judge lands",
                       (self.d / "site" / "index.html").read_text())
 
 
 class HelpersTest(unittest.TestCase):
+    def test_watched_groups(self):
+        self.assertEqual(observe.watched_groups(["rust/crates/x/Cargo.toml", "docs/a.md"]), ["build-config"])
+        self.assertEqual(observe.watched_groups(["rust/Cargo.lock", "Makefile"]), ["build-config", "cargo-lock"])
+        self.assertEqual(observe.watched_groups(["src/main.rs"]), [])
+
     def test_parse_protected(self):
         self.assertEqual(observe.parse_protected(CONFIG),
                          [".github/workflows/**", "rust/crates/*/Cargo.toml"])
