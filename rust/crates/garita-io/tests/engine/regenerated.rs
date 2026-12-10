@@ -341,6 +341,8 @@ fn assert_too_large(report: &Report, path: &str) {
     assert_eq!(f.file.as_deref(), Some(path));
     assert_eq!(f.severity, Severity::Error);
     assert!(f.message.contains(&OVER_CAP.to_string()), "{}", f.message);
+    assert!(f.repro_argv.is_some(), "{f:#?}");
+    assert!(f.fix_argv.is_none(), "{f:#?}");
 }
 
 #[test]

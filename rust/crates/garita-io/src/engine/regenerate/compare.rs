@@ -56,7 +56,14 @@ pub fn compare(
         };
         findings.extend(found);
     }
-    findings.extend(outside(job, ws, entries, &extracted.sums, &written)?);
+    findings.extend(outside(
+        job,
+        ws,
+        entries,
+        &extracted.sums,
+        &written,
+        deadline,
+    )?);
     Ok(Compared {
         findings,
         examined: u64::try_from(paths.len()).unwrap_or(u64::MAX),
@@ -95,11 +102,19 @@ fn bytes_at(job: &Job<'_>, ws: &Workspace, path: &[u8], node: &Node) -> Result<V
         Node::Symlink(target) => Ok(target.clone()),
         Node::File { .. } => {
             let at = under(&ws.tree(), path)?;
-            let len = fs::metadata(&at).map_err(|e| unreadable(path, &e))?.len();
+            let file = fs::File::open(&at).map_err(|e| unreadable(path, &e))?;
+            let len = file.metadata().map_err(|e| unreadable(path, &e))?.len();
             if len > MAX_FILE_BYTES {
                 return Err(too_large(job, path, len));
             }
-            Ok(fs::read(&at).map_err(|e| unreadable(path, &e))?)
+            let mut bytes = Vec::new();
+            file.take(MAX_FILE_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| unreadable(path, &e))?;
+            if bytes.len() as u64 > MAX_FILE_BYTES {
+                return Err(too_large(job, path, bytes.len() as u64));
+            }
+            Ok(bytes)
         }
         Node::Other => Ok(Vec::new()),
     }
@@ -107,21 +122,31 @@ fn bytes_at(job: &Job<'_>, ws: &Workspace, path: &[u8], node: &Node) -> Result<V
 
 /// Whether what the walk found at `path` holds other bytes than `sum`, read in a stream and only
 /// when the lengths agree.
-fn differs_from(ws: &Workspace, path: &[u8], node: &Node, sum: &Sum) -> Result<bool, Stop> {
+fn differs_from(
+    ws: &Workspace,
+    path: &[u8],
+    node: &Node,
+    sum: &Sum,
+    deadline: Instant,
+) -> Result<bool, Stop> {
     match node {
         Node::Symlink(target) => Ok(Sum::of(target) != *sum),
         Node::File { .. } => {
             let at = under(&ws.tree(), path)?;
-            let mut file = fs::File::open(&at).map_err(|e| unreadable(path, &e))?;
+            let file = fs::File::open(&at).map_err(|e| unreadable(path, &e))?;
             let len = file.metadata().map_err(|e| unreadable(path, &e))?.len();
             if len != sum.len {
                 return Ok(true);
             }
+            let mut bounded = file.take(sum.len.saturating_add(1));
             let mut hasher = sha2::Sha256::new();
             let mut buf = vec![0; 64 * 1024];
             let mut read = 0u64;
             loop {
-                let n = file.read(&mut buf).map_err(|e| unreadable(path, &e))?;
+                if Instant::now() >= deadline {
+                    return Err(Stop::TimedOut);
+                }
+                let n = bounded.read(&mut buf).map_err(|e| unreadable(path, &e))?;
                 if n == 0 {
                     break;
                 }
@@ -207,6 +232,7 @@ fn outside(
     entries: &[TreeEntry],
     sums: &BTreeMap<Vec<u8>, Sum>,
     written: &BTreeMap<Vec<u8>, Node>,
+    deadline: Instant,
 ) -> Result<Option<Finding>, Stop> {
     let mut created = Vec::new();
     let mut changed = Vec::new();
@@ -225,8 +251,11 @@ fn outside(
             None => deleted.push(shown(&e.path)),
             Some(node) if node_kind(node) != Some(e.kind) => changed.push(shown(&e.path)),
             Some(node) => {
+                if Instant::now() >= deadline {
+                    return Err(Stop::TimedOut);
+                }
                 let differs = match sums.get(&e.path) {
-                    Some(sum) => differs_from(ws, &e.path, node, sum)?,
+                    Some(sum) => differs_from(ws, &e.path, node, sum, deadline)?,
                     None => true,
                 };
                 if differs {

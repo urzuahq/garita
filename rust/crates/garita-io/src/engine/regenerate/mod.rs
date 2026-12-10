@@ -91,7 +91,12 @@ fn too_large(job: &Job<'_>, path: &[u8], size: u64) -> Halt {
     let message = format!(
         "is {size} bytes, over the {MAX_FILE_BYTES} bytes a `regenerated` check reads, so it was not compared"
     );
-    let finding = rule_finding(job, Rule::TooLarge, Some(shown(path)), message);
+    let mut finding = rule_finding(job, Rule::TooLarge, Some(shown(path)), message);
+    finding.repro_argv = Some(garita_core::report::rerun_argv(
+        Some(job.trigger),
+        &[&job.check.name],
+        &[],
+    ));
     let stop = Stop::environment(format!(
         "`{}` is {size} bytes, over the {MAX_FILE_BYTES}-byte limit of a `regenerated` check",
         shown(path)

@@ -167,7 +167,8 @@ group, so a descendant that calls `setsid` leaves the group and can outlive the 
 | `regenerated/too-large` | `error` | A committed blob or a file the generator wrote under `paths` is over 100 MiB; the check is `not-run` |
 
 Each file finding carries `file`, the generator as `fix_argv` (the finding contract's array form,
-agent-cli-kit RFC-4), and, in garita's extended contract, `repro_argv`:
+agent-cli-kit RFC-4), and, in garita's extended contract, `repro_argv`. `too-large` carries
+`repro_argv` and no `fix_argv`, since running the generator does not make a file smaller:
 
 ```json
 {
