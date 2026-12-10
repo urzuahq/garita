@@ -16,22 +16,53 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: needs-person-${{ github.event.pull_request.number || github.event.workflow_run.head_sha || github.sha }}
-  cancel-in-progress: false
-
 jobs:
-  post:
+  prs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.find.outputs.prs }}
+    steps:
+      - name: find the pull requests into main to judge
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            pull_request_target) prs="$(jq -cn --argjson n "$PR" '[$n]')" ;;
+            # The relay's payload lists no pull request for a fork, so its head commit finds them.
+            workflow_run) prs="$(gh api "repos/$REPO/commits/$RUN_SHA/pulls" \
+              --jq '[.[] | select(.state == "open" and .base.ref == "main") | .number]')" ;;
+            push) prs="$(gh pr list -R "$REPO" --base main --state open --limit 1000 \
+              --json number --jq '[.[].number]')" ;;
+            *) echo "::error::unexpected event $EVENT"; exit 1 ;;
+          esac
+          # A matrix holds at most 256 jobs; judging only some would leave the rest as last posted.
+          if [ "$(jq length <<<"$prs")" -gt 256 ]; then
+            echo "::error::more than 256 open pull requests into main"
+            exit 1
+          fi
+          echo "prs=$prs" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prs
+    if: needs.prs.outputs.prs != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: garita-needs-person
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-          fetch-depth: 0
           persist-credentials: false
       - name: install the pinned toolchain (rustup auto-detects rust-toolchain.toml)
         working-directory: rust
@@ -39,7 +70,72 @@ jobs:
       - name: build garita from main
         working-directory: rust
         run: cargo build --release -p garita-cli --locked
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: garita
+          path: rust/target/release/garita
+          retention-days: 1
+
+  post:
+    needs: [prs, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: garita-needs-person
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        pr: ${{ fromJSON(needs.prs.outputs.prs) }}
+    # One judgment per pull request at a time, and a queued one replaces an older queued one, so
+    # the last to post is the last to fetch main.
+    concurrency:
+      group: needs-person-pr-${{ matrix.pr }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: garita
+          path: ${{ runner.temp }}/garita
       - uses: urzuahq/platform/ci/actions/install-urzua@264b1cd2d4fe3a7331aeb436b182d0043e299ecb # v0.10.1
+      - name: fetch main's tip and the head
+        env:
+          PR: ${{ matrix.pr }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --quiet origin \
+            "+refs/heads/main:refs/remotes/origin/main" "+refs/pull/$PR/head:refs/garita/pr/$PR"
+          git checkout --quiet --detach refs/remotes/origin/main
+          chmod +x "$RUNNER_TEMP/garita/garita"
+      - name: write the needs report at the head
+        env:
+          PR: ${{ matrix.pr }}
+          # No system or global git config, so git-lfs is never run on the head's files.
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_LFS_SKIP_SMUDGE: "1"
+        run: |
+          set -euo pipefail
+          if git config --local --get-regexp '^filter\.' >/dev/null; then
+            echo "::error::the checkout configures a git filter"
+            exit 1
+          fi
+          head="$RUNNER_TEMP/head"
+          needs="$RUNNER_TEMP/needs.json"
+          git -c core.hooksPath=/dev/null worktree add --quiet --detach "$head" "refs/garita/pr/$PR"
+          # main's urzua config, so the head cannot turn off the rules that report a group need.
+          (cd "$head" && urzua check --base origin/main \
+            --config "$GITHUB_WORKSPACE/.urzua/config.yaml") > "$needs.raw" || true
+          # A report garita cannot read keeps the status failing, so a failed step leaves none.
+          jq --arg c "$(git rev-parse "refs/garita/pr/$PR")" '. + {commit: $c}' "$needs.raw" \
+            > "$needs" || rm -f "$needs"
+          git worktree remove --force "$head"
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app
         with:
@@ -49,43 +145,21 @@ jobs:
           permission-pull-requests: read
           permission-contents: read
           permission-members: read
-      - name: judge and post each pull request into main
+      - name: judge and post
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          EVENT: ${{ github.event_name }}
-          PR: ${{ github.event.pull_request.number }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
-          REPO: ${{ github.repository }}
+          PR: ${{ matrix.pr }}
+          # RFC-11 §6: until open question 5 is confirmed, a review cannot turn the status to passing.
+          ONLY_FAILURE: ${{ github.event_name == 'workflow_run' && vars.GARITA_NEEDS_PERSON_OQ5_CONFIRMED != 'true' }}
         run: |
           set -euo pipefail
-          case "$EVENT" in
-            pull_request_target) prs="$PR" ;;
-            # The relay's payload lists no pull request for a fork, so its head commit finds them.
-            workflow_run) prs="$(gh api "repos/$REPO/commits/$RUN_SHA/pulls" \
-              --jq '.[] | select(.state == "open" and .base.ref == "main") | .number')" ;;
-            push) prs="$(gh pr list -R "$REPO" --base main --state open --limit 1000 \
-              --json number --jq '.[].number')" ;;
-            *) echo "::error::unexpected event $EVENT"; exit 1 ;;
-          esac
-          failed=0
-          for n in $prs; do
-            git fetch --no-tags --quiet origin "+refs/pull/$n/head:refs/garita/pr/$n"
-            # main's urzua config, so the head cannot turn off the rules that report a group need.
-            needs="$RUNNER_TEMP/needs-$n.json"
-            git worktree add --quiet --detach "$RUNNER_TEMP/head-$n" "refs/garita/pr/$n"
-            (cd "$RUNNER_TEMP/head-$n" && urzua check --base origin/main \
-              --config "$GITHUB_WORKSPACE/.urzua/config.yaml") > "$needs.raw" || true
-            # A report garita cannot read keeps the status failing, so a failed step leaves none.
-            jq --arg c "$(git rev-parse "refs/garita/pr/$n")" '. + {commit: $c}' "$needs.raw" \
-              > "$needs" || rm -f "$needs"
-            git worktree remove --force "$RUNNER_TEMP/head-$n"
-            rc=0
-            ./rust/target/release/garita needs-person --pr "$n" --target origin/main --post \
-              --needs "$needs" || rc=$?
-            # 1 is a failing status, posted; anything else means nothing may have been posted.
-            if [ "$rc" -gt 1 ]; then
-              echo "::error::garita needs-person exited $rc for #$n"
-              failed=1
-            fi
-          done
-          exit "$failed"
+          flags=(--post)
+          if [ "$ONLY_FAILURE" = true ]; then flags+=(--only-failure); fi
+          rc=0
+          "$RUNNER_TEMP/garita/garita" needs-person --pr "$PR" --target origin/main "${flags[@]}" \
+            --needs "$RUNNER_TEMP/needs.json" || rc=$?
+          # 1 is a failing status, posted; anything else means nothing was posted.
+          if [ "$rc" -gt 1 ]; then
+            echo "::error::garita needs-person exited $rc for #$PR"
+            exit 1
+          fi

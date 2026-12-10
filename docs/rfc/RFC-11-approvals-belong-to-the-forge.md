@@ -554,14 +554,22 @@ configurable the level."
      branch with no glob. `doctor` reads the environment and reports a missing one, or any other
      policy, as `doctor/status-unpinned`; a policy with no `type` is reported too, never read as a
      branch.
-   - **The poster.** A workflow on the target branch with one job in that environment. It checks
-     out the target branch without persisting credentials, fetches the pull request's head as
-     objects only (`refs/pull/<N>/head`), builds garita from the target checkout, mints an
-     installation token from the key, and runs
-     `garita needs-person --pr <N> --target origin/<target> --post`. garita reads the head's paths
-     and policies from git objects in a worktree with nothing checked out, reads the head commit
-     and the author from the API, and takes the target from its flag; nothing in the triggering
-     payload names a branch it uses. Its triggers are `pull_request_target` (opened, synchronize,
+   - **The poster.** A workflow on the target branch. A job with no key finds the pull requests to
+     judge and another builds garita from the target branch; then one job per pull request, in
+     that environment, judges it. Those jobs share a concurrency group per pull request, so one
+     judgment of a pull request runs at a time and a queued one replaces an older queued one. Each
+     checks out the target branch without persisting credentials, installs urzua, and only then
+     fetches the target's tip and the pull request's head (`refs/pull/<N>/head`), so the tip it
+     judges against is the newest one fetched and a run judged under an older tip cannot post
+     after a newer one. It writes the `--needs` report in a worktree of the head that is checked
+     out, since urzua reads records as files: that step runs with no token in its environment, no
+     system or global git config, so git-lfs never runs on the head's files, and no hooks, and
+     runs nothing from the head. Only then does it mint an installation token from the key, which
+     only the step that runs
+     `garita needs-person --pr <N> --target origin/<target> --post` holds. garita reads the head's
+     paths and policies from git objects in a worktree of its own with nothing checked out, reads
+     the head commit and the author from the API, and takes the target from its flag; nothing in
+     the triggering payload names a branch it uses. Its triggers are `pull_request_target` (opened, synchronize,
      reopened, edited), whose run takes its workflow file from the target branch and whose ref the
      environment admits only for a pull request into that branch; `push` to the target, which
      re-judges every open pull request into it; and `workflow_run` of the review relay below.
@@ -572,6 +580,10 @@ configurable the level."
      through `GET /repos/{o}/{r}/commits/{sha}/pulls`, since the payload's `pull_requests` is empty
      for a fork. The relay runs from the pull request's merge ref, so a head can delete or edit it;
      that only stops the re-judgment, and the status stays as last posted until the next push.
+     As §6 requires until this answer is confirmed, a run started by the relay passes
+     `--only-failure`: it posts a failure and withholds a success, so a review only re-judges
+     toward failure. The repository variable `GARITA_NEEDS_PERSON_OQ5_CONFIRMED`, unset by
+     default, lifts that once the maintainer confirms it.
    - **A merge-queue commit.** The queue's `merge_group` run executes the queued commit's own
      workflow files, so it never holds the key. A `workflow_run` poster, started when the
      `merge_group` run of CI completes, judges the queue commit: the pull request its branch
@@ -587,6 +599,14 @@ configurable the level."
      the status too, since its needs went unjudged. A need with a field garita does not understand,
      such as a count, or with a non-empty `logins`, stays unmet while open question 1 is open.
      Otherwise the status covers only the needs with no static path.
+   - **Not met yet: content-based needs from urzua (open, not decided).** Two gaps keep every
+     content-based need unmet in production, and the status fails closed meanwhile. urzua 0.4.20
+     emits `diff.decider-required` with no `needs.group` unless it is given `--actors`, and garita
+     refuses a decider finding with no group, so a record moving to its success status fails the
+     status until a bypass by an actor in `risk.people` clears it. And urzua's deciders are a list
+     of logins in its config, while garita reads a group as a GitHub team. Meeting such a need
+     needs either urzua emitting `needs.group` as a team slug, or garita meeting a group from a
+     list of logins; which is not decided.
    - **What `doctor` still cannot verify:** a key kept outside Actions, that the posting job runs no
      code from the head, and that no other place holds the key. It keeps reporting those as
      `doctor/status-unpinned` at `warning`.
