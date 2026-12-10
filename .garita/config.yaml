@@ -7,22 +7,12 @@ risk:
     - { name: protected, approvals: 1 }
   default: standard
   protected:
-    - ".github/**"
-    - ".urzua/**"
-    - ".orch/**"
-    - ".podio/**"
+    - ".github/workflows/**"
+    - ".github/scripts/**"
+    - ".github/release-paths"
     - "knope.toml"
     - "rust/Cargo.toml"
     - "scripts/install.sh"
-    - "rust/Cargo.lock"
-    - "**/build.rs"
-    - ".cargo/**"
-    - "rust/.cargo/**"
-    - "Makefile"
-    - ".gitattributes"
-    - "rust/rust-toolchain.toml"
-    - "rust/deny.toml"
-    - "rust/crates/garita-core/tests/contract/VERSION"
   match:
     - { paths: ["docs/**", "**/*.md", ".changeset/**", "scripts/*-test.sh"], class: routine }
     - { paths: ["rust/**", "scripts/**", "Makefile"], class: standard }
@@ -32,6 +22,8 @@ risk:
         - "rust/crates/garita-core/src/config/parse.rs"
         - "rust/crates/garita-io/src/engine/{select,scope,risk,policy,judge,judge_query,native,session,checks}.rs"
         - "rust/crates/garita-io/src/hooks.rs"
+      class: guarded
+    - paths: [".urzua/**", ".orch/**", ".podio/**", ".github/CODEOWNERS", "rust/Cargo.lock", "**/build.rs", ".cargo/**", "rust/.cargo/**", "rust/deny.toml", "rust/rust-toolchain.toml", ".gitattributes", "Makefile"]
       class: guarded
 checks:
   contract-sums:
