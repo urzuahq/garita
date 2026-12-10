@@ -154,8 +154,16 @@ fn doctor(yaml: &str) -> DoctorConfig {
     Config::parse(yaml).unwrap().doctor
 }
 
+/// The findings, less the `doctor/status-unpinned` warning every run carries while RFC-11 open
+/// question 5 is open.
 fn run_with(forge: &Recorded, yaml: &str) -> Vec<Finding> {
-    judge(forge, &main(), &policy(yaml), &doctor(yaml))
+    without_open_question(judge(forge, &main(), &policy(yaml), &doctor(yaml)))
+}
+
+fn without_open_question(mut found: Vec<Finding>) -> Vec<Finding> {
+    found
+        .retain(|f| !(f.rule == "doctor/status-unpinned" && f.message.contains("open question 5")));
+    found
 }
 
 fn run(forge: &Recorded) -> Vec<Finding> {
@@ -851,4 +859,122 @@ fn coverage_is_decided_from_patterns_and_undecidable_is_a_gap() {
     assert!(file.gap("lib/**").is_some());
     assert!(file.gap("lib/**/*.rs").is_none());
     assert!(file.gap("lib/x/**/*.rs").is_some());
+}
+
+const ENVIRONMENT: &str = "/repos/acme/widgets/environments/garita-needs-person";
+const ENVIRONMENT_POLICIES: &str =
+    "/repos/acme/widgets/environments/garita-needs-person/deployment-branch-policies?per_page=100";
+
+fn unpinned(found: &[Finding]) -> Vec<&str> {
+    found
+        .iter()
+        .filter(|f| f.rule == "doctor/status-unpinned")
+        .inspect(|f| assert_eq!(f.severity, Severity::Warning, "{}", f.message))
+        .map(|f| f.message.as_str())
+        .collect()
+}
+
+#[test]
+fn who_posts_the_status_carries_a_warning_while_open_question_5_is_open() {
+    let found = judge(&Recorded::healthy(), &main(), &policy(POLICY), &doctor(POLICY));
+    let warned = unpinned(&found);
+    assert_eq!(warned.len(), 1, "{found:#?}");
+    assert!(warned[0].contains("open question 5"), "{}", warned[0]);
+    let observing = POLICY.replace("risk:\n", "risk:\n  enforce: false\n");
+    let found = judge(&Recorded::healthy(), &main(), &policy(&observing), &doctor(&observing));
+    assert_eq!(unpinned(&found).len(), 1);
+}
+
+#[test]
+fn a_garita_status_pinned_to_no_app_or_to_github_actions_is_status_unpinned() {
+    for (pin, says) in [
+        (Value::Null, "pinned to no App"),
+        (json!(15368), "GitHub Actions"),
+    ] {
+        let mut forge = Recorded::healthy();
+        forge.edit(NEEDS, |r| {
+            r["rules"][0]["parameters"]["required_status_checks"][0]["integration_id"] =
+                pin.clone();
+        });
+        let found = run(&forge);
+        let warned = unpinned(&found);
+        assert_eq!(warned.len(), 1, "{found:#?}");
+        assert!(warned[0].contains(says), "{}", warned[0]);
+        assert!(
+            warned[0].contains("`garita/needs-person`, required by ruleset `needs person` (2)")
+        );
+    }
+}
+
+#[test]
+fn a_garita_status_in_branch_protection_without_an_app_is_status_unpinned() {
+    let mut forge = Recorded::healthy();
+    forge.set(
+        "/repos/acme/widgets/branches/main/protection",
+        200,
+        json!({
+            "required_status_checks": {
+                "strict": true,
+                "checks": [{ "context": "garita/needs-person", "app_id": null }],
+            },
+            "enforce_admins": { "enabled": true },
+            "allow_force_pushes": { "enabled": false },
+            "allow_deletions": { "enabled": false },
+        }),
+    );
+    let found = run(&forge);
+    let warned = unpinned(&found);
+    assert_eq!(warned.len(), 1, "{found:#?}");
+    assert!(
+        warned[0].contains("required by branch protection"),
+        "{}",
+        warned[0]
+    );
+}
+
+#[test]
+fn an_environment_that_admits_more_than_the_target_is_status_unpinned() {
+    let cases: [(&str, u16, Value, &str); 6] = [
+        (ENVIRONMENT, 404, json!({}), "there is no environment"),
+        (ENVIRONMENT, 403, json!({}), "cannot be read"),
+        (
+            ENVIRONMENT,
+            200,
+            json!({ "deployment_branch_policy": null }),
+            "has no deployment-branch policy",
+        ),
+        (
+            ENVIRONMENT,
+            200,
+            json!({ "deployment_branch_policy": { "protected_branches": true, "custom_branch_policies": false } }),
+            "does not limit its deployments",
+        ),
+        (
+            ENVIRONMENT_POLICIES,
+            200,
+            json!({ "total_count": 1, "branch_policies": [{ "name": "*", "type": "branch" }] }),
+            "admits the branch pattern `*`",
+        ),
+        (
+            ENVIRONMENT_POLICIES,
+            200,
+            json!({ "total_count": 2, "branch_policies": [{ "name": "main", "type": "branch" }, { "name": "dev", "type": "branch" }] }),
+            "has 2 branch policies",
+        ),
+    ];
+    for (path, status, body, says) in cases {
+        let mut forge = Recorded::healthy();
+        forge.set(path, status, body);
+        let found = run(&forge);
+        let warned = unpinned(&found);
+        assert_eq!(warned.len(), 1, "{says}: {found:#?}");
+        assert!(warned[0].contains(says), "{}", warned[0]);
+    }
+    let mut forge = Recorded::healthy();
+    forge.set(
+        ENVIRONMENT_POLICIES,
+        200,
+        json!({ "total_count": 1, "branch_policies": [{ "name": "main", "type": "tag" }] }),
+    );
+    assert!(unpinned(&run(&forge))[0].contains("tag pattern"));
 }

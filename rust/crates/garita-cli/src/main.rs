@@ -11,7 +11,7 @@ use garita_core::report::{Report, RunContext, RunError, Trigger};
 use garita_io::engine::{
     self, FlagInputs, JudgeRequest, POLICY_TIMEOUT, PolicyRequest, Request, SystemClock,
 };
-use garita_io::{doctor, hooks};
+use garita_io::{doctor, hooks, needs_person};
 
 #[derive(Parser)]
 #[command(name = "garita", version, about)]
@@ -40,6 +40,8 @@ enum Command {
         #[arg(long)]
         base: Option<String>,
     },
+    /// Judge the garita/needs-person status of a pull request, and post it with --post
+    NeedsPerson(NeedsPersonArgs),
     /// Print the commands this tool offers, as JSON
     Describe,
     /// Manage git hooks
@@ -107,6 +109,22 @@ struct JudgeArgs {
     contents: Vec<String>,
 }
 
+#[derive(Args)]
+struct NeedsPersonArgs {
+    /// The pull request's number
+    #[arg(long)]
+    pr: u64,
+    /// The target branch's remote-tracking ref, such as origin/main, from the poster's own configuration
+    #[arg(long)]
+    target: String,
+    /// Post the status to the head commit; without it nothing is posted
+    #[arg(long)]
+    post: bool,
+    /// A report, written by the poster's own job, whose findings carry "needs group X"
+    #[arg(long)]
+    needs: Option<PathBuf>,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum TriggerArg {
     Commit,
@@ -161,6 +179,17 @@ fn main() -> ExitCode {
                 .is_some_and(paired_in_order);
             guarded(|| judge(args, paired))
         }
+        Command::NeedsPerson(args) => guarded(|| {
+            needs_person::needs_person(&needs_person::Request {
+                dir,
+                pr: args.pr,
+                target: args.target,
+                post: args.post,
+                needs: args.needs,
+                path: std::env::var_os("PATH"),
+            })
+            .report
+        }),
         Command::Describe => describe(),
         Command::Doctor { base } => guarded(|| {
             doctor::doctor(&doctor::Request {

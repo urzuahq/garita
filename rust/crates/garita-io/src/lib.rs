@@ -7,6 +7,7 @@ pub mod engine;
 pub mod forge;
 pub mod git;
 pub mod hooks;
+pub mod needs_person;
 pub mod process;
 pub mod receipts;
 pub mod shown;

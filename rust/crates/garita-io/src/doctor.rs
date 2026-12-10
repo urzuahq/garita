@@ -460,7 +460,10 @@ fn forge_findings(root: &Path, request: &Request) -> Vec<Finding> {
 
 /// The remote a base ref comes from and the branch it names there; `None` for the remote's
 /// `HEAD`, which is the default branch.
-fn split_ref(root: &Path, name: &str) -> Result<(String, Option<String>), git::GitError> {
+pub(crate) fn split_ref(
+    root: &Path,
+    name: &str,
+) -> Result<(String, Option<String>), git::GitError> {
     let branch = |b: &str| (b != "HEAD").then(|| b.to_string());
     if let Some(local) = name.strip_prefix("refs/heads/") {
         return Ok(("origin".to_string(), branch(local)));

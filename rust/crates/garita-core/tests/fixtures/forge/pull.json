@@ -1,0 +1,76 @@
+{
+  "head": "5d3c1b2a4f6e8d0c9b7a5f3e1d2c4b6a8f0e9d7c",
+  "get": {
+    "/repos/acme/widgets/pulls/7": {
+      "status": 200,
+      "body": {
+        "number": 7,
+        "state": "open",
+        "user": {
+          "id": 101,
+          "login": "author",
+          "type": "User"
+        },
+        "head": {
+          "sha": "5d3c1b2a4f6e8d0c9b7a5f3e1d2c4b6a8f0e9d7c",
+          "ref": "feature",
+          "repo": {
+            "full_name": "acme/widgets"
+          }
+        },
+        "base": {
+          "ref": "main",
+          "repo": {
+            "full_name": "acme/widgets"
+          }
+        }
+      }
+    },
+    "/repos/acme/widgets/pulls/7/reviews?per_page=100&page=1": {
+      "status": 200,
+      "body": []
+    },
+    "/orgs/acme/teams/deciders/members?per_page=100&page=1": {
+      "status": 200,
+      "body": [
+        {
+          "id": 201,
+          "login": "decider",
+          "type": "User"
+        },
+        {
+          "id": 101,
+          "login": "author",
+          "type": "User"
+        },
+        {
+          "id": 301,
+          "login": "pusher",
+          "type": "User"
+        },
+        {
+          "id": 401,
+          "login": "helper[bot]",
+          "type": "Bot"
+        }
+      ]
+    },
+    "/repos/acme/widgets/activity?ref=refs%2Fheads%2Ffeature&per_page=100": {
+      "status": 200,
+      "body": [
+        {
+          "id": 9,
+          "ref": "refs/heads/feature",
+          "activity_type": "push",
+          "before": "0000000000000000000000000000000000000000",
+          "after": "5d3c1b2a4f6e8d0c9b7a5f3e1d2c4b6a8f0e9d7c",
+          "actor": {
+            "id": 301,
+            "login": "pusher",
+            "type": "User"
+          }
+        }
+      ]
+    }
+  }
+}

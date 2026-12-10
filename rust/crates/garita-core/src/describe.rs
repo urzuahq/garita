@@ -291,6 +291,37 @@ fn doctor_base() -> Arg {
     )
 }
 
+fn needs_person_args() -> Vec<Arg> {
+    let option = |name, value_type, means| valued(ArgKind::Option, name, value_type, means);
+    vec![
+        Arg {
+            required: true,
+            ..option(
+                "--pr",
+                ArgType::Integer,
+                "The pull request's number; its head commit is read from GitHub and judged, and the status is posted to it.",
+            )
+        },
+        Arg {
+            required: true,
+            ..option(
+                "--target",
+                ArgType::String,
+                "The target branch's remote-tracking ref, such as origin/main, from the poster's own configuration; the change is judged against its tip's policy whatever branch the pull request or the triggering payload names (RFC-11 §6).",
+            )
+        },
+        flag(
+            "--post",
+            "Post the garita/needs-person status to the head commit through gh; without it the status is judged and reported, and nothing is posted.",
+        ),
+        option(
+            "--needs",
+            ArgType::Path,
+            "A garita or agent-cli-kit report whose findings carry needs.group, the content-based needs the status covers. It is only as trustworthy as the step that wrote it: write it in the poster's own job with tools the target branch installs. A report that did not run or cannot be read keeps the status failing.",
+        ),
+    ]
+}
+
 fn command(name: &'static str, safe: bool, scopes: &[&'static str], args: Vec<Arg>) -> Command {
     let metrics: &[&'static str] = if name == "run" {
         &["duration_ms", "files"]
@@ -347,6 +378,10 @@ pub fn describe(version: &str) -> Describe {
             Command {
                 rules: doctor_rules(),
                 ..command("doctor", true, &[], vec![doctor_base()])
+            },
+            Command {
+                rules: crate::forge::needs_person::RULES.to_vec(),
+                ..command("needs-person", false, &[], needs_person_args())
             },
             command("hooks install", false, &[], vec![replace]),
             command("hooks uninstall", false, &[], Vec::new()),

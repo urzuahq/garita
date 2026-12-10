@@ -26,12 +26,16 @@ pub struct Gh {
 
 impl Gh {
     fn call(&self, path: &str, accept: &str) -> Reply {
+        self.send("GET", path, accept, &[])
+    }
+
+    fn send(&self, method: &str, path: &str, accept: &str, fields: &[(&str, &str)]) -> Reply {
         let mut argv = vec![
             self.program.to_string_lossy().into_owned(),
             "api".to_string(),
             "--include".to_string(),
             "--method".to_string(),
-            "GET".to_string(),
+            method.to_string(),
             "-H".to_string(),
             format!("Accept: {accept}"),
             "-H".to_string(),
@@ -41,6 +45,9 @@ impl Gh {
             argv.extend(["--hostname".to_string(), host.clone()]);
         }
         argv.push(path.trim_start_matches('/').to_string());
+        for (key, value) in fields {
+            argv.extend(["--raw-field".to_string(), format!("{key}={value}")]);
+        }
         let mut inv = Invocation::new(argv, &self.cwd, TIMEOUT, Path::new(DISCARD));
         inv.memory_limit = MEMORY_LIMIT;
         inv.env = vec![("GH_PROMPT_DISABLED".into(), "1".into())];
@@ -68,6 +75,10 @@ impl Forge for Gh {
 
     fn get_raw(&self, path: &str) -> Reply {
         self.call(path, "application/vnd.github.raw")
+    }
+
+    fn post(&self, path: &str, fields: &[(&str, &str)]) -> Reply {
+        self.send("POST", path, "application/vnd.github+json", fields)
     }
 }
 

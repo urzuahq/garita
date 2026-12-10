@@ -155,6 +155,46 @@ pub struct Installation {
     pub permissions: Vec<(String, String)>,
 }
 
+/// A GitHub account, as a pull request or a review names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    pub id: u64,
+    pub login: String,
+    /// Whether GitHub types it `Bot`.
+    pub bot: bool,
+}
+
+impl Account {
+    /// `None` when its id, login or type cannot be read.
+    fn read(v: &Value) -> Option<Self> {
+        Some(Self {
+            id: v["id"].as_u64()?,
+            login: v["login"].as_str()?.to_string(),
+            bot: v["type"].as_str()? == "Bot",
+        })
+    }
+}
+
+/// A pull request, as `GET .../pulls/{number}` gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequest {
+    pub number: u64,
+    pub head_sha: String,
+    pub head_ref: String,
+    /// Whether the head branch is in this repository rather than a fork.
+    pub head_here: bool,
+    pub base_ref: String,
+    pub author: Account,
+}
+
+/// One review; `user` is `None` when the account cannot be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Review {
+    pub user: Option<Account>,
+    pub state: String,
+    pub commit_id: Option<String>,
+}
+
 pub struct Reader<'a> {
     pub forge: &'a dyn Forge,
     pub owner: &'a str,
@@ -461,6 +501,129 @@ impl Reader<'_> {
                 ))
             })
             .collect())
+    }
+}
+
+impl Reader<'_> {
+    pub fn pull_request(&self, number: u64) -> Read<PullRequest> {
+        let path = format!("{}/pulls/{number}", self.base());
+        let v = self.found(&path)?;
+        let bad = |what: &str| Unreadable(format!("GET {path} gave no readable {what}"));
+        let head_sha = v["head"]["sha"]
+            .as_str()
+            .filter(|s| s.len() >= 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| bad("head sha"))?;
+        let head_ref = v["head"]["ref"].as_str().ok_or_else(|| bad("head ref"))?;
+        let base_ref = v["base"]["ref"].as_str().ok_or_else(|| bad("base ref"))?;
+        let author = Account::read(&v["user"]).ok_or_else(|| bad("author"))?;
+        let here = format!("{}/{}", self.owner, self.repo);
+        let head_here = v["head"]["repo"]["full_name"]
+            .as_str()
+            .is_some_and(|f| f.eq_ignore_ascii_case(&here));
+        Ok(PullRequest {
+            number,
+            head_sha: head_sha.to_ascii_lowercase(),
+            head_ref: head_ref.to_string(),
+            head_here,
+            base_ref: base_ref.to_string(),
+            author,
+        })
+    }
+
+    /// Every review of the pull request, oldest first, as GitHub lists them.
+    pub fn reviews(&self, number: u64) -> Read<Vec<Review>> {
+        let path = format!("{}/pulls/{number}/reviews", self.base());
+        Ok(self
+            .pages(&path)?
+            .iter()
+            .map(|r| Review {
+                user: Account::read(&r["user"]),
+                state: r["state"].as_str().unwrap_or_default().to_string(),
+                commit_id: r["commit_id"].as_str().map(str::to_ascii_lowercase),
+            })
+            .collect())
+    }
+
+    /// The ids of the members of the team `slug` in `org`, child teams' members included.
+    pub fn team_members(&self, org: &str, slug: &str) -> Read<Vec<u64>> {
+        let path = format!("/orgs/{}/teams/{}/members", enc(org), enc(slug));
+        self.pages(&path)?
+            .iter()
+            .map(|m| {
+                m["id"]
+                    .as_u64()
+                    .ok_or_else(|| Unreadable(format!("GET {path} gave a member with no id")))
+            })
+            .collect()
+    }
+
+    /// Who pushed the pull request's head commit to its branch, from the repository's activity.
+    pub fn pusher(&self, pr: &PullRequest) -> Read<Account> {
+        if !pr.head_here {
+            return Err(Unreadable(format!(
+                "the head branch of pull request #{} is in a fork, so who pushed its head cannot be read",
+                pr.number
+            )));
+        }
+        let path = format!(
+            "{}/activity?ref={}&per_page={PER_PAGE}",
+            self.base(),
+            enc(&format!("refs/heads/{}", pr.head_ref))
+        );
+        let v = self.found(&path)?;
+        let list = v
+            .as_array()
+            .ok_or_else(|| Unreadable(format!("GET {path} answered no list")))?;
+        let push = list
+            .iter()
+            .find(|a| {
+                a["after"]
+                    .as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(&pr.head_sha))
+            })
+            .ok_or_else(|| {
+                Unreadable(format!(
+                    "GET {path} lists no push of the head {} among its latest {PER_PAGE} activities",
+                    pr.head_sha
+                ))
+            })?;
+        Account::read(&push["actor"])
+            .ok_or_else(|| Unreadable(format!("GET {path} gave the head's push no readable actor")))
+    }
+
+    /// Posts a commit status; `Err` says why it was not posted.
+    pub fn post_status(&self, sha: &str, fields: &[(&str, &str)]) -> Result<(), String> {
+        let path = format!("{}/statuses/{}", self.base(), enc(sha));
+        match self.forge.post(&path, fields) {
+            Reply::Answered { status: 201, .. } => Ok(()),
+            Reply::Answered { status, .. } => Err(format!("POST {path} answered HTTP {status}")),
+            Reply::Failed(why) => Err(format!("POST {path} failed: {why}")),
+        }
+    }
+
+    /// The environment `name`'s deployment-branch policy: `None` when there is no such environment.
+    pub fn environment(&self, name: &str) -> Read<Option<(Value, Vec<Value>)>> {
+        let path = format!("{}/environments/{}", self.base(), enc(name));
+        let Some(env) = self.json(&path)? else {
+            return Ok(None);
+        };
+        let policies =
+            if env["deployment_branch_policy"]["custom_branch_policies"].as_bool() == Some(true) {
+                let at = format!("{path}/deployment-branch-policies?per_page={PER_PAGE}");
+                let v = self.found(&at)?;
+                let list = v["branch_policies"]
+                    .as_array()
+                    .ok_or_else(|| Unreadable(format!("GET {at} gave no branch_policies")))?;
+                if v["total_count"].as_u64() != Some(list.len() as u64) {
+                    return Err(Unreadable(format!(
+                        "GET {at} lists more branch policies than one page holds"
+                    )));
+                }
+                list.clone()
+            } else {
+                Vec::new()
+            };
+        Ok(Some((env["deployment_branch_policy"].clone(), policies)))
     }
 }
 

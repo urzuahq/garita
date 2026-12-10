@@ -601,6 +601,55 @@ pub fn tip_and_merge_base(root: &Path, base: &str) -> Result<(ObjectId, ObjectId
     Ok((tip, object_id("merge-base", &out.stdout)?))
 }
 
+/// A worktree at a commit with nothing checked out, so its HEAD names the commit and no file of
+/// it is on disk; removed when dropped.
+pub struct Unchecked {
+    root: PathBuf,
+    pub dir: PathBuf,
+}
+
+impl Unchecked {
+    pub fn add(root: &Path, commit: &ObjectId) -> Result<Self, GitError> {
+        let dir = std::env::temp_dir().join(format!("garita-head-{}", ulid::Ulid::generate()));
+        run(
+            root,
+            [
+                OsStr::new("-c"),
+                OsStr::new(&format!("core.hooksPath={NULL_DEVICE}")),
+                OsStr::new("worktree"),
+                OsStr::new("add"),
+                OsStr::new("--quiet"),
+                OsStr::new("--detach"),
+                OsStr::new("--no-checkout"),
+                dir.as_os_str(),
+                OsStr::new(commit.as_str()),
+            ],
+        )?;
+        Ok(Self {
+            root: root.to_path_buf(),
+            dir,
+        })
+    }
+}
+
+impl Drop for Unchecked {
+    fn drop(&mut self) {
+        let removed = run(
+            &self.root,
+            [
+                OsStr::new("worktree"),
+                OsStr::new("remove"),
+                OsStr::new("--force"),
+                self.dir.as_os_str(),
+            ],
+        );
+        if removed.is_err() {
+            let _ = fs::remove_dir_all(&self.dir);
+            let _ = run(&self.root, ["worktree", "prune"]);
+        }
+    }
+}
+
 /// Every tracked file in the index, once each.
 /// The commit `rev` names, or `None` when it names none.
 pub fn resolve_commit(root: &Path, rev: &str) -> Result<Option<ObjectId>, GitError> {

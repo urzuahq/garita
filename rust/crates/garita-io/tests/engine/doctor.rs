@@ -719,7 +719,10 @@ fn doctor_reads_the_forge_through_gh_and_passes_when_it_enforces_the_policy() {
         .into_iter()
         .filter(|r| garita_core::forge::RULES.contains(r))
         .collect();
-    assert!(forge.is_empty(), "{report:#?}");
+    assert_eq!(forge, ["doctor/status-unpinned"], "{report:#?}");
+    let open = finding(&report, "doctor/status-unpinned");
+    assert_eq!(open.severity, Severity::Warning);
+    assert!(open.message.contains("open question 5"), "{}", open.message);
     assert_eq!(report.exit_code(), 0, "{report:#?}");
 
     fs::write(
@@ -783,5 +786,5 @@ fn garita_describe_lists_every_doctor_finding_id_as_extended_contract() {
             );
         }
     }
-    assert_eq!(listed.len(), 36);
+    assert_eq!(listed.len(), 37);
 }

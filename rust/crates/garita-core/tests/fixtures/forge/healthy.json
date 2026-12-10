@@ -235,6 +235,30 @@
           }
         ]
       }
+    },
+    "/repos/acme/widgets/environments/garita-needs-person": {
+      "status": 200,
+      "body": {
+        "id": 31,
+        "name": "garita-needs-person",
+        "deployment_branch_policy": {
+          "protected_branches": false,
+          "custom_branch_policies": true
+        }
+      }
+    },
+    "/repos/acme/widgets/environments/garita-needs-person/deployment-branch-policies?per_page=100": {
+      "status": 200,
+      "body": {
+        "total_count": 1,
+        "branch_policies": [
+          {
+            "id": 41,
+            "name": "main",
+            "type": "branch"
+          }
+        ]
+      }
     }
   },
   "raw": {

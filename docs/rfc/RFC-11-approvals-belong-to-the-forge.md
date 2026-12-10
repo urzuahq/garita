@@ -530,6 +530,53 @@ configurable the level."
    that poster, since that event runs the workflow file from the pull request's merge ref. One App
    and one poster per target branch is assumed. Until it is answered, §6's default holds:
    `doctor/status-unpinned` as a `warning`.
+
+   **Proposed answer, awaiting the maintainer's confirmation (MILE-13).** It is not decided. Until
+   the maintainer confirms it, §6's default holds and `doctor/status-unpinned` stays a `warning`.
+
+   - **The App.** A GitHub App used for nothing else, which the maintainer creates. It is
+     installed on the repository with `statuses: write`, `pull_requests: read`, `contents: read`
+     and organization `members: read`, and nothing on `administration`, write on `members` or the
+     custom properties, so `doctor/rules-editable-by-app` passes it. The ruleset requiring
+     `garita/needs-person` pins it to this App's id (`integration_id`). One App and one poster per
+     target branch.
+   - **Where its key lives.** Only as a secret of an environment named `garita-needs-person`, the
+     name `doctor` reads. No repository or organization secret holds it.
+   - **The branch policy on that environment.** Custom branch policies with
+     `protected_branches: false`, and exactly one policy, of type `branch`, naming the target
+     branch with no glob. `doctor` reads the environment and reports a missing one, or any other
+     policy, as `doctor/status-unpinned`.
+   - **The poster.** A workflow on the target branch with one job in that environment. It checks
+     out the target branch without persisting credentials, fetches the pull request's head as
+     objects only (`refs/pull/<N>/head`), builds garita from the target checkout, mints an
+     installation token from the key, and runs
+     `garita needs-person --pr <N> --target origin/<target> --post`. garita reads the head's paths
+     and policies from git objects in a worktree with nothing checked out, reads the head commit
+     and the author from the API, and takes the target from its flag; nothing in the triggering
+     payload names a branch it uses. Its triggers are `pull_request_target` (opened, synchronize,
+     reopened, edited), whose run takes its workflow file from the target branch and whose ref the
+     environment admits only for a pull request into that branch; `push` to the target, which
+     re-judges every open pull request into it; and `workflow_run` of the review relay below.
+   - **Reviews.** A relay workflow on `pull_request_review` (submitted, dismissed, edited), with no
+     permissions and no secrets, does nothing itself. Its completion starts the poster through
+     `workflow_run`, which runs at the default branch's ref, so the environment admits it when the
+     target is the default branch. The poster finds the pull request from the run's head commit
+     through `GET /repos/{o}/{r}/commits/{sha}/pulls`, since the payload's `pull_requests` is empty
+     for a fork. The relay runs from the pull request's merge ref, so a head can delete or edit it;
+     that only stops the re-judgment, and the status stays as last posted until the next push.
+   - **A merge-queue commit.** The queue's `merge_group` run executes the queued commit's own
+     workflow files, so it never holds the key. A `workflow_run` poster, started when the
+     `merge_group` run of CI completes, judges the queue commit: the pull request its branch
+     names (`gh-readonly-queue/<target>/pr-<N>-<sha>`), judged as above, and the status posted on
+     the queue commit only when its first parent is the target tip it was judged against. That mode
+     of `garita needs-person` is not built yet; until it is, nothing posts on a queue commit and the
+     queue blocks, which fails closed.
+   - **Content-based needs.** The poster reads "needs group X" from a report its own job writes
+     with tools the target branch installs (`--needs`). Without that report, the status covers only
+     the needs with no static path.
+   - **What `doctor` still cannot verify:** a key kept outside Actions, that the posting job runs no
+     code from the head, and that no other place holds the key. It keeps reporting those as
+     `doctor/status-unpinned` at `warning`.
 6. **Bypass of classic branch protection.** Branch protection records no rule suite, so
    `doctor/merged-with-bypass` (§3) cannot see an admin's bypass of it. Whether to read the merge
    another way (for example a merged pull request whose review decision was not approved while
