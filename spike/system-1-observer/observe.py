@@ -5,6 +5,7 @@ import argparse
 import datetime
 import html
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -168,10 +169,11 @@ def cache_key(repo, number, head, scorer):
     return (repo, int(number), head, scorer)
 
 
-def run_scorer(scorer, diff, title, body, timeout):
+def run_scorer(scorer, diff, title, body, timeout, pr=None):
     cmd = shlex.split(scorer) + ["--title", title or "", "--body", body or ""]
+    env = dict(os.environ, **{f"OBSERVE_{k.upper()}": str(v) for k, v in (pr or {}).items()})
     try:
-        proc = subprocess.run(cmd, input=diff, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(cmd, input=diff, capture_output=True, text=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return None, "timeout", None
     except OSError as e:
@@ -192,7 +194,8 @@ def observe_once(args):
     gh = Gh(args.gh)
     log = Path(args.log)
     log.parent.mkdir(parents=True, exist_ok=True)
-    seen = {cache_key(r["repo"], r["number"], r["head"], r.get("scorer", "")) for r in read_log(log)}
+    seen = {cache_key(r["repo"], r["number"], r["head"], r.get("scorer", ""))
+            for r in read_log(log) if r.get("decision") != "not-run"}
     repos = [r for r in gh.json_pages(f"orgs/{args.org}/repos?per_page=100&type=all") if not r.get("archived")]
     protected_cache = {}
     written = 0
@@ -240,7 +243,8 @@ def score_pr(gh, args, full, pr, protected_cache):
     row["files"] = files
     row["protected"] = protected_matches(files, protected_cache[(full, base)])
     row["groups"] = watched_groups(files)
-    verdict, err, code = run_scorer(args.scorer, diff, pr.get("title"), pr.get("body"), args.timeout)
+    target = {"repo": full, "pr": pr["number"], "base": base, "head": pr["head"]["sha"]}
+    verdict, err, code = run_scorer(args.scorer, diff, pr.get("title"), pr.get("body"), args.timeout, target)
     row["scorer_exit"] = code
     if verdict is None:
         row.update(score=None, decision="not-run", provider=None, model=None, latency_ms=None, error=err)
@@ -254,6 +258,7 @@ def score_pr(gh, args, full, pr, protected_cache):
         model=verdict.get("model"),
         latency_ms=verdict.get("latency_ms"),
         reasons=verdict.get("reasons") or [],
+        **{k: verdict[k] for k in ("input_tokens", "diff_chars_sent", "prompt_version", "pin") if k in verdict},
     )
     return row
 
