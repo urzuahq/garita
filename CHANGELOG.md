@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.1 (2026-12-10)
+
+### Features
+
+- `garita needs-person --pr N --target origin/<branch>` judges the required `garita/needs-person` status of a pull request (RFC-11 §6), and `--post` posts it to the head commit through `gh`. It is `success` only when every need it covers is met: an RFC-7 escalation, a class garita cannot read, a change with no merge base, a rename or deletion whose old path alone needs a person, and a merge base policy stricter than the target tip's always keep it failing; a "needs group X" finding in the report given as `--needs` is met by an approval GitHub reports at the head from a member of team X, other than the author, a bot or the pusher of the head. The report must name the head as its `commit` and give a group for every decider finding, and when the target tip's policy declares a native check, leaving `--needs` out keeps the status failing, since those needs went unjudged. A need with a field garita does not understand, such as a count, stays unmet. Any read that fails keeps it failing, and a status that cannot be posted makes the run `not-run` (exit 2), naming the head. `--only-failure` posts only a failure, so a run that may not turn the status to passing withholds a success. The head is read from git objects with nothing checked out and none of its code run, and the target comes from `--target`, never from the triggering event. `garita doctor` adds `doctor/status-unpinned`, a `warning`: a required garita status pinned to no App or to GitHub Actions, a missing or too-wide `garita-needs-person` environment (a branch policy with no type included), and what it cannot verify while RFC-11 open question 5 is open.
+
+### Fixes
+
+- `.garita/config.yaml` takes a `doctor` section with a `levels` mapping that sets the level of a `garita doctor` finding: `doctor: { levels: { codeowners-drift: warning } }`, where the value is `info`, `warning` or `error`. Only `codeowners-drift` can be set for now. Naming any other finding, or an id that is no finding, is a configuration error that names the key. A level set there wins over the one `enforce` gives, so with no key `doctor/codeowners-drift` is still an `error` under `enforce: true` and a `warning` under `enforce: false`. `garita doctor` reads the section from the target branch's tip, like `risk`.
+
 ## 0.6.0 (2026-12-10)
 
 ### Breaking Changes
