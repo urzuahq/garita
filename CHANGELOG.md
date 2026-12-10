@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.0 (2026-12-10)
+
+### Breaking Changes
+
+- A run whose risk class is enforced now fails when a required check does not meet the class, whatever the reason. Runs that passed before with `risk.met: false` now fail, with exit 1 and a `FAILED` receipt: a required check demoted for going over its budget at `ci` or `merge`, a `no-input` skip that does not count as met (under an explicit `--files`, or after a change that deletes, renames or retypes the files the check covers), and a crash reported at `warning` under `on_crash: warn`. Each such check gets a `risk` finding at `error` that names it, and `next_action` re-runs it by name at the same trigger, which also clears a demotion when it comes in under budget. A required check demoted at `commit` or `push` is left to its later trigger: it is no longer listed in `risk.required` there and blocks nothing. An observed class (`enforce: false`) still reports one `risk` finding at `info`.
+- A `regenerated` check now stops as `not-run`, with a `regenerated/too-large` finding naming the file, when a committed blob or a file the generator writes under `paths` is over 100 MiB, instead of reading it whole. A `GIT_*` name in a `regenerated` check's `env` is now a configuration error, where it was dropped without a word. The `outside-paths` note compares each file outside `paths` with the length and SHA-256 kept from extracting the tree, so it no longer reads every blob from git a second time.
+
+### Features
+
+- `garita doctor` checks that GitHub enforces the reviews the target branch's policy asks for. When a class at the tip of the target branch (`--base`, else the base `garita run` would pick) has `approvals` of 1 or more, it reads that branch's rulesets, branch protection, CODEOWNERS and repository settings through `gh api`, and reports RFC-11's findings: `review-pr-not-required`, `review-codeowners-not-required`, `review-stale-kept`, `review-last-push-not-required`, `review-count-low`, `review-bypassable`, `branch-rewritable`, `needs-person-not-required`, `needs-person-stale`, `codeowners-gap`, `codeowners-ignored`, `codeowners-unprotected`, `codeowners-drift`, `actions-can-approve`, `rules-editable-by-app`, `ruleset-not-active` and `base-not-default`, each under `doctor/`. A source it cannot read, including a missing `gh` or a remote that is not on GitHub, is `doctor/rulesets-unreadable` at `error`, and the other checks still report. Findings are `error` under `enforce: true` and `warning` under `enforce: false`, except the levels RFC-11 gives. `garita describe` lists `doctor`'s `--base` and every finding id it raises.
+- The `risk` section takes a `people` key: the ruleset bypass actors the repository names as people, each `{ actor_type, actor_id }`, where `actor_type` is `Team` (with its numeric `actor_id`) or `OrganizationAdmin` (matched by its type alone; an `actor_id` is ignored). Any other actor type, a `Team` without an id, or an unknown key in an entry is a configuration error. An empty or missing list accepts no bypass. `garita doctor` reads it from the target branch's tip.
+
+### Fixes
+
+- The `test-weakening` check now reports four more ways of weakening a test. Adding Rust `#[should_panic]`, or turning a JavaScript or TypeScript `test(` or `it(` into `test.failing(` or `it.fails(`, is `test-weakening/skip-added`. Commenting out a JavaScript or TypeScript test (`// it('x', ...)`) is `test-weakening/deleted-test`. Re-indenting a Python `def test_x` out of its class or into another scope is `test-weakening/deleted-test` too; the diff no longer ignores whitespace, so garita pairs lines that differ only in whitespace itself and still reads a re-indented assertion as unchanged.
+- Adding `if False:`, `if 0:`, `while False:` or `while 0:` (parentheses allowed) to a Python test file is now `test-weakening/skip-added`. Wrapping a test's assertions in a block that never runs left a test that passes and checks nothing, and the re-indented assertions read as unchanged whitespace. A block that can run, such as `with` or `for`, stays quiet.
+- The test-weakening pass no longer fetches missing objects in a partial clone: its `git diff` calls run with `GIT_NO_LAZY_FETCH=1`, so a changed test file whose blob is not local escalates as `test-weakening/unavailable` instead of starting a fetch that could outlive the pass's timeout. Git before 2.44 ignores the variable.
+- A turbo task whose summary names no log file and that exited 0 is now a unit that examined nothing it can count, so a required check where one task ran without a log and another has no execution record gets `empty-unit` on the second and its class is met, instead of failing with `no-op`; a check where every task exited 0 with no log still passes. A unit that crashed or timed out counts as a unit but is never a `no-op`: its `crash` still fails a required check.
+
 ## 0.5.1 (2026-12-10)
 
 ### Features
