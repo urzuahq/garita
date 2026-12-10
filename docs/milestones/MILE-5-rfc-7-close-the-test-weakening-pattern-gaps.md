@@ -1,6 +1,6 @@
 ---
 Stable-Id: 01M8RDE7XNKK9JDGNDMBJZ3PZD
-Status: Planned
+Status: Done
 Phase: 2
 Track: rfc-7
 Blocked-on: —
@@ -17,14 +17,15 @@ The default skip markers and the diff rules miss four ways of weakening a test t
 
 ## Done means
 
-- Rust `#[should_panic]`: a test that fails first, then passes, shows an added `#[should_panic]` line reports `test-weakening/skip-added`; it runs under `cargo test -p garita-core weakening`, run from `rust/`.
-- JavaScript `test.failing` and `it.fails`: a test that fails first, then passes, shows `test('x'` turned into `test.failing('x'`, and `it('x'` into `it.fails('x'`, each report `test-weakening/skip-added`, under the same command.
-- A Python test disabled by re-indenting: RFC-7 §3's sentence that whitespace changes are not edits is amended for Python, the diff in `rust/crates/garita-io` no longer hides the change, and a test in `rust/crates/garita-io/tests` that fails first, then passes, shows a `def test_x` re-indented out of its class or module reports the rule id the amendment names, under `cargo test -p garita-io weakening`.
-- A JavaScript or TypeScript test commented out: a test that fails first, then passes, shows `// it('x', ...)` in place of `it('x', ...)` reports `test-weakening/deleted-test`, under the same command.
-- RFC-7 §3's default patterns list names each pattern added for gaps (1), (2) and (4), and `cargo test -p garita-core weakening` passes with no test skipped.
+- Rust `#[should_panic]`: a test that fails first, then passes, shows an added `#[should_panic]` line reports `test-weakening/skip-added`; it runs under `cargo test -p garita-core weakening`, run from `rust/`. — evidence: test:rust/crates/garita-core/src/weakening.rs
+- JavaScript `test.failing` and `it.fails`: a test that fails first, then passes, shows `test('x'` turned into `test.failing('x'`, and `it('x'` into `it.fails('x'`, each report `test-weakening/skip-added`, under the same command. — evidence: test:rust/crates/garita-core/src/weakening.rs
+- A Python test disabled by re-indenting: RFC-7 §3's sentence that whitespace changes are not edits is amended for Python, the diff in `rust/crates/garita-io` no longer hides the change, and a test in `rust/crates/garita-io/tests` that fails first, then passes, shows a `def test_x` re-indented out of its class or module reports the rule id the amendment names, under `cargo test -p garita-io weakening`. — evidence: test:rust/crates/garita-io/tests/engine/weakening.rs, test:rust/crates/garita-core/src/weakening.rs
+- A JavaScript or TypeScript test commented out: a test that fails first, then passes, shows `// it('x', ...)` in place of `it('x', ...)` reports `test-weakening/deleted-test`, under the same command. — evidence: test:rust/crates/garita-core/src/weakening.rs
+- RFC-7 §3's default patterns list names each pattern added for gaps (1), (2) and (4), and `cargo test -p garita-core weakening` passes with no test skipped. — evidence: test:rust/crates/garita-core/src/weakening.rs
 
 > **Revision log**
 >
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
+> | 2026-12-10 | Done: all four gaps closed in one pull request. Rust `#[should_panic]`, JavaScript `test.failing` and `it.fails` are default skip markers; a commented-out JavaScript or TypeScript test is a deleted test; the diff no longer ignores whitespace, and garita pairs whitespace-only edits itself except a re-indented Python test definition, which is `test-weakening/deleted-test` (RFC-7 §3 amended). Each pattern has a test that failed before and one that stays quiet on unrelated code. | evidence |

@@ -154,7 +154,7 @@ RFC-1 §3's `staged` scope hands checks the working-tree copy of staged files an
 on the index, and a class and its escalation must judge the same change. RFC-8's `regenerated`
 judges the index at `commit` for the same reason.
 
-garita runs `git diff --no-renames --no-ext-diff --no-textconv --text --ignore-space-change`
+garita runs `git diff --no-renames --no-ext-diff --no-textconv --text`
 over the files whose old or new path matches `tests` or `expected`, so an external diff driver or a
 text conversion configured in the repository cannot change what the pass sees. It first runs
 `git diff --numstat --no-renames --no-ext-diff --no-textconv` over the same files; a file git
@@ -173,7 +173,14 @@ reads git objects and runs no other program.
 
 - **No rename detection.** A renamed test file shows as a deleted file and an added one. The
   deletion is reported, so a test dropped on the way through a rename is not hidden by it.
-- **Whitespace changes are not edits.** Re-indenting an assertion is not reported.
+- **Whitespace changes are not edits.** The diff keeps whitespace, and the pass pairs a removed
+  line with an added line of the same hunk that reads the same once each run of whitespace is one
+  space, and reads neither. Re-indenting an assertion is not reported. Python is the exception for
+  a test definition, because indentation is its scope: `def test_x` moved out of its class, or
+  into an `if` or another function, is no longer the test that was collected. A Python test
+  definition is paired by its name and its indentation, so re-indenting one reports
+  `test-weakening/deleted-test`. A change of indent style across a whole file reports every test
+  in it, and a person sees that it was one change.
 - **Line-based, on purpose.** The pass parses no language. Every finding points at a line.
 
 **Which defaults apply.** A file's extension picks its row: `.rs` is Rust; `.js`, `.jsx`, `.mjs`,
@@ -186,12 +193,15 @@ and the repository's own `skip_markers` and `assertions`, which apply to every f
 - Rust
   - test definitions: `^\s*#\[(tokio::)?test\b`; every removed one is a deleted test (the attribute
     line has no name, so it cannot be paired with an added one);
-  - skip markers: `#\[ignore\b`, `#\[cfg_attr\(.*\bignore\b`, and `\b(todo|unimplemented)!\s*\(`
-    added to a test file;
+  - skip markers: `#\[ignore\b`, `#\[cfg_attr\(.*\bignore\b`, `#\[should_panic\b`,
+    `#\[cfg_attr\(.*\bshould_panic\b`, and `\b(todo|unimplemented)!\s*\(` added to a test file;
   - assertions: `\b(debug_)?assert(_eq|_ne|_matches)?!\s*\(`.
 - JavaScript and TypeScript
-  - test definitions: `(^|[^\w.$])(it|test)\s*\(\s*['"\x60]` with the name that follows;
-  - skip markers: `\.(skip|only|todo|fixme)\s*\(`, `(^|[^\w.$])(xit|xdescribe|fit|fdescribe)\s*\(`;
+  - test definitions: `(^|[^\w.$])(it|test)\s*\(\s*['"\x60]` with the name that follows, on a
+    line that does not start with `^\s*(//|/\*)`: a test commented out is a test removed. A test
+    inside a block comment whose opening `/*` is on an earlier line is not seen;
+  - skip markers: `\.(skip|only|todo|fixme)\s*\(`, `(^|[^\w.$])(it|test)\.(failing|fails)\b`,
+    `(^|[^\w.$])(xit|xdescribe|fit|fdescribe)\s*\(`;
   - assertions: `(^|[^\w.$])expect\s*\(`, `(^|[^\w.$])assert(\.\w+)?\s*\(`.
 - Python
   - test definitions: `^\s*(async\s+)?def\s+(test_\w+)`;
@@ -199,7 +209,9 @@ and the repository's own `skip_markers` and `assertions`, which apply to every f
     `@unittest\.(skip\w*|expectedFailure)\b`;
   - assertions: `^\s*assert\b`, `\bself\.assert\w+\s*\(`, `\bpytest\.raises\s*\(`.
 
-The boundary `(^|[^\w.$])` keeps `it(` from matching `commit(` or `submit(`. `.only(` is a skip
+The boundary `(^|[^\w.$])` keeps `it(` from matching `commit(` or `submit(`, and `it.fails` from
+matching `latest.fails(`. `#[should_panic]`, `test.failing` and `it.fails` invert a test: it passes
+only when its body fails, so the failure a change was meant to fix becomes the passing result. `.only(` is a skip
 marker because focusing one test skips every other test in the file. `todo!()` added to a test
 body turns the test into one that fails or is ignored by design.
 

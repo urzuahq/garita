@@ -443,3 +443,58 @@ fn a_test_file_whose_name_is_not_utf8_is_read() {
     );
     assert_eq!(risk(&report)["class"], "guarded");
 }
+
+const PYTHON_TEST: &str = "class TestMath:\n    def test_adds(self):\n        assert 1 + 1 == 2\n\n    def test_subtracts(self):\n        assert 2 - 1 == 1\n";
+
+fn python_repo() -> Repo {
+    let repo = Repo::new();
+    repo.config(&config(&repo, RISK, ""));
+    repo.write("tests/test_math.py", PYTHON_TEST);
+    repo.write("src/lib.rs", "pub fn f() {}\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    repo
+}
+
+#[test]
+fn a_python_test_re_indented_out_of_its_class_is_a_deleted_test() {
+    let repo = python_repo();
+    repo.write(
+        "tests/test_math.py",
+        &PYTHON_TEST.replace("    def test_adds(self):", "def test_adds(self):"),
+    );
+    let report = push(&repo);
+    assert_eq!(
+        weakenings(&report),
+        [w("deleted-test", "tests/test_math.py", Some(2))]
+    );
+    assert_escalated(&report, "deleted-test", "tests/test_math.py", Some(2));
+}
+
+#[test]
+fn a_python_test_re_indented_into_another_scope_is_a_deleted_test() {
+    let repo = python_repo();
+    let nested = PYTHON_TEST.replace(
+        "    def test_subtracts(self):\n        assert 2 - 1 == 1\n",
+        "    if False:\n        def test_subtracts(self):\n            assert 2 - 1 == 1\n",
+    );
+    repo.write("tests/test_math.py", &nested);
+    let report = push(&repo);
+    assert_eq!(
+        weakenings(&report),
+        [w("deleted-test", "tests/test_math.py", Some(5))]
+    );
+}
+
+#[test]
+fn a_python_assertion_wrapped_in_a_block_is_not_an_edit() {
+    let repo = python_repo();
+    let wrapped = PYTHON_TEST.replace(
+        "        assert 1 + 1 == 2\n",
+        "        with open('x'):\n            assert 1 + 1 == 2\n",
+    );
+    repo.write("tests/test_math.py", &wrapped);
+    let report = push(&repo);
+    assert!(weakenings(&report).is_empty(), "{:?}", report.findings);
+    assert_eq!(risk(&report)["class"], "standard");
+}

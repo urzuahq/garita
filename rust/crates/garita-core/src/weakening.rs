@@ -1,6 +1,6 @@
 //! The `test-weakening` builtin: what a test file's diff deletes, skips or stops asserting (RFC-7).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::num::NonZeroU64;
 use std::sync::LazyLock;
 
@@ -167,6 +167,10 @@ enum Name {
 struct Row {
     definition: Regex,
     name: Name,
+    /// A line that starts a comment holds no definition.
+    comment: Option<Regex>,
+    /// Indentation is scope, so a definition at another indent is another test.
+    indent_is_scope: bool,
     skip_markers: Vec<Regex>,
     assertions: Vec<Regex>,
 }
@@ -181,9 +185,13 @@ fn regexes(sources: &[&str]) -> Vec<Regex> {
 static RUST: LazyLock<Row> = LazyLock::new(|| Row {
     definition: Regex::new(r"^\s*#\[(tokio::)?test\b").expect("a default pattern compiles"),
     name: Name::Unnamed,
+    comment: None,
+    indent_is_scope: false,
     skip_markers: regexes(&[
         r"#\[ignore\b",
         r"#\[cfg_attr\(.*\bignore\b",
+        r"#\[should_panic\b",
+        r"#\[cfg_attr\(.*\bshould_panic\b",
         r"\b(todo|unimplemented)!\s*\(",
     ]),
     assertions: regexes(&[r"\b(debug_)?assert(_eq|_ne|_matches)?!\s*\("]),
@@ -193,8 +201,11 @@ static SCRIPT: LazyLock<Row> = LazyLock::new(|| Row {
     definition: Regex::new(r#"(^|[^\w.$])(it|test)\s*\(\s*(['"`])"#)
         .expect("a default pattern compiles"),
     name: Name::QuotedAfter(3),
+    comment: Some(Regex::new(r"^\s*(//|/\*)").expect("a default pattern compiles")),
+    indent_is_scope: false,
     skip_markers: regexes(&[
         r"\.(skip|only|todo|fixme)\s*\(",
+        r"(^|[^\w.$])(it|test)\.(failing|fails)\b",
         r"(^|[^\w.$])(xit|xdescribe|fit|fdescribe)\s*\(",
     ]),
     assertions: regexes(&[r"(^|[^\w.$])expect\s*\(", r"(^|[^\w.$])assert(\.\w+)?\s*\("]),
@@ -203,6 +214,8 @@ static SCRIPT: LazyLock<Row> = LazyLock::new(|| Row {
 static PYTHON: LazyLock<Row> = LazyLock::new(|| Row {
     definition: Regex::new(r"^\s*(async\s+)?def\s+(test_\w+)").expect("a default pattern compiles"),
     name: Name::Group(2),
+    comment: None,
+    indent_is_scope: true,
     skip_markers: regexes(&[
         r"@pytest\.mark\.(skip|skipif|xfail)\b",
         r"\bpytest\.(skip|xfail)\s*\(",
@@ -229,6 +242,9 @@ fn row(path: &str) -> Option<&'static Row> {
 impl Row {
     /// The test a definition line names: its name for a language that has one, else the line.
     fn test_name(&self, line: &str) -> Option<String> {
+        if self.comment.as_ref().is_some_and(|c| c.is_match(line)) {
+            return None;
+        }
         let captures = self.definition.captures(line)?;
         match self.name {
             Name::Unnamed => Some(String::new()),
@@ -247,6 +263,19 @@ impl Row {
     }
 }
 
+impl Row {
+    /// What pairs a removed definition with an added one: the test's name, and its indent where
+    /// indentation is scope.
+    fn test_key(&self, line: &str) -> Option<String> {
+        let name = self.test_name(line)?;
+        if !self.indent_is_scope {
+            return Some(name);
+        }
+        let indent = &line[..line.len() - line.trim_start().len()];
+        Some(format!("{indent}\0{name}"))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
     Removed,
@@ -254,6 +283,7 @@ enum Side {
 }
 
 struct Line<'a> {
+    hunk: usize,
     side: Side,
     number: Option<NonZeroU64>,
     text: &'a str,
@@ -312,12 +342,13 @@ impl File<'_> {
             Some(row) => lines
                 .iter()
                 .filter(|l| l.side == Side::Added)
-                .filter_map(|l| row.test_name(l.text))
+                .filter_map(|l| row.test_key(l.text))
                 .collect(),
             None => BTreeSet::new(),
         };
+        let quiet = self.whitespace_edits(lines);
         let mut out = Vec::new();
-        for line in lines {
+        for (line, _) in lines.iter().zip(&quiet).filter(|(_, quiet)| !**quiet) {
             match line.side {
                 Side::Removed => self.removed(line, &added_names, &mut out),
                 Side::Added => self.added(line, &mut out),
@@ -326,11 +357,59 @@ impl File<'_> {
         out
     }
 
+    /// Which lines are one half of an edit that only changes whitespace: a removed and an added
+    /// line of one hunk that read the same once whitespace runs are one space. Where indentation
+    /// is scope, a test definition is never one.
+    fn whitespace_edits(&self, lines: &[Line<'_>]) -> Vec<bool> {
+        let scoped = |line: &Line<'_>| {
+            self.row
+                .is_some_and(|r| r.indent_is_scope && r.test_name(line.text).is_some())
+        };
+        let normal = |line: &Line<'_>| line.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut counts: HashMap<(usize, String), (usize, usize)> = HashMap::new();
+        let keys: Vec<Option<(usize, String)>> = lines
+            .iter()
+            .map(|l| (!scoped(l)).then(|| (l.hunk, normal(l))))
+            .collect();
+        for (line, key) in lines.iter().zip(&keys) {
+            if let Some(key) = key {
+                let entry = counts.entry(key.clone()).or_default();
+                match line.side {
+                    Side::Removed => entry.0 += 1,
+                    Side::Added => entry.1 += 1,
+                }
+            }
+        }
+        let mut added_left: HashMap<(usize, String), usize> = counts
+            .into_iter()
+            .map(|(key, (removed, added))| (key, removed.min(added)))
+            .collect();
+        let mut removed_left = added_left.clone();
+        lines
+            .iter()
+            .zip(&keys)
+            .map(|(line, key)| {
+                let Some(key) = key else { return false };
+                let pool = match line.side {
+                    Side::Removed => &mut removed_left,
+                    Side::Added => &mut added_left,
+                };
+                match pool.get_mut(key) {
+                    Some(n) if *n > 0 => {
+                        *n -= 1;
+                        true
+                    }
+                    _ => false,
+                }
+            })
+            .collect()
+    }
+
     fn removed(&self, line: &Line<'_>, added_names: &BTreeSet<String>, out: &mut Vec<Weakening>) {
         if self.test {
             let deleted = self
                 .row
-                .and_then(|row| row.test_name(line.text))
+                .and_then(|row| row.test_key(line.text))
                 .filter(|name| name.is_empty() || !added_names.contains(name));
             if deleted.is_some() {
                 out.push(self.at(Rule::DeletedTest, line, "removes a test"));
@@ -401,12 +480,14 @@ fn quoted(text: &str) -> String {
 fn parse(patch: &str) -> (bool, Vec<Line<'_>>) {
     let mut deleted = false;
     let mut in_hunk = false;
+    let mut hunk = 0usize;
     let (mut old, mut new) = (0u64, 0u64);
     let mut lines = Vec::new();
     for text in patch.lines() {
         if let Some(header) = text.strip_prefix("@@ ") {
             (old, new) = hunk_starts(header);
             in_hunk = true;
+            hunk += 1;
             continue;
         }
         if text.starts_with("diff --git ") {
@@ -419,6 +500,7 @@ fn parse(patch: &str) -> (bool, Vec<Line<'_>>) {
         }
         if let Some(rest) = text.strip_prefix('-') {
             lines.push(Line {
+                hunk,
                 side: Side::Removed,
                 number: NonZeroU64::new(old),
                 text: rest,
@@ -426,6 +508,7 @@ fn parse(patch: &str) -> (bool, Vec<Line<'_>>) {
             old += 1;
         } else if let Some(rest) = text.strip_prefix('+') {
             lines.push(Line {
+                hunk,
                 side: Side::Added,
                 number: NonZeroU64::new(new),
                 text: rest,
@@ -462,6 +545,135 @@ mod tests {
         for row in [&*RUST, &*SCRIPT, &*PYTHON] {
             assert!(!row.skip_markers.is_empty() && !row.assertions.is_empty());
         }
+    }
+
+    fn settings() -> Settings {
+        Settings {
+            tests: vec!["**/tests/**".into()],
+            expected: Vec::new(),
+            skip_markers: Vec::new(),
+            assertions: Vec::new(),
+        }
+    }
+
+    fn found(path: &str, hunks: &str) -> Vec<(Rule, Option<u64>)> {
+        let patch = format!(
+            "diff --git a/{path} b/{path}\nindex 1111111..2222222 100644\n--- a/{path}\n+++ b/{path}\n{hunks}"
+        );
+        examine(&settings(), path, Change::Patch(&patch))
+            .into_iter()
+            .map(|w| (w.rule, w.line.map(NonZeroU64::get)))
+            .collect()
+    }
+
+    #[test]
+    fn weakening_by_an_added_should_panic_is_a_skip_marker() {
+        for line in [
+            "#[should_panic]",
+            "    #[should_panic(expected = \"boom\")]",
+            "#[cfg_attr(windows, should_panic)]",
+        ] {
+            let hunks = format!("@@ -3,0 +4 @@\n+{line}\n");
+            assert_eq!(
+                found("tests/a.rs", &hunks),
+                [(Rule::SkipAdded, Some(4))],
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_removed_should_panic_or_one_in_prose_is_not_a_skip_marker() {
+        assert!(found("tests/a.rs", "@@ -3 +2,0 @@\n-#[should_panic]\n").is_empty());
+        let hunks = "@@ -3,0 +4,2 @@\n+// a test that should_panic on bad input\n+fn should_panic_on_zero() {}\n";
+        assert!(found("tests/a.rs", hunks).is_empty());
+    }
+
+    #[test]
+    fn weakening_by_test_failing_or_it_fails_is_a_skip_marker() {
+        for (path, line) in [
+            ("tests/a.test.ts", "test.failing('adds', () => {"),
+            ("tests/a.test.js", "  it.fails(\"adds\", () => {"),
+            (
+                "tests/a.test.ts",
+                "test.failing.each([1, 2])('adds %i', (n) => {",
+            ),
+        ] {
+            let hunks = format!("@@ -4 +4 @@\n-test('adds', () => {{\n+{line}\n");
+            let all = found(path, &hunks);
+            assert!(all.contains(&(Rule::SkipAdded, Some(4))), "{line}: {all:?}");
+        }
+    }
+
+    #[test]
+    fn a_method_called_failing_or_fails_is_not_a_skip_marker() {
+        let hunks = "@@ -3,0 +4,3 @@\n+  expect(suite.failing()).toHaveLength(0);\n+  expect(latest.fails(1)).toBe(false);\n+  const failing = results.filter(isFailing);\n";
+        assert!(found("tests/a.test.ts", hunks).is_empty());
+    }
+
+    #[test]
+    fn weakening_by_commenting_out_a_script_test_is_a_deleted_test() {
+        for line in [
+            "// it('adds', () => {",
+            "  // test(\"adds\", () => {",
+            "/* it('adds', () => {",
+        ] {
+            let hunks = format!("@@ -2 +2 @@\n-it('adds', () => {{\n+{line}\n");
+            assert_eq!(
+                found("tests/a.test.ts", &hunks),
+                [(Rule::DeletedTest, Some(2))],
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_script_test_commented_back_in_or_a_comment_that_changes_is_not_deleted() {
+        let hunks = "@@ -2 +2 @@\n-// it('adds', () => {\n+it('adds', () => {\n";
+        assert!(found("tests/a.test.ts", hunks).is_empty());
+        let hunks = "@@ -2 +2 @@\n-// it('adds', () => {\n+// it('adds up', () => {\n";
+        assert!(found("tests/a.test.ts", hunks).is_empty());
+        let hunks = "@@ -2 +2 @@\n-it('adds', () => {\n+it('adds', async () => {\n";
+        assert!(found("tests/a.test.ts", hunks).is_empty());
+    }
+
+    #[test]
+    fn weakening_by_re_indenting_a_python_test_is_a_deleted_test() {
+        let hunks = "@@ -2 +2 @@\n-    def test_adds(self):\n+def test_adds(self):\n";
+        assert_eq!(
+            found("tests/test_a.py", hunks),
+            [(Rule::DeletedTest, Some(2))]
+        );
+        let hunks = "@@ -2 +2 @@\n-def test_adds():\n+    def test_adds():\n";
+        assert_eq!(
+            found("tests/test_a.py", hunks),
+            [(Rule::DeletedTest, Some(2))]
+        );
+    }
+
+    #[test]
+    fn a_python_test_at_the_same_indent_or_a_re_indented_assertion_is_quiet() {
+        let hunks = "@@ -2 +2 @@\n-    def test_adds(self):\n+    def  test_adds( self ):\n";
+        assert!(found("tests/test_a.py", hunks).is_empty());
+        let hunks = "@@ -3 +3 @@\n-    assert total == 2\n+        assert total == 2\n";
+        assert!(found("tests/test_a.py", hunks).is_empty());
+    }
+
+    #[test]
+    fn a_whitespace_only_edit_is_not_an_edit_in_the_other_languages() {
+        let hunks = "@@ -3 +3 @@\n-    assert_eq!(1 + 1, 2);\n+        assert_eq!(1 + 1,  2);\n";
+        assert!(found("tests/a.rs", hunks).is_empty());
+        let hunks = "@@ -3 +3 @@\n-  it('adds', () => {\n+    it('adds', () => {\n";
+        assert!(found("tests/a.test.ts", hunks).is_empty());
+    }
+
+    #[test]
+    fn a_removed_assertion_beside_a_re_indented_one_is_still_reported() {
+        let hunks = "@@ -3,2 +3 @@\n-    assert_eq!(1, 1);\n-    assert_eq!(2, 2);\n+        assert_eq!(1, 1);\n";
+        assert_eq!(
+            found("tests/a.rs", hunks),
+            [(Rule::AssertionRemoved, Some(4))]
+        );
     }
 
     #[test]
