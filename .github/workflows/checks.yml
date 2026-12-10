@@ -44,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
+      group: ${{ github.workflow }}-repo-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
@@ -78,7 +78,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
+      group: ${{ github.workflow }}-contract-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read

@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
+      group: ${{ github.workflow }}-classify-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
@@ -53,7 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
+      group: ${{ github.workflow }}-changes-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
@@ -85,7 +85,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
+      group: ${{ github.workflow }}-records-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
@@ -116,7 +116,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
+      group: ${{ github.workflow }}-changeset-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
@@ -133,7 +133,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
+      group: ${{ github.workflow }}-release-invariants-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       # The guard compares the manifest version with the newest tag, so it
@@ -152,7 +152,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
+      group: ${{ github.workflow }}-install-script-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
@@ -168,7 +168,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 5
     concurrency:
-      group: ${{ github.workflow }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
+      group: ${{ github.workflow }}-install-script-macos-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
