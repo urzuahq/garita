@@ -65,9 +65,8 @@ Threshold sweep (false passes are `rework`/`skipped` passes; no threshold passed
 
 ### Cost
 
-SubQ Snap 1.2 is listed at $0.04 per million input tokens, output free. The figure comes from
-third-party price listings (infrabase.ai, llmreference.com, November 2026), not SubQ's own page;
-decision-agent-kit records only "about a second and a fraction of a cent".
+SubQ Snap's list price is $0.04 per million input tokens, output free (subq.ai/snap, read
+2026-12-10; free to use until 13 December).
 
 - The 44-card replay was 69,740 input tokens: about $0.0028 in all, $0.00006 a verdict.
 - An open-PR verdict is 670 to 10,578 tokens: $0.00003 to $0.0004.

@@ -19,6 +19,7 @@ import anthropic
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from replay_apply_cards import apply_cards, git, replay_card  # noqa: E402
 
+# Anthropic's published list prices per MTok (input, output), read 2026-12-10.
 LIST_PRICE_PER_MTOK = {
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-opus-5-5": (4.00, 20.00),
