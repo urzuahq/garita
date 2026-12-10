@@ -1,0 +1,19 @@
+name: needs-person review relay
+# A review changes what garita/needs-person reads, but a pull_request_review run takes this file
+# from the pull request's merge ref, so it holds no key and does nothing. Its completion starts
+# needs-person.yml on main through workflow_run. A pull request that edits or deletes this file
+# only stops the re-judgment by review; needs-person.yml's push and 30-minute schedule still run.
+on:
+  pull_request_review:
+    types: [submitted, dismissed, edited]
+
+permissions: {}
+
+jobs:
+  relay:
+    name: relay the review
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: hand the review to needs-person.yml
+        run: "true"
