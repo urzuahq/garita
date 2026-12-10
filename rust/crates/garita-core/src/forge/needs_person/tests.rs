@@ -213,6 +213,28 @@ fn a_later_request_for_changes_takes_the_approval_away_and_a_comment_does_not() 
 }
 
 #[test]
+fn a_later_request_for_changes_or_dismissal_on_an_earlier_commit_takes_the_approval_away() {
+    let mut forge = recorded();
+    for state in ["CHANGES_REQUESTED", "DISMISSED"] {
+        forge.reviews(json!([
+            approved(201, "decider"),
+            review(201, "decider", "User", state, OLD),
+        ]));
+        unmet_because(&forge.judged(&deciders()), "no approval at the head");
+    }
+}
+
+#[test]
+fn an_approval_at_the_head_after_a_request_for_changes_on_an_earlier_commit_counts() {
+    let mut forge = recorded();
+    forge.reviews(json!([
+        review(201, "decider", "User", "CHANGES_REQUESTED", OLD),
+        approved(201, "decider"),
+    ]));
+    assert!(forge.judged(&deciders()).success);
+}
+
+#[test]
 fn a_review_whose_account_cannot_be_read_fills_nothing() {
     let mut forge = recorded();
     forge.reviews(json!([{ "user": null, "state": "APPROVED", "commit_id": head() }]));

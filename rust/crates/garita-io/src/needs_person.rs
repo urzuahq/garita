@@ -27,7 +27,8 @@ use crate::verdict::{self, Verdict, finding};
 const NEEDS_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 /// The fields of a finding's `needs` garita understands; any other, such as a count, may ask
-/// for more than one approval from a member meets (RFC-11 open question 1).
+/// for more than one approval from a member meets (RFC-11 open question 1). A non-empty
+/// `logins` is not understood either: how it maps to the forge's accounts is not settled.
 const NEED_FIELDS: [&str; 3] = ["group", "logins", "resolved_at"];
 
 /// What `garita needs-person` judges.
@@ -412,6 +413,7 @@ fn content_needs(file: &Path, head: &str) -> Result<Vec<Need>, String> {
             .flat_map(|o| o.keys())
             .filter(|k| !NEED_FIELDS.contains(&k.as_str()))
             .cloned()
+            .chain(logins_named(needs).then(|| "logins".to_string()))
             .collect();
         out.push(if unknown.is_empty() {
             Need::Group { group, from }
@@ -424,4 +426,12 @@ fn content_needs(file: &Path, head: &str) -> Result<Vec<Need>, String> {
         });
     }
     Ok(out)
+}
+
+fn logins_named(needs: &Value) -> bool {
+    match &needs["logins"] {
+        Value::Null => false,
+        Value::Array(logins) => !logins.is_empty(),
+        _ => true,
+    }
 }

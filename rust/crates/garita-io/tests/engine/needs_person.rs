@@ -338,7 +338,7 @@ fn needs_report(repo: &Repo, status: &str, commit: &str) -> PathBuf {
                 "severity": "info",
                 "file": "docs/adr/ADR-1.md",
                 "message": "ADR-1 Status Draft to Accepted needs deciders",
-                "needs": { "group": "deciders", "logins": ["decider"], "resolved_at": "0".repeat(40) },
+                "needs": { "group": "deciders", "logins": [], "resolved_at": "0".repeat(40) },
             }],
         }),
     )
@@ -586,6 +586,36 @@ fn a_need_with_a_field_garita_does_not_understand_stays_unmet() {
     assert_eq!(rules(&report), ["needs-person/group-unmet"]);
     assert!(
         report.findings[0].message.contains("`count`"),
+        "{report:#?}"
+    );
+    assert_eq!(posted_state(&forge), "failure");
+}
+
+#[test]
+fn a_need_naming_logins_stays_unmet_with_a_members_approval() {
+    let repo = repo();
+    repo.write("docs/adr/ADR-1.md", "Status: Accepted\n");
+    repo.commit_all("accept");
+    let h = head(&repo);
+    let mut req = request(&repo);
+    req.needs = Some(write_report(
+        &repo,
+        &json!({
+            "status": "pass",
+            "commit": h,
+            "findings": [{
+                "rule": "urzua/diff.decider-required",
+                "file": "docs/adr/ADR-1.md",
+                "needs": { "group": "deciders", "logins": ["someone"], "resolved_at": "0".repeat(40) },
+            }],
+        }),
+    ));
+    let forge = Recorded::at(&h).approved_by(201, "decider", &h);
+    let report = needs_person_with(&req, &forge).report;
+    assert_eq!(report.status, RunStatus::Fail, "{report:#?}");
+    assert_eq!(rules(&report), ["needs-person/group-unmet"]);
+    assert!(
+        report.findings[0].message.contains("`logins`"),
         "{report:#?}"
     );
     assert_eq!(posted_state(&forge), "failure");

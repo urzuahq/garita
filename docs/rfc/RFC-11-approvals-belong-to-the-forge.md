@@ -108,12 +108,13 @@ met. It keeps no tally, file or seat rule of its own.
 
 garita reads the reviews GitHub reports for the pull request and applies these rules:
 
-- Only reviews whose `commit_id` equals the head SHA count. This is garita's own filter. GitHub's
-  dismissal of stale reviews stays on, as decision 784 says, but garita does not rely on it alone.
-- A user's latest review at the head decides for that user, ignoring `COMMENTED` and `PENDING`
-  reviews, as GitHub does. If it is `APPROVED`, the user may fill group X. A later
-  `CHANGES_REQUESTED` review, or an approval whose state GitHub reports as `DISMISSED`, means that
-  user's approval does not count.
+- Only approvals whose `commit_id` equals the head SHA count. This is garita's own filter.
+  GitHub's dismissal of stale reviews stays on, as decision 784 says, but garita does not rely on
+  it alone.
+- A user's latest review decides for that user, ignoring `COMMENTED` and `PENDING` reviews, as
+  GitHub does. If it is `APPROVED` at the head, the user may fill group X. A later
+  `CHANGES_REQUESTED` review on any commit, or an approval whose state GitHub reports as
+  `DISMISSED`, means that user's approval does not count.
 - A need "group X" is met only by approvals from members of X, from GitHub's team membership.
   One approval from a member of X meets the need unless urzua's finding states a count. Settling
   counts is an open point (open question 1).
@@ -135,7 +136,7 @@ Each exclusion has one source:
 | the pusher of the head commit | garita, from the sender of the pull request's `opened` or `synchronize` event that set the head SHA. When that cannot be read, the pusher is unknown and the need is unmet. GitHub's "approval of the most recent push" setting gates only the forge's required review and does not filter the reviews garita reads. `doctor` still checks that setting (`doctor/review-last-push-not-required`, §3) as a second layer |
 | the change's author | garita, from the pull request's author as GitHub reports it |
 | a bot: a review whose user type is `Bot` | garita, from the review's user type. Such an account never fills group X. GitHub reports a machine user as `User`, so keeping machine users out of group X is the group's own membership |
-| an account that is not a member of X | garita, from GitHub's latest review per user at the head, and GitHub's team membership of X |
+| an account that is not a member of X | garita, from GitHub's latest review per user, which counts only when it approves the head, and GitHub's team membership of X |
 
 ### 2. `needs_person`
 
@@ -513,6 +514,9 @@ configurable the level."
    - How many members of group X must approve a content-based need. Until settled, one approval from
      a member of X meets it, and a need whose finding carries a field garita does not understand,
      such as a count, stays unmet.
+   - How the `logins` of urzua's finding map to the forge's accounts. Until settled, garita reads
+     group X as a GitHub team, and a need with a non-empty `logins` fails closed: it stays unmet as
+     `needs-person/group-unmet`, naming `logins`, whoever approves.
 2. **Per-path required reviewers.** Whether the forge's per-path `required_reviewers` rules are
    available on the plans of all five of the organization's repositories, and how their
    `file_patterns` match paths. Until both are settled, any class with `approvals` of 2 or more is
@@ -581,7 +585,7 @@ configurable the level."
      group fails the status. When the target tip's policy declares a native check, the only kind
      whose findings carry a group (urzua emits "needs group X", §1), leaving the report out fails
      the status too, since its needs went unjudged. A need with a field garita does not understand,
-     such as a count, stays unmet while open question 1 is open.
+     such as a count, or with a non-empty `logins`, stays unmet while open question 1 is open.
      Otherwise the status covers only the needs with no static path.
    - **What `doctor` still cannot verify:** a key kept outside Actions, that the posting job runs no
      code from the head, and that no other place holds the key. It keeps reporting those as

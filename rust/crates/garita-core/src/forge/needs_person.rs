@@ -197,26 +197,24 @@ fn excluded(account: &Account, pr: &PullRequest, pusher: &Account) -> Option<&'s
     }
 }
 
-/// The accounts whose latest review at the head approves, in the order they first reviewed.
-/// A review GitHub reports as dismissed, or a later request for changes, takes a user's
-/// approval away; comments and pending reviews decide nothing, as on GitHub.
+/// The accounts whose latest review approves the head, in the order they first reviewed. A
+/// review GitHub reports as dismissed, or a later request for changes on any commit, takes a
+/// user's approval away; comments and pending reviews decide nothing, as on GitHub.
 fn approving<'a>(reviews: &'a [Review], head: &str) -> Vec<&'a Account> {
-    let mut latest: BTreeMap<u64, (usize, &Account, &str)> = BTreeMap::new();
+    let mut latest: BTreeMap<u64, (usize, &Account, &Review)> = BTreeMap::new();
     for (at, review) in reviews.iter().enumerate() {
         let Some(user) = &review.user else {
             continue;
         };
-        if review.commit_id.as_deref() != Some(head)
-            || matches!(review.state.as_str(), "COMMENTED" | "PENDING")
-        {
+        if matches!(review.state.as_str(), "COMMENTED" | "PENDING") {
             continue;
         }
         let first = latest.get(&user.id).map_or(at, |(first, _, _)| *first);
-        latest.insert(user.id, (first, user, review.state.as_str()));
+        latest.insert(user.id, (first, user, review));
     }
     let mut out: Vec<(usize, &Account)> = latest
         .into_values()
-        .filter(|(_, _, state)| *state == "APPROVED")
+        .filter(|(_, _, r)| r.state == "APPROVED" && r.commit_id.as_deref() == Some(head))
         .map(|(first, user, _)| (first, user))
         .collect();
     out.sort_by_key(|(first, _)| *first);
