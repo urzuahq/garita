@@ -18,7 +18,7 @@ The go/no-go spike on 2026-12-01, reported to the maintainer with decision 581, 
 
 ## Done means
 
-- The RFC-10 amendment for the chosen path is merged: `docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md` names the path, and `git log -- docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md` shows the merged amendment. — evidence: test:docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md
+- The RFC-10 amendment for the chosen path is merged: `docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md` names the path, and `git log -- docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md` shows the merged amendment. — evidence: spec:docs/rfc/RFC-10-a-bounded-model-checking-pilot-on-garita-core.md
 - The tests that amendment names exist under `rust/crates/garita-core/`, and `cargo test -p garita-core`, run from `rust/`, passes with every twin failing on its property and every cover reached. — evidence: test:rust/crates/garita-core/src/glob/exhaustive.rs, test:rust/crates/garita-core/src/glob.rs, test:rust/crates/garita-core/src/risk/exhaustive.rs
 
 > **Revision log**
