@@ -11,6 +11,7 @@ use garita_core::config::{CheckForm, Config};
 use garita_core::forge::Forge;
 use garita_core::forge::github::{PullRequest, Reader};
 use garita_core::forge::needs_person::{self, Need};
+use garita_core::judge::DECIDER_RULE;
 use garita_core::report::{Examined, RunError, Severity};
 use garita_core::risk::{RiskPolicy, Touched};
 use serde_json::Value;
@@ -364,6 +365,13 @@ fn content_needs(file: &Path, head: &str) -> Result<Vec<Need>, String> {
     let mut out = Vec::new();
     for f in findings {
         let Some(needs) = f.get("needs").filter(|n| !n.is_null()) else {
+            let rule = f["rule"].as_str().unwrap_or_default();
+            if rule.rsplit('/').next() == Some(DECIDER_RULE) {
+                return Err(format!(
+                    "the needs report {shown} has a `{rule}` finding that names no group, so \
+                     there is no group whose approvals could meet it"
+                ));
+            }
             continue;
         };
         let group = needs["group"]

@@ -403,6 +403,39 @@ fn a_needs_report_that_did_not_run_cannot_be_read_or_is_of_another_commit_keeps_
 }
 
 #[test]
+fn a_decider_finding_that_names_no_group_keeps_the_status_failing() {
+    let repo = repo_with(NATIVE);
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("docs");
+    let h = head(&repo);
+    for rule in ["diff.decider-required", "urzua/diff.decider-required"] {
+        let mut req = request(&repo);
+        req.needs = Some(write_report(
+            &repo,
+            &json!({
+                "status": "findings-present",
+                "commit": h,
+                "blocking": true,
+                "findings": [{
+                    "rule": rule,
+                    "severity": "error",
+                    "file": "docs/rfc/RFC-1.md",
+                    "message": "Status moved from 'Draft' to 'Accepted', but no --actors file was given",
+                }],
+            }),
+        ));
+        let forge = Recorded::at(&h).approved_by(201, "decider", &h);
+        let report = needs_person_with(&req, &forge).report;
+        assert_eq!(report.status, RunStatus::Fail, "{rule}: {report:#?}");
+        assert_eq!(rules(&report), ["needs-person/class-unreadable"], "{rule}");
+        assert!(
+            report.findings[0].message.contains("names no group"),
+            "{report:#?}"
+        );
+    }
+}
+
+#[test]
 fn a_target_policy_with_a_native_check_and_no_needs_report_keeps_the_status_failing() {
     let repo = repo_with(NATIVE);
     repo.write("docs/a.md", "a\n");
