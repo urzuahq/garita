@@ -1,0 +1,4 @@
+.
+vitest
+run
+--reporter=json

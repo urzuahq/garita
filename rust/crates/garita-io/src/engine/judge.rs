@@ -189,14 +189,32 @@ impl Tally<'_> {
                     exit_code: finished.exit_code,
                 };
                 let given = self.plan.given.map(|_| run.unit.files);
-                self.parsed(&output, &run.unit.cwd, given);
+                let report = run
+                    .report
+                    .as_ref()
+                    .map(|r| r.as_deref().map_err(String::as_str));
+                self.parsed(&output, &run.unit.cwd, given, report);
             }
         }
     }
 
-    fn parsed(&mut self, output: &ToolOutput<'_>, cwd: &str, given: Option<u64>) {
-        let context = ParseContext { cwd, files: given };
-        let parsed = self.plan.parser.parse(output, &context);
+    /// `report` is the report a direct run wrote to its file, or why it could not be read.
+    fn parsed(
+        &mut self,
+        output: &ToolOutput<'_>,
+        cwd: &str,
+        given: Option<u64>,
+        report: Option<Result<&str, &str>>,
+    ) {
+        let context = ParseContext {
+            cwd,
+            files: given,
+            root: &self.plan.root,
+        };
+        let parsed = match report {
+            Some(report) => self.plan.parser.parse_report(report, output, &context),
+            None => self.plan.parser.parse(output, &context),
+        };
         self.units += 1;
         for (unit, count) in parsed.examined {
             let sum = self.examined.entry(unit).or_insert(0);
@@ -313,7 +331,7 @@ impl Tally<'_> {
         };
         let start = self.findings.len();
         let noted = self.notable.len();
-        self.parsed(&output, &task.directory, None);
+        self.parsed(&output, &task.directory, None, None);
         let unplaced = self
             .findings
             .iter()

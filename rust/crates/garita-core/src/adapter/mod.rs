@@ -9,6 +9,7 @@ use crate::argv::join;
 use crate::native::Reader;
 use crate::report::{CheckKind, Examined, Finding, RunError, Severity};
 
+mod cargo;
 mod exit_code;
 mod fingerprint;
 mod invoke;
@@ -18,7 +19,9 @@ mod oxlint_text;
 mod path;
 mod tsc;
 pub mod turbo;
+mod vitest;
 
+pub use cargo::{PACKAGES, TESTS};
 pub use exit_code::{is_noise, is_notable, last_lines, notable, printed_nothing, sanitize};
 pub use fingerprint::fingerprint;
 pub use invoke::complete_turbo_argv;
@@ -44,6 +47,9 @@ pub struct ParseContext<'a> {
     /// The number of files passed to the tool, when known. For `tsc`, the project's file count
     /// from [`count_project_files`].
     pub files: Option<u64>,
+    /// The repository root's absolute path, empty when unknown. The cargo adapter needs it,
+    /// since rustc names files relative to the workspace root, not the tool's working directory.
+    pub root: &'a str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -282,20 +288,24 @@ pub enum Adapter {
     Oxlint,
     Oxfmt,
     Tsc,
+    Cargo,
+    Vitest,
     ExitCode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("unknown parser `{name}`; known parsers: oxlint, oxfmt, tsc, exit-code")]
+#[error("unknown parser `{name}`; known parsers: oxlint, oxfmt, tsc, cargo, vitest, exit-code")]
 pub struct UnknownParser {
     pub name: String,
 }
 
 impl Adapter {
-    pub const ALL: [Adapter; 4] = [
+    pub const ALL: [Adapter; 6] = [
         Adapter::Oxlint,
         Adapter::Oxfmt,
         Adapter::Tsc,
+        Adapter::Cargo,
+        Adapter::Vitest,
         Adapter::ExitCode,
     ];
 
@@ -313,6 +323,8 @@ impl Adapter {
             Adapter::Oxlint => "oxlint",
             Adapter::Oxfmt => "oxfmt",
             Adapter::Tsc => "tsc",
+            Adapter::Cargo => "cargo",
+            Adapter::Vitest => "vitest",
             Adapter::ExitCode => "exit-code",
         }
     }
@@ -322,6 +334,8 @@ impl Adapter {
             Adapter::Oxlint => CheckKind::Lint,
             Adapter::Oxfmt => CheckKind::Format,
             Adapter::Tsc => CheckKind::Types,
+            Adapter::Cargo => CheckKind::Lint,
+            Adapter::Vitest => CheckKind::Test,
             Adapter::ExitCode => CheckKind::Other,
         }
     }
@@ -338,9 +352,38 @@ impl Adapter {
             Adapter::Oxlint => oxlint::parse(output, context),
             Adapter::Oxfmt => oxfmt::parse(output, context),
             Adapter::Tsc => tsc::parse(output, context),
+            Adapter::Cargo => cargo::parse(output, context),
+            Adapter::Vitest => vitest::parse(output, context),
             Adapter::ExitCode => exit_code::parse(output, context),
         };
         parsed.blocking_on_failure(self.name(), output.exit_code)
+    }
+
+    /// Whether a direct run's report is read from a file, as [`Self::report_path`] names it.
+    pub fn reads_report_file(self) -> bool {
+        self == Adapter::Vitest
+    }
+
+    /// As [`Self::parse`], for a parser that reads its report from the file
+    /// [`Self::report_path`] named.
+    pub fn parse_report(
+        self,
+        report: Result<&str, &str>,
+        output: &ToolOutput<'_>,
+        context: &ParseContext<'_>,
+    ) -> Parsed {
+        if !self.reads_report_file() {
+            return self.parse(output, context);
+        }
+        let stdout = strip_ansi(output.stdout);
+        let stderr = strip_ansi(output.stderr);
+        let output = &ToolOutput {
+            stdout: &stdout,
+            stderr: &stderr,
+            exit_code: output.exit_code,
+        };
+        vitest::parse_file(report, output, context)
+            .blocking_on_failure(self.name(), output.exit_code)
     }
 }
 
@@ -356,6 +399,32 @@ impl Parser {
         match self {
             Parser::Adapter(adapter) => adapter.kind(),
             Parser::Native(reader) => reader.kind.unwrap_or(CheckKind::Other),
+        }
+    }
+
+    pub fn reads_report_file(&self) -> bool {
+        matches!(self, Parser::Adapter(adapter) if adapter.reads_report_file())
+    }
+
+    /// Where the parser reads its report from when it reads one from a file, as
+    /// [`Adapter::report_path`]; never through a runner.
+    pub fn report_path(&self, argv: &mut Vec<String>, own: &str) -> Option<String> {
+        match self {
+            Parser::Adapter(adapter) => adapter.report_path(argv, own),
+            Parser::Native(_) => None,
+        }
+    }
+
+    /// Parses the report read from [`Self::report_path`]: its text, or why it could not be read.
+    pub fn parse_report(
+        &self,
+        report: Result<&str, &str>,
+        output: &ToolOutput<'_>,
+        context: &ParseContext<'_>,
+    ) -> Parsed {
+        match self {
+            Parser::Adapter(adapter) => adapter.parse_report(report, output, context),
+            Parser::Native(reader) => reader.parse(output, context),
         }
     }
 

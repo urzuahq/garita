@@ -178,10 +178,42 @@ impl Repo {
     }
 
     pub fn run_request(&self, request: &Request) -> Outcome {
+        if request.trigger == Trigger::Ci && request.base.is_none() {
+            self.fetched();
+        }
+        self.run_unfetched(request)
+    }
+
+    /// Runs `request` with only the remote-tracking refs the test made.
+    pub fn run_unfetched(&self, request: &Request) -> Outcome {
         let outcome = engine::run(request, &self.clock);
         assert_contract(&outcome.report);
         assert_relative(&outcome.report, &self.root());
         outcome
+    }
+
+    /// Points `origin/<branch>` at each local branch, as a CI checkout fetches the target branch.
+    pub fn fetched(&self) {
+        let heads = self.git(&["for-each-ref", "--format=%(refname:short)", "refs/heads"]);
+        for branch in heads.lines() {
+            let remote = format!("refs/remotes/origin/{branch}");
+            self.git(&["update-ref", &remote, &format!("refs/heads/{branch}")]);
+        }
+    }
+
+    /// A commit sharing no history with HEAD, for a `--base` with no merge base.
+    pub fn unrelated(&self) -> String {
+        let tree = self.git(&["mktree"]);
+        self.git(&["commit-tree", "-m", "unrelated", tree.trim()])
+            .trim()
+            .to_string()
+    }
+
+    /// A `ci` run against a base that shares no history with HEAD.
+    pub fn run_without_merge_base(&self) -> Outcome {
+        let mut request = self.request(Trigger::Ci);
+        request.base = Some(self.unrelated());
+        self.run_request(&request)
     }
 
     pub fn receipts(&self) -> Vec<PathBuf> {

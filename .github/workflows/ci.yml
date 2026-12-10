@@ -6,6 +6,8 @@ on:
   merge_group:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 4 * * *'
 
 permissions:
   contents: read
@@ -59,6 +61,8 @@ jobs:
     uses: ./.github/workflows/checks.yml
     permissions:
       contents: read
+    with:
+      os: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]' }}
 
   records:
     runs-on: ubuntu-latest
@@ -123,8 +127,7 @@ jobs:
 
   install-script-macos:
     name: install script tests (macos-latest)
-    needs: classify
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.outputs.docs_only != 'true') }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'schedule' }}
     runs-on: macos-latest
     timeout-minutes: 5
     permissions:
@@ -136,9 +139,9 @@ jobs:
       - run: make install-script-test
 
   # The one required check. A failure, a cancellation and a skip all fail it,
-  # with two exceptions: `changeset` exists on pull requests alone, and on a pull
-  # request `classify` called docs-only, `checks` and `install-script-macos`
-  # may skip.
+  # with these exceptions: `changeset` exists on pull requests alone,
+  # `install-script-macos` runs on pushes to main and nightly only, and on a
+  # pull request `classify` called docs-only, `checks` may skip too.
   ci:
     name: ci
     needs: [classify, checks, records, changeset, release-invariants, install-script, install-script-macos]
@@ -154,7 +157,8 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           ALLOW_SKIPPED: >-
-            ${{ github.event_name != 'pull_request' && 'changeset'
+            ${{ github.event_name == 'merge_group' && 'changeset,install-script-macos'
+            || github.event_name != 'pull_request' && 'changeset'
             || (needs.classify.result == 'success' && needs.classify.outputs.docs_only == 'true') && 'checks,install-script-macos'
-            || '' }}
+            || 'install-script-macos' }}
         run: .github/scripts/ci-gate.sh --allow-skipped "$ALLOW_SKIPPED"

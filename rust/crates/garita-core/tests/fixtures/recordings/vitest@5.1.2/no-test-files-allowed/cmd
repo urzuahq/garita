@@ -1,0 +1,6 @@
+.
+vitest
+run
+--reporter=json
+--passWithNoTests
+no-such-test

@@ -12,6 +12,11 @@ const OXFMT: &str = "oxfmt@0.79.0";
 const TSC: &str = "tsc@5.8.3";
 const TSGO: &str = "tsgo@7.0.0-dev.20260707.2";
 const TURBO: &str = "turbo@2.5.6";
+const CARGO: &str = "cargo@1.100.0";
+const VITEST4: &str = "vitest@4.1.12";
+const VITEST5: &str = "vitest@5.1.2";
+/// What the cargo recordings put in place of the scratch workspace's absolute path.
+const WORKSPACE: &str = "<WORKSPACE>";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recordings")
@@ -62,7 +67,9 @@ fn tools() -> BTreeSet<String> {
 
 #[test]
 fn every_recorded_tool_version_is_tested() {
-    let known: BTreeSet<String> = [OXLINT, OXFMT, TSC, TSGO, TURBO].map(String::from).into();
+    let known: BTreeSet<String> = [OXLINT, OXFMT, TSC, TSGO, TURBO, CARGO, VITEST4, VITEST5]
+        .map(String::from)
+        .into();
     assert_eq!(tools(), known, "a recorded tool version has no test table");
 }
 
@@ -102,10 +109,12 @@ const UNFORMATTED: &str = "File is not formatted";
 fn unrecognized(case: &'static str, tool: &'static str, exit: i32) -> Expect {
     let rule = match tool {
         "oxlint" => "oxlint/unrecognized-output",
+        "cargo" => "cargo/unrecognized-output",
         _ => "oxfmt/unrecognized-output",
     };
     let said = match exit {
         1 => "exited with code 1",
+        101 => "exited with code 101",
         _ => "exited with code 2",
     };
     e(case, "findings", 1, None).first(None, None, rule, said)
@@ -152,6 +161,7 @@ fn check_table(tool: &str, adapter: Adapter, table: &[Expect]) {
         let context = ParseContext {
             cwd: &r.cwd,
             files: None,
+            root: WORKSPACE,
         };
         let parsed = adapter.parse(&output, &context);
         assert_case(tool, x, &parsed);
@@ -270,6 +280,7 @@ fn oxlint_recorded_finding_in_full() {
     let context = ParseContext {
         cwd: &r.cwd,
         files: None,
+        root: "",
     };
     let finding = &Adapter::Oxlint.parse(&output, &context).findings[0];
     assert_eq!(finding.column.map(|c| c.get()), Some(3));
@@ -377,6 +388,7 @@ fn oxfmt_list_mode_takes_the_passed_count() {
     let context = ParseContext {
         cwd: &r.cwd,
         files: Some(7),
+        root: "",
     };
     let parsed = Adapter::Oxfmt.parse(&output, &context);
     assert_eq!(parsed.examined.get(FILES), Some(&7));
@@ -412,6 +424,7 @@ fn oxfmt_no_files_message_in_a_task_log_is_nothing() {
             let context = ParseContext {
                 cwd: &r.cwd,
                 files: None,
+                root: "",
             };
             let parsed = Adapter::Oxfmt.parse(&output, &context);
             let at = format!("{case} exit {exit}");
@@ -447,7 +460,11 @@ fn oxfmt_a_sentence_in_the_output_is_never_a_file() {
             stderr: "",
             exit_code: Some(exit),
         };
-        let context = ParseContext { cwd, files: None };
+        let context = ParseContext {
+            cwd,
+            files: None,
+            root: "",
+        };
         let parsed = Adapter::Oxfmt.parse(&output, &context);
         for finding in &parsed.findings {
             let file = finding.file.as_deref().unwrap_or_default();
@@ -460,7 +477,14 @@ fn oxfmt_a_sentence_in_the_output_is_never_a_file() {
         stderr: "",
         exit_code: Some(2),
     };
-    let parsed = Adapter::Oxfmt.parse(&output, &ParseContext { cwd, files: None });
+    let parsed = Adapter::Oxfmt.parse(
+        &output,
+        &ParseContext {
+            cwd,
+            files: None,
+            root: "",
+        },
+    );
     assert!(
         parsed
             .findings
@@ -538,6 +562,7 @@ fn tsc_with_a_zero_count_ran_on_nothing() {
     let context = ParseContext {
         cwd: &r.cwd,
         files: Some(0),
+        root: "",
     };
     assert_eq!(
         Adapter::Tsc.parse(&output, &context).outcome,
@@ -718,6 +743,7 @@ fn parse_task_log(case: &str, task: &turbo::Task, adapter: Adapter) -> Parsed {
     let context = ParseContext {
         cwd: &task.directory,
         files: None,
+        root: "",
     };
     adapter.parse(&output, &context)
 }
@@ -792,4 +818,254 @@ fn turbo_lint_logs_in_the_default_format_are_read_per_package() {
             ),
         ]
     );
+}
+
+fn parse_recording(tool: &str, case: &str) -> Parsed {
+    let r = recording(tool, case);
+    let output = ToolOutput {
+        stdout: &r.stdout,
+        stderr: &r.stderr,
+        exit_code: r.exit_code,
+    };
+    let context = ParseContext {
+        cwd: &r.cwd,
+        files: None,
+        root: WORKSPACE,
+    };
+    Adapter::Cargo.parse(&output, &context)
+}
+
+#[test]
+fn cargo_recordings() {
+    let e0308 = "rustc/E0308";
+    let mismatched = "mismatched types";
+    let lib_warn = Some("crates/lib/src/warn.rs");
+    let app_warn = Some("crates/app/src/warn.rs");
+    let unused = "rustc/unused_variables";
+    let table = [
+        e("build-error-standalone", "findings", 1, None).first(
+            Some("tools/solo/src/main.rs"),
+            Some(3),
+            e0308,
+            mismatched,
+        ),
+        e("check-type-error", "findings", 1, None).first(lib_warn, Some(2), e0308, mismatched),
+        e("clippy-clean", "clean", 0, None),
+        e("clippy-deny-warnings", "findings", 1, None).first(
+            lib_warn,
+            Some(2),
+            unused,
+            "unused variable: `x`",
+        ),
+        e("clippy-deny-warnings-lints", "findings", 2, None).first(
+            app_warn,
+            Some(2),
+            "clippy::needless_return",
+            "unneeded `return` statement",
+        ),
+        e("clippy-in-package", "findings", 3, None).first(lib_warn, Some(2), unused, "unused"),
+        e("clippy-short", "findings", 3, None).first(lib_warn, Some(2), unused, "unused"),
+        e("clippy-warnings", "findings", 3, None).first(lib_warn, Some(2), unused, "unused"),
+        unrecognized("no-manifest", "cargo", 101),
+        e("test-compile-error", "findings", 1, None).first(lib_warn, Some(5), e0308, mismatched),
+        e("test-fail", "findings", 2, None).first(
+            None,
+            None,
+            "cargo/test-failed",
+            "test `more::breaks` failed: assertion `left == right` failed: two doubled\n  left: 4\n right: 5",
+        ),
+        e("test-filter-matches-nothing", "nothing", 0, None),
+        e("test-pass", "clean", 0, None),
+        e("version", "crashed", 0, None),
+    ];
+    check_table(CARGO, Adapter::Cargo, &table);
+}
+
+#[test]
+fn cargo_counts_packages_and_tests_it_ran() {
+    use garita_core::adapter::{PACKAGES, TESTS};
+    let counts = |case| {
+        let parsed = parse_recording(CARGO, case);
+        (
+            parsed.examined.get(PACKAGES).copied(),
+            parsed.examined.get(TESTS).copied(),
+        )
+    };
+    assert_eq!(counts("clippy-clean"), (Some(2), None));
+    assert_eq!(counts("test-pass"), (Some(2), Some(2)));
+    assert_eq!(counts("test-fail"), (Some(2), Some(4)));
+    assert_eq!(counts("test-filter-matches-nothing"), (Some(2), Some(0)));
+}
+
+#[test]
+fn cargo_recorded_findings_in_full() {
+    let parsed = parse_recording(CARGO, "clippy-warnings");
+    let shown: Vec<_> = parsed
+        .findings
+        .iter()
+        .map(|f| {
+            (
+                f.severity,
+                f.rule.as_str(),
+                f.file.as_deref().unwrap_or_default(),
+                f.line.map(|n| n.get()),
+                f.column.map(|n| n.get()),
+            )
+        })
+        .collect();
+    let warning = garita_core::report::Severity::Warning;
+    assert_eq!(
+        shown,
+        [
+            (
+                warning,
+                "rustc/unused_variables",
+                "crates/lib/src/warn.rs",
+                Some(2),
+                Some(9)
+            ),
+            (
+                warning,
+                "clippy::needless_return",
+                "crates/app/src/warn.rs",
+                Some(2),
+                Some(5)
+            ),
+            (
+                warning,
+                "clippy::ptr_arg",
+                "crates/app/src/warn.rs",
+                Some(1),
+                Some(17)
+            ),
+        ]
+    );
+    let failed = parse_recording(CARGO, "test-fail");
+    assert_eq!(
+        failed.findings[1].message,
+        "test `more::panics` failed: on purpose"
+    );
+    let deny = parse_recording(CARGO, "clippy-deny-warnings");
+    assert!(
+        deny.findings
+            .iter()
+            .all(|f| f.severity == garita_core::report::Severity::Error)
+    );
+}
+
+#[test]
+fn cargo_paths_are_the_tools_own_when_the_root_is_unknown() {
+    let r = recording(CARGO, "build-error-standalone");
+    let output = ToolOutput {
+        stdout: &r.stdout,
+        stderr: &r.stderr,
+        exit_code: r.exit_code,
+    };
+    let context = ParseContext {
+        cwd: &r.cwd,
+        files: None,
+        root: "",
+    };
+    let parsed = Adapter::Cargo.parse(&output, &context);
+    assert_eq!(
+        parsed.findings[0].file.as_deref(),
+        Some("tools/solo/src/main.rs")
+    );
+}
+
+/// A Vitest recording parsed as the engine does: from the report file when the case holds one,
+/// as Vitest 5 writes by default, else from stdout as a runner's task log is read.
+fn parse_vitest(tool: &str, case: &str) -> Parsed {
+    let r = recording(tool, case);
+    let file = root().join(tool).join(case).join("report.json");
+    let report = file
+        .exists()
+        .then(|| read(&file).replace(WORKSPACE, "/workspace"));
+    let stdout = r.stdout.replace(WORKSPACE, "/workspace");
+    let output = ToolOutput {
+        stdout: &stdout,
+        stderr: &r.stderr,
+        exit_code: r.exit_code,
+    };
+    let context = ParseContext {
+        cwd: &r.cwd,
+        files: None,
+        root: "/workspace",
+    };
+    match &report {
+        Some(text) => Adapter::Vitest.parse_report(Ok(text), &output, &context),
+        None => Adapter::Vitest.parse(&output, &context),
+    }
+}
+
+#[test]
+fn vitest_recordings() {
+    let failed = "vitest/test-failed";
+    let math = Some("packages/app/src/math.test.ts");
+    let assertion = "math subtracts: AssertionError: expected 2 to be 1 // Object.is equality";
+    let table = [
+        e("console-output", "clean", 0, Some(2)),
+        e("import-error", "findings", 1, Some(2)).first(
+            Some("packages/lib/src/broken.test.ts"),
+            None,
+            "vitest/file-failed",
+            "The test file failed: cannot load this module",
+        ),
+        e("no-test-files", "nothing", 0, Some(0)),
+        e("no-test-files-allowed", "nothing", 0, Some(0)),
+        e("no-test-matched-name", "nothing", 0, Some(2)),
+        e("one-failing", "findings", 1, Some(2)).first(math, Some(9), failed, assertion),
+        e("one-failing-in-package", "findings", 1, Some(1)).first(math, Some(9), failed, assertion),
+        e("one-failing-with-location", "findings", 1, Some(2)).first(
+            math,
+            Some(9),
+            failed,
+            assertion,
+        ),
+        e("output-file", "findings", 1, Some(1)).first(math, Some(9), failed, assertion),
+        e("passing-in-package", "clean", 0, Some(1)),
+        e("version", "clean", 0, None),
+    ];
+    for tool in [VITEST4, VITEST5] {
+        let listed: BTreeSet<String> = table.iter().map(|x| x.case.to_string()).collect();
+        assert_eq!(cases(tool), listed, "{tool}");
+        for x in &table {
+            assert_case(tool, x, &parse_vitest(tool, x.case));
+        }
+    }
+}
+
+#[test]
+fn vitest_5_stdout_alone_is_not_a_report() {
+    let r = recording(VITEST5, "one-failing-in-package");
+    assert!(r.stdout.contains("JSON report written to"), "{}", r.stdout);
+    let output = ToolOutput {
+        stdout: &r.stdout,
+        stderr: &r.stderr,
+        exit_code: r.exit_code,
+    };
+    let parsed = Adapter::Vitest.parse(&output, &ParseContext::default());
+    assert_eq!(
+        parsed.outcome,
+        Outcome::Findings,
+        "the exit code still blocks"
+    );
+    assert_eq!(parsed.findings[0].rule, "vitest/unrecognized-output");
+    let passed = recording(VITEST5, "passing-in-package");
+    let output = ToolOutput {
+        stdout: &passed.stdout,
+        stderr: &passed.stderr,
+        exit_code: passed.exit_code,
+    };
+    let Outcome::Crashed { reason } = Adapter::Vitest
+        .parse_report(
+            Err("it wrote no JSON report"),
+            &output,
+            &ParseContext::default(),
+        )
+        .outcome
+    else {
+        panic!()
+    };
+    assert!(reason.contains("no JSON report"), "{reason}");
 }

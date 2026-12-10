@@ -1,0 +1,2 @@
+    Checking lib v0.1.0 (<WORKSPACE>/crates/lib)
+error: could not compile `lib` (lib) due to 1 previous error

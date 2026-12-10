@@ -26,6 +26,9 @@ expect 1 "a cancelled job" '{"a":{"result":"cancelled"},"b":{"result":"success"}
 expect 1 "a skipped job nobody allowed" '{"a":{"result":"success"},"b":{"result":"skipped"}}'
 expect 0 "a skipped job the caller allowed" '{"a":{"result":"success"},"b":{"result":"skipped"}}' --allow-skipped b
 expect 1 "an allowed name does not excuse a different skipped job" '{"a":{"result":"skipped"},"b":{"result":"success"}}' --allow-skipped b
+expect 0 "the macOS job skipped where it does not run" '{"checks":{"result":"success"},"install-script-macos":{"result":"skipped"}}' --allow-skipped changeset,install-script-macos
+expect 1 "the macOS job skipped where nobody allowed it" '{"checks":{"result":"success"},"install-script-macos":{"result":"skipped"}}' --allow-skipped changeset
+expect 1 "checks skipped when only the macOS skip is allowed" '{"checks":{"result":"skipped"},"install-script-macos":{"result":"skipped"}}' --allow-skipped install-script-macos
 expect 1 "an allowed job that failed" '{"a":{"result":"success"},"b":{"result":"failure"}}' --allow-skipped b
 expect 1 "a job with no result" '{"a":{"result":"success"},"b":{}}'
 expect 2 "an empty needs object" '{}'

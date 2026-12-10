@@ -683,7 +683,7 @@ const RISK: &str = "risk:\n  classes:\n    - { name: core }\n  default: core\n";
 fn no_merge_base_lint(extra: &str) -> garita_io::engine::Outcome {
     let repo = lint_repo("oxlint@1.94.0/no-files-matched-allowed-json", extra);
     repo.commit_all("only");
-    let out = repo.run_at(Trigger::Ci);
+    let out = repo.run_without_merge_base();
     let risk = out.report.risk.clone().unwrap().unwrap();
     assert_eq!(risk.class, None);
     assert!(risk.needs_person);

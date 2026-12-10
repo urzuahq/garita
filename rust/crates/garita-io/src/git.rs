@@ -15,11 +15,11 @@ use thiserror::Error;
 
 mod isolated;
 mod object;
-mod pinned;
+mod objects;
 mod tree;
 
-pub use isolated::{Isolated, Objects, autocrlf, object_format, objects_dir, version};
-pub use pinned::{Pinned, pinned};
+pub use isolated::{Isolated, autocrlf, object_format, objects_dir, version};
+pub use objects::{Objects, top_level};
 pub use tree::{EntryKind, TreeEntry, cat_blobs, diff_files, ls_tree};
 
 const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
@@ -46,6 +46,10 @@ pub enum GitError {
     },
     #[error("`git {args}` printed something unexpected: {output}")]
     Unexpected { args: String, output: String },
+    /// A path at a commit holds an entry of another kind than the one asked for: a symlink,
+    /// directory or submodule where a file was asked for, or a non-tree where a directory was.
+    #[error("{0}")]
+    WrongKind(String),
     #[error("`git {0}` ran past its deadline and was killed")]
     TimedOut(String),
     #[error("{0}")]
@@ -613,6 +617,25 @@ pub fn resolve_commit(root: &Path, rev: &str) -> Result<Option<ObjectId>, GitErr
     }
 }
 
+/// Whether `id` is the id of a tree in this repository, not merely something that peels to one.
+pub fn is_tree(root: &Path, id: &str) -> Result<bool, GitError> {
+    let spec = format!("{id}^{{tree}}");
+    let mut cmd = command(root);
+    cmd.args([
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "--end-of-options",
+        &spec,
+    ]);
+    let (desc, out) = output(cmd)?;
+    match out.status.code() {
+        Some(0) => Ok(object_id("rev-parse", &out.stdout)?.as_str() == id),
+        Some(1) => Ok(false),
+        _ => Err(failed(desc, &out)),
+    }
+}
+
 /// The short name of the checked-out branch, or `None` on a detached HEAD.
 pub fn current_branch(root: &Path) -> Result<Option<String>, GitError> {
     let mut cmd = command(root);
@@ -795,6 +818,32 @@ pub fn hash_object(root: &Path, file: &Path) -> Result<ObjectId, GitError> {
     let mut cmd = command(root);
     cmd.args(["hash-object", "--no-filters", "--"]).arg(file);
     object_id("hash-object", &run_cmd(cmd)?)
+}
+
+/// Whether the index holds `dir` (relative to `root`) or anything under it, matched ignoring case,
+/// as a case-insensitive filesystem reads a differently cased path from the same place.
+pub fn tracks_any_under(root: &Path, dir: &str) -> Result<bool, GitError> {
+    let spec = format!(":(literal,icase){dir}");
+    let out = run(root, ["ls-files", "-z", "--cached", "--", &spec])?;
+    Ok(!out.is_empty())
+}
+
+/// Whether `ancestor` is `descendant` or one of its ancestors.
+pub fn is_ancestor(root: &Path, ancestor: &str, descendant: &str) -> Result<bool, GitError> {
+    let mut cmd = command(root);
+    cmd.args([
+        "merge-base",
+        "--is-ancestor",
+        "--end-of-options",
+        ancestor,
+        descendant,
+    ]);
+    let (desc, out) = output(cmd)?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(failed(desc, &out)),
+    }
 }
 
 /// Whether git ignores `path` (relative to `root`).

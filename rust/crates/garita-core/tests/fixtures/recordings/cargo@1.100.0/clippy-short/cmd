@@ -1,0 +1,4 @@
+crates/app
+cargo
+clippy
+--message-format=json-diagnostic-short

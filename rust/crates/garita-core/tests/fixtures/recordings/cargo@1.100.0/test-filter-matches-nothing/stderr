@@ -1,0 +1,5 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running unittests src/lib.rs (target/debug/build/app/982f57be21841083/out/app-982f57be21841083)
+     Running unittests src/lib.rs (target/debug/build/lib/54621edb0e0428c2/out/lib-54621edb0e0428c2)
+   Doc-tests app
+   Doc-tests lib
