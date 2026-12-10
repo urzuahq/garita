@@ -6,6 +6,8 @@ risk:
     - { name: guarded, approvals: 0 }
     - { name: protected, approvals: 1 }
   default: standard
+  people:
+    - { actor_type: OrganizationAdmin }
   protected:
     - ".github/workflows/**"
     - ".github/scripts/**"
