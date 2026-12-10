@@ -1,0 +1,91 @@
+name: needs-person
+# Posts the required garita/needs-person status (RFC-11 §6, open question 5's proposal). Every
+# trigger runs the target branch's copy of this file and builds garita and installs urzua from
+# main: garita reads the head from git and urzua reads its records as files, running nothing of
+# it, and the target is its own --target, never the event's. The App's key lives only in the garita-needs-person
+# environment, whose branch policy admits main alone, so a run on any other ref gets no key.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [needs-person review relay]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: needs-person-${{ github.event.pull_request.number || github.event.workflow_run.head_sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: garita-needs-person
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: install the pinned toolchain (rustup auto-detects rust-toolchain.toml)
+        working-directory: rust
+        run: rustup show
+      - name: build garita from main
+        working-directory: rust
+        run: cargo build --release -p garita-cli --locked
+      - uses: urzuahq/platform/ci/actions/install-urzua@264b1cd2d4fe3a7331aeb436b182d0043e299ecb # v0.10.1
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          client-id: ${{ vars.GARITA_NEEDS_PERSON_CLIENT_ID }}
+          private-key: ${{ secrets.GARITA_NEEDS_PERSON_KEY }}
+          permission-statuses: write
+          permission-pull-requests: read
+          permission-contents: read
+          permission-members: read
+      - name: judge and post each pull request into main
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            pull_request_target) prs="$PR" ;;
+            # The relay's payload lists no pull request for a fork, so its head commit finds them.
+            workflow_run) prs="$(gh api "repos/$REPO/commits/$RUN_SHA/pulls" \
+              --jq '.[] | select(.state == "open" and .base.ref == "main") | .number')" ;;
+            push) prs="$(gh pr list -R "$REPO" --base main --state open --limit 1000 \
+              --json number --jq '.[].number')" ;;
+            *) echo "::error::unexpected event $EVENT"; exit 1 ;;
+          esac
+          failed=0
+          for n in $prs; do
+            git fetch --no-tags --quiet origin "+refs/pull/$n/head:refs/garita/pr/$n"
+            # main's urzua config, so the head cannot turn off the rules that report a group need.
+            needs="$RUNNER_TEMP/needs-$n.json"
+            git worktree add --quiet --detach "$RUNNER_TEMP/head-$n" "refs/garita/pr/$n"
+            (cd "$RUNNER_TEMP/head-$n" && urzua check --base origin/main \
+              --config "$GITHUB_WORKSPACE/.urzua/config.yaml") > "$needs.raw" || true
+            # A report garita cannot read keeps the status failing, so a failed step leaves none.
+            jq --arg c "$(git rev-parse "refs/garita/pr/$n")" '. + {commit: $c}' "$needs.raw" \
+              > "$needs" || rm -f "$needs"
+            git worktree remove --force "$RUNNER_TEMP/head-$n"
+            rc=0
+            ./rust/target/release/garita needs-person --pr "$n" --target origin/main --post \
+              --needs "$needs" || rc=$?
+            # 1 is a failing status, posted; anything else means nothing may have been posted.
+            if [ "$rc" -gt 1 ]; then
+              echo "::error::garita needs-person exited $rc for #$n"
+              failed=1
+            fi
+          done
+          exit "$failed"
