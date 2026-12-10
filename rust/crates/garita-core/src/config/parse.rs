@@ -5,11 +5,12 @@ use yaml_serde::{Mapping, Value};
 
 use super::{
     Budget, Budgets, Builtin, CONFIG_SCHEMA_VERSION, Check, CheckForm, Config, ConfigError,
-    ConfigErrors, DEFAULT_PARSER, DEFAULT_RECEIPTS_KEEP, DEFAULT_TIMEOUT_FACTOR, DurationError,
-    EvidenceAccept, MergeConfig, MergeMode, OnCrash, OnExceed, Partition, Regression, StageBudget,
-    TriggerConfig, VersionReq, Worktree, parse_duration,
+    ConfigErrors, DEFAULT_PARSER, DEFAULT_RECEIPTS_KEEP, DEFAULT_TIMEOUT_FACTOR, DoctorConfig,
+    DurationError, EvidenceAccept, MergeConfig, MergeMode, OnCrash, OnExceed, Partition,
+    Regression, StageBudget, TriggerConfig, VersionReq, Worktree, parse_duration,
 };
 use crate::argv::{Arg, Command, Placeholder};
+use crate::forge;
 use crate::regenerate::{self, Spec};
 use crate::report::{CheckKind, ScopeKind, Severity, Trigger};
 use crate::risk::{Escalation, MatchRule, Person, RiskClass, RiskPolicy, Session};
@@ -27,6 +28,7 @@ const TOP_KEYS: &[&str] = &[
     "merge",
     "evidence",
     "risk",
+    "doctor",
     "stages",
     "checks",
 ];
@@ -39,6 +41,7 @@ const RISK_KEYS: &[&str] = &[
     "escalate",
     "people",
 ];
+const DOCTOR_KEYS: &[&str] = &["levels"];
 const PERSON_KEYS: &[&str] = &["actor_type", "actor_id"];
 const WEAKENING_KEYS: &[&str] = &["tests", "expected", "skip_markers", "assertions"];
 const ESCALATE_KEYS: &[&str] = &[
@@ -359,12 +362,16 @@ impl Walker {
             },
             evidence_accept: EvidenceAccept::Ci,
             risk: None,
+            doctor: DoctorConfig::default(),
             stages: Vec::new(),
             checks: Vec::new(),
         };
         self.settings(&f, &mut config);
         if let Some(v) = f.get("risk") {
             config.risk = self.risk(v);
+        }
+        if let Some(v) = f.get("doctor") {
+            config.doctor = self.doctor(v);
         }
         let stages = f.get("stages").map(|v| self.stages(v));
         if let Some(v) = f.get("checks") {
@@ -495,6 +502,47 @@ impl Walker {
         }
         if let Some(v) = f.get("evidence") {
             self.evidence(v, "evidence", &mut config.evidence_accept);
+        }
+    }
+
+    fn doctor(&mut self, value: &Value) -> DoctorConfig {
+        let f = self.fields(value, "doctor", DOCTOR_KEYS);
+        let mut doctor = DoctorConfig::default();
+        if let Some(v) = f.get("levels") {
+            self.levels(v, &mut doctor);
+        }
+        doctor
+    }
+
+    fn levels(&mut self, value: &Value, doctor: &mut DoctorConfig) {
+        let path = "doctor.levels";
+        let f = self.fields(value, path, &[]);
+        let settable: Vec<&str> = forge::SETTABLE
+            .iter()
+            .filter_map(|r| r.strip_prefix("doctor/"))
+            .collect();
+        for (id, v) in f {
+            let key = join(path, id);
+            let rule = format!("doctor/{id}");
+            if forge::SETTABLE.contains(&rule.as_str()) {
+                if let Some(level) = self.choice(v, &key, MIN_SEVERITY) {
+                    doctor.levels.insert(rule, level);
+                }
+            } else if forge::RULES.contains(&rule.as_str())
+                || forge::NOT_YET_RAISED.contains(&rule.as_str())
+            {
+                let message = format!(
+                    "RFC-11 §3 fixes this finding's level, so a config cannot set it; the levels a config may set are {}",
+                    settable.join(", ")
+                );
+                self.invalid(&key, message);
+            } else {
+                let message = format!(
+                    "unknown finding id; the levels a config may set are {}",
+                    settable.join(", ")
+                );
+                self.invalid(&key, message);
+            }
         }
     }
 

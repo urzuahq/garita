@@ -406,10 +406,12 @@ fn forge_findings(root: &Path, request: &Request) -> Vec<Finding> {
         Ok(_) => return Vec::new(),
         Err(e) => return unreadable(e.to_string()),
     };
-    let policy = match Config::parse(&text) {
+    let (policy, levels) = match Config::parse(&text) {
         Ok(Config {
-            risk: Some(risk), ..
-        }) => risk,
+            risk: Some(risk),
+            doctor,
+            ..
+        }) => (risk, doctor),
         Ok(_) => return Vec::new(),
         Err(e) => {
             return unreadable(format!(
@@ -452,6 +454,7 @@ fn forge_findings(root: &Path, request: &Request) -> Vec<Finding> {
             branch,
         },
         &policy,
+        &levels,
     )
 }
 

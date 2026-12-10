@@ -197,8 +197,31 @@ that sets it is unreadable there, which fails closed.
 | Actions not allowed to approve pull requests (`can_approve_pull_request_reviews` false, from `GET /repos/{o}/{r}/actions/permissions/workflow`) | `doctor/actions-can-approve` |
 | no App installation but the pinned status App holds write on `administration`, `organization_administration` or `members`, or on `repository_custom_properties` or `organization_custom_properties` when an applicable ruleset targets repositories by property (from `GET /orgs/{org}/installations`) | `doctor/rules-editable-by-app`, a `warning` |
 
-It also reports an owned path that no class needing a person matches, as `doctor/codeowners-drift`.
+It also reports an owned path that no class needing a person matches, as `doctor/codeowners-drift`,
+an `error` by default (decision 3011) and a level a config may set (`doctor.levels`, below).
 These finding ids are garita's extended contract (RFC-1 §5), not the shared contract.
+
+**`doctor.levels`.** A top-level section of `.garita/config.yaml`, read from the target tip like
+`risk`, that maps a finding id, without its `doctor/` prefix, to `info`, `warning` or `error`:
+
+```yaml
+doctor:
+  levels:
+    codeowners-drift: warning
+```
+
+Only a finding whose level this section leaves open may be set, which today is
+`codeowners-drift`. A config that names any other finding is a configuration error at
+`doctor.levels.<id>`: one whose level this section fixes (every other finding of this section, such
+as `rulesets-unreadable`, which fails closed, or `branch-rewritable`), and one that is no finding at
+all. A key may lower no finding RFC-11 fixes, so the policy's lockdown rows and the reads that fail
+closed cannot be softened by a config. A level set here wins over the `enforce`-derived default
+below, in both directions: `codeowners-drift: error` holds under `enforce: false`, and `info`
+holds under `enforce: true`. With no key, `codeowners-drift` is an `error` under `enforce: true`
+and a `warning` under `enforce: false`, as every finding without a level of its own is. Since
+`doctor` reads the whole config at the target tip, a garita older than this key rejects `doctor` as
+unknown, which makes the config unreadable there and fails closed. The set of findings that may be
+set grows only by amending this section.
 
 **Accepted risk: admin bypass (decision 1975).** An organization admin or a repository admin can
 bypass the review rules, and the organization accepts that. It is the default stance and no key
@@ -279,7 +302,8 @@ line counts against it only where it may match such a path. Lines that
 
 **Severity and report shape.** Except where this section gives a level,
 a finding is an `error` in a policy with `enforce: true` and a `warning` in a policy with
-`enforce: false`. A level it gives holds whatever `enforce` says. A forge read
+`enforce: false`. A level it gives holds whatever `enforce` says, and a level a config sets with
+`doctor.levels` wins over the `enforce`-derived default. A forge read
 that fails (no token, a token the API refuses, or one source readable and another not, such as
 branch protection without organization rulesets) is a `doctor/rulesets-unreadable` finding at
 `error` naming what could not be read, except a refused rule-suites read, which is a `warning`
@@ -459,6 +483,20 @@ now (recommended)".
   now.
 - **What changes.** §3's `risk.people` paragraph records the confirmation in place of "the
   maintainer's to confirm".
+
+Decision 3011. The maintainer was asked: "garita doctor: what level is CODEOWNERS drift?". They
+answered on 2026-12-10: "We are going to have it as error, but this should be configurable and user
+configurable the level."
+
+- **The decision.** `doctor/codeowners-drift` is an `error` by default, and a repository may set
+  its level to `info`, `warning` or `error` in its config. The key is `doctor.levels`, a mapping of
+  finding id to level, so that further findings can be made settable later without a new key.
+  Only a finding whose level RFC-11 leaves open may be set: a config that names a finding whose
+  level is fixed, or one that does not exist, is a configuration error.
+- **What changes.** §3 gives `codeowners-drift` the level `error` and adds `doctor.levels`, and
+  says an explicit level wins over the `enforce`-derived default. Today's `enforce: false` result,
+  a `warning`, holds while the key is unset.
+- **What does not change.** Every other finding keeps its level; none of them can be set.
 
 ## Open questions
 

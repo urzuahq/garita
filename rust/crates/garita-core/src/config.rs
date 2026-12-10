@@ -253,6 +253,19 @@ impl Check {
     }
 }
 
+/// The `doctor` section (RFC-11 §3): the level of each finding whose level the RFC leaves open.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DoctorConfig {
+    /// Keyed by the full finding id, such as `doctor/codeowners-drift`.
+    pub levels: BTreeMap<String, Severity>,
+}
+
+impl DoctorConfig {
+    pub fn level(&self, rule: &str) -> Option<Severity> {
+        self.levels.get(rule).copied()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub requires: Option<VersionReq>,
@@ -264,6 +277,7 @@ pub struct Config {
     pub merge: MergeConfig,
     pub evidence_accept: EvidenceAccept,
     pub risk: Option<RiskPolicy>,
+    pub doctor: DoctorConfig,
     /// The stages in the order they run; empty when the config declares none.
     pub stages: Vec<String>,
     pub checks: Vec<Check>,
