@@ -703,27 +703,37 @@ impl<'a> Session<'a> {
             receipt: receipt_path,
             without_files: without_files(&self.checks()),
         };
-        let entries = results.iter().map(|r| r.entry.clone()).collect();
-        let mut report = Report::from_run(context, entries, findings, error);
-        report.stages = stages;
-        if report.status == RunStatus::Fail && !budget_skipped.is_empty() {
-            report.set_next(budget_next(trigger, &report.checks, &budget_skipped));
-        }
+        let entries: Vec<CheckEntry> = results.iter().map(|r| r.entry.clone()).collect();
         let required = if self.requires_none {
             Vec::new()
         } else {
             required(
                 &self.checks(),
                 self.class_requires(),
+                trigger,
                 scope,
                 &self.touched,
-                &report.checks,
-                &report.findings,
+                &entries,
+                &findings,
             )
         };
         let risk = self.risk.clone().map(|risk| risk.with_required(required));
-        report.findings.extend(risk.as_ref().and_then(missed));
+        if let Some(risk) = &risk {
+            let unmet = unmet(risk, &findings);
+            findings.extend(unmet);
+            findings.extend(missed(risk));
+        }
+        let mut report = Report::from_run(context, entries, findings, error);
+        report.stages = stages;
         report.risk = Some(risk);
+        if report.status == RunStatus::Fail && !budget_skipped.is_empty() {
+            report.set_next(budget_next(
+                trigger,
+                &report.checks,
+                &report.findings,
+                &budget_skipped,
+            ));
+        }
         let finished_at = crate::clock::rfc3339(self.clock.now());
         let facts = RunFacts {
             run_id: &self.run_id,
@@ -842,12 +852,24 @@ fn picked<'a>(pick: &Pick<'a>) -> Option<&'a Check> {
     }
 }
 
-/// After a budget skip: the failing checks, then the skipped ones, by name at the same trigger.
-fn budget_next(trigger: Trigger, checks: &[CheckEntry], skipped: &[String]) -> NextAction {
+/// After a budget skip: the failing checks and those with an error, then the skipped ones, by
+/// name at the same trigger.
+fn budget_next(
+    trigger: Trigger,
+    checks: &[CheckEntry],
+    findings: &[Finding],
+    skipped: &[String],
+) -> NextAction {
+    let has_error = |name: &str| {
+        findings
+            .iter()
+            .any(|f| f.severity == Severity::Error && f.check.as_deref() == Some(name))
+    };
     let names: Vec<&str> = checks
         .iter()
-        .filter(|c| c.status == CheckStatus::Fail)
+        .filter(|c| c.status == CheckStatus::Fail || has_error(&c.name))
         .map(|c| c.name.as_str())
+        .filter(|name| !skipped.iter().any(|s| s == name))
         .chain(skipped.iter().map(String::as_str))
         .collect();
     let argv = rerun_argv(Some(trigger), &names, &[]);
@@ -878,10 +900,12 @@ fn unknown_error(picks: &[Pick<'_>]) -> Option<RunError> {
 /// severity. One the merge base's `{files}` or `globs` definition skipped for no
 /// input is met (RFC-3 §3), unless `--files` set the scope or the definition selects a path the
 /// class was matched on. A System 1 check counts only where the class requires System 1 and the
-/// check is enforced.
+/// check is enforced. A check demoted at `commit` or `push` is left to its later trigger, since
+/// the class binds only at `ci` and `merge` (RFC-3 §5); demoted there, it is unmet.
 fn required(
     checks: &Checks<'_>,
     requires: Option<u8>,
+    trigger: Trigger,
     scope: Option<&Resolved>,
     touched: &[String],
     entries: &[CheckEntry],
@@ -912,9 +936,17 @@ fn required(
             .collect(),
     };
     let system = |name: &str| checks.find(name).map(|o| o.check);
+    let deferred = |name: &str| {
+        matches!(trigger, Trigger::Commit | Trigger::Push)
+            && entries
+                .iter()
+                .any(|e| e.name == name && e.status == CheckStatus::Skipped)
+            && has(name, &["demoted"])
+    };
     names
         .into_iter()
         .filter(|name| system(name).is_none_or(|c| checks::counts(c, requires)))
+        .filter(|name| !deferred(name))
         .map(|name| {
             let entry = entries.iter().find(|e| e.name == name);
             RequiredCheck {
@@ -926,6 +958,55 @@ fn required(
                 },
                 met_by: entry.filter(|e| no_input(e)).map(|_| MetBy::NoInput),
             }
+        })
+        .collect()
+}
+
+/// A `risk` error on each check an enforced class requires that ended without meeting it
+/// (RFC-3 §3), so the run blocks and its re-run names the check. A check skipped because the run
+/// stopped before its stage gets none: the failure or budget stop already blocks, and its
+/// `next_action` is the re-run.
+fn unmet(risk: &Risk, findings: &[Finding]) -> Vec<Finding> {
+    let Some(class) = risk
+        .class
+        .as_deref()
+        .filter(|_| risk.enforced == Some(true))
+    else {
+        return Vec::new();
+    };
+    let why = |name: &str, status: CheckStatus| {
+        findings
+            .iter()
+            .filter(|f| f.check.as_deref() == Some(name))
+            .find_map(|f| match f.rule.as_str() {
+                "demoted" => Some("was demoted"),
+                "no-input" => Some("was skipped for no input, which does not count here"),
+                "crash" => Some("crashed"),
+                "no-op" => Some("examined nothing"),
+                _ => None,
+            })
+            .unwrap_or(match status {
+                CheckStatus::NotRun => "could not run",
+                CheckStatus::Skipped => "was skipped",
+                _ => "failed",
+            })
+    };
+    let blocked = |name: &str| {
+        findings.iter().any(|f| {
+            f.check.as_deref() == Some(name)
+                && [stages::BLOCKED, stages::BUDGET_SKIPPED].contains(&f.rule.as_str())
+        })
+    };
+    risk.required
+        .iter()
+        .filter(|r| !r.meets() && !blocked(&r.check))
+        .filter_map(|r| {
+            let message = format!(
+                "the `{class}` class requires `{}`, which {}, so the class is not met",
+                r.check,
+                why(&r.check, r.status?)
+            );
+            Some(finding(&r.check, Severity::Error, "risk", message))
         })
         .collect()
 }
