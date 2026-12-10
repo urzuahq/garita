@@ -34,6 +34,10 @@ risk:
         - "rust/crates/garita-io/src/hooks.rs"
       class: guarded
 checks:
+  # The records gate (platform RFC-1 R10), with urzua found on PATH; `push` scopes it to the change against --base.
+  records:
+    native: urzua
+    on: [push, ci]
   contract-sums:
     builtin: regenerated
     generate: [sh, -c, "cd rust/crates/garita-core/tests/contract && sha256sum -- *.schema.json > SHA256SUMS"]

@@ -69,17 +69,25 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: urzuahq/urzua/.github/actions/urzua-gate@c72d0082896e602699f0b4e2ade3c78e1e039551 # v0.4.15
+      # A merge-queue event carries no github.base_ref; without its own base
+      # the gate skips the diff rules, drift included, for the queued commit.
+      - name: resolve the base branch for the diff rules
+        id: base
+        env:
+          PR_BASE: ${{ github.base_ref }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
+        run: echo "ref=${PR_BASE:-${QUEUE_BASE#refs/heads/}}" >> "$GITHUB_OUTPUT"
+      - uses: urzuahq/platform/ci/actions/install-garita@264b1cd2d4fe3a7331aeb436b182d0043e299ecb # v0.10.1
+      - uses: urzuahq/platform/ci/actions/install-urzua@264b1cd2d4fe3a7331aeb436b182d0043e299ecb # v0.10.1
+      - uses: urzuahq/platform/ci/actions/records@264b1cd2d4fe3a7331aeb436b182d0043e299ecb # v0.10.1
         with:
-          version: v0.4.15
-          base-ref: ${{ github.base_ref }}
-          pr-number: ${{ github.event.pull_request.number }}
+          base-ref: ${{ steps.base.outputs.ref }}
           actors: "true"
 
   changeset:
