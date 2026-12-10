@@ -1,6 +1,6 @@
 ---
 Stable-Id: 01M9GQPEM1ZVE6X2B9D5597Z4S
-Status: Draft
+Status: Discussion
 Date: 2026-12-10
 Author: beauwilliams
 ---
@@ -190,7 +190,7 @@ does not count, both at `ci`.
 ### 5. In CI
 
 The `contract` job in `.github/workflows/checks.yml` already builds garita. One step after the
-build installs everystate 0.4.5 from its release, verifies the archive's SHA-256 as the workflows
+build builds everystate 0.4.5 from its crates.io archive, verifies the archive's SHA-256 as the workflows
 verify every downloaded tool, and runs `scripts/stage-conform.sh rust/target/debug/garita`. A
 workflow change needs the maintainer, so it is a pull request of its own.
 

@@ -299,6 +299,11 @@ r["risk"] = None
 for f in r["findings"]:
     f["severity"] = "warning" if f["severity"] == "error" else f["severity"]'
 
+planted budget-stop-unconfigured budget-skip '
+config = os.path.join(root, ".garita", "config.yaml")
+text = open(config).read()
+open(config, "w").write(text.replace("budgets: { stages: skip }\n", ""))'
+
 if [ "$failures" -ne 0 ]; then
   echo "stage-conform.sh: $failures case(s) failed" >&2
   exit 1
