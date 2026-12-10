@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 (2026-12-10)
+
+### Features
+
+- A check that declares `globs` is now skipped with a `no-input` finding when no file in the trigger's scope matches them, whether or not its command takes `{files}`, and a required check skipped this way counts as met under the same conditions as one with `{files}`. A check with no `globs` still always runs. `ci` and `merge` use scope `all` by default, so they run it whenever a matching file exists; `triggers.ci.scope: changed` is allowed.
+- A check can declare `system: 1` with a `threshold` from 0 to 1 and `observe` (`true` when omitted). Its `run` command prints one JSON object with a `score` from 0 to 1, exits 0 whatever the score and 2 when it cannot score. A score at or above the threshold holds the change. In observe mode garita reports a `system1/observed` finding at `info` with the score, threshold, would-be decision, provider and model, and never blocks. With `observe: false` a hold is a `system1/hold` error where the change's class `requires: 1`, and a warning elsewhere; a scorer that cannot score is a `crash`, an error only where it is required, whatever `on_crash` says. An observed check over its budget is a `budget` warning even under `on_exceed: fail`. A System 1 check's `run` takes no `{files}` or `{affected}`, and it takes no `parser`, `via`, `partition` or `min_severity`. A risk class may now declare `requires: 1` when an enforced, non-advisory System 1 check runs at `ci` or `merge`; `requires: 2` is still refused. `risk.reached` counts up through the systems each required check belongs to, and `risk.met` is `false` while `reached` is below the class's `requires`, such as on a push run that requires other checks when the System 1 check runs only at `ci`; with no check required at the trigger, `met` stays `null`.
+
 ## 0.5.0 (2026-12-10)
 
 ### Breaking Changes
