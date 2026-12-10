@@ -25,4 +25,5 @@ garita's own `.garita/config.yaml` protects `docs/rfc/**` (maintainer decision 4
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
-| 2026-12-10 | Done: RFC-9 §4 now names all 21 entries of `risk.protected` and says `docs/rfc/**` and `.urzua/**` are `guarded` by `match` rules, not protected; Done means item 1 was reworded to say so, since `docs/rfc/**` and `.urzua/**` are `guarded` since #152. Both items cite the amended file. | evidence |
+> | 2026-12-10 | Done means item 1 reworded: `docs/rfc/**` and `.urzua/**` are `guarded` by `match` rules since #152, not in `risk.protected` | structural |
+> | 2026-12-10 | Done: RFC-9 §4 now names all 21 entries of `risk.protected` and says `docs/rfc/**` and `.urzua/**` are `guarded` by `match` rules, not protected. Both items cite the amended file. | evidence |
