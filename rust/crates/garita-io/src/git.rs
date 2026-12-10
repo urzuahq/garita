@@ -862,6 +862,30 @@ pub fn is_ignored(root: &Path, path: &Path) -> Result<bool, GitError> {
     }
 }
 
+/// The names of the repository's remotes.
+pub fn remotes(root: &Path) -> Result<Vec<String>, GitError> {
+    let out = run(root, ["remote"])?;
+    Ok(String::from_utf8_lossy(&out)
+        .lines()
+        .map(str::to_string)
+        .filter(|l| !l.is_empty())
+        .collect())
+}
+
+/// The fetch URL of the remote `name`, or `None` when it has none.
+pub fn remote_url(root: &Path, name: &str) -> Result<Option<String>, GitError> {
+    let mut cmd = command(root);
+    cmd.args(["config", "--get", &format!("remote.{name}.url")]);
+    let (desc, out) = output(cmd)?;
+    match out.status.code() {
+        Some(0) => Ok(Some(
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        )),
+        Some(1) => Ok(None),
+        _ => Err(failed(desc, &out)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

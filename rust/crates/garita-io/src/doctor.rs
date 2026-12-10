@@ -6,13 +6,15 @@ use std::path::{Path, PathBuf};
 use garita_core::adapter::Adapter;
 use garita_core::argv::Arg;
 use garita_core::config::{Check, CheckForm, Config};
+use garita_core::forge::{self, Target};
 use garita_core::glob;
 use garita_core::report::{Examined, Finding, NextAction, RunError, ScopeKind, Severity};
 
 use crate::config_file;
 use crate::engine::native;
-use crate::engine::scope::base_unresolved;
+use crate::engine::scope::{base_unresolved, first_candidate};
 use crate::engine::session::requires_error;
+use crate::forge::{Gh, github_remote};
 use crate::git;
 use crate::hooks::{self, HOOK_FORMAT, HOOKS, Kind};
 use crate::receipts;
@@ -32,6 +34,8 @@ pub struct Request {
     pub version: String,
     /// The `PATH` that tools are looked up in, as the hooks would see it.
     pub path: Option<OsString>,
+    /// The target branch's ref; else the base RFC-1 §2 picks.
+    pub base: Option<String>,
 }
 
 pub fn doctor(request: &Request) -> Verdict {
@@ -69,6 +73,7 @@ pub fn doctor(request: &Request) -> Verdict {
         Ok(more) => findings.extend(more),
         Err(e) => return not_run(RunError::environment(e)),
     }
+    findings.extend(forge_findings(&root, request));
     let examined = Examined::from([
         (
             "checks".to_string(),
@@ -374,6 +379,96 @@ fn repository_findings(root: &Path, config: &Config) -> Result<Vec<Finding>, Str
         }
     }
     Ok(findings)
+}
+
+/// RFC-11 §3: whether the forge enforces what the target tip's policy asks for. Each source
+/// that cannot be read is a finding; the run goes on.
+fn forge_findings(root: &Path, request: &Request) -> Vec<Finding> {
+    let unreadable = |why: String| vec![forge::unreadable(&why)];
+    let (name, tip) = match &request.base {
+        Some(base) => match git::resolve_commit(root, base) {
+            Ok(Some(tip)) => (base.clone(), tip),
+            Ok(None) => {
+                return unreadable(format!(
+                    "the base `{base}` names no commit, so the policy at the target tip cannot be read"
+                ));
+            }
+            Err(e) => return unreadable(e.to_string()),
+        },
+        None => match first_candidate(root) {
+            Ok(Some(found)) => found,
+            Ok(None) => return Vec::new(),
+            Err(e) => return unreadable(e.to_string()),
+        },
+    };
+    let text = match git::show_file(root, tip.as_str(), config_file::PATH) {
+        Ok(Some(text)) if Config::may_declare_risk(&text) => text,
+        Ok(_) => return Vec::new(),
+        Err(e) => return unreadable(e.to_string()),
+    };
+    let policy = match Config::parse(&text) {
+        Ok(Config {
+            risk: Some(risk), ..
+        }) => risk,
+        Ok(_) => return Vec::new(),
+        Err(e) => {
+            return unreadable(format!(
+                "{} at `{name}` is not a valid config: {e}",
+                config_file::PATH
+            ));
+        }
+    };
+    if !policy.classes.iter().any(|c| c.approvals >= 1) {
+        return Vec::new();
+    }
+    let (remote, branch) = match split_ref(root, &name) {
+        Ok(split) => split,
+        Err(e) => return unreadable(e.to_string()),
+    };
+    let remote_repo = match git::remote_url(root, &remote) {
+        Ok(url) => url.as_deref().and_then(github_remote),
+        Err(e) => return unreadable(e.to_string()),
+    };
+    let Some((owner, repo, hostname)) = remote_repo else {
+        return unreadable(format!(
+            "the remote `{remote}` does not name a GitHub repository, so the forge's rules for `{name}` cannot be read"
+        ));
+    };
+    let Some(program) = find_program("gh", root, request.path.as_deref()) else {
+        return unreadable(
+            "`gh` is not on PATH, and garita reads the GitHub API through it".to_string(),
+        );
+    };
+    let gh = Gh {
+        program,
+        cwd: root.to_path_buf(),
+        hostname,
+    };
+    forge::judge(
+        &gh,
+        &Target {
+            owner,
+            repo,
+            branch,
+        },
+        &policy,
+    )
+}
+
+/// The remote a base ref comes from and the branch it names there; `None` for the remote's
+/// `HEAD`, which is the default branch.
+fn split_ref(root: &Path, name: &str) -> Result<(String, Option<String>), git::GitError> {
+    let branch = |b: &str| (b != "HEAD").then(|| b.to_string());
+    if let Some(local) = name.strip_prefix("refs/heads/") {
+        return Ok(("origin".to_string(), branch(local)));
+    }
+    let short = name.strip_prefix("refs/remotes/").unwrap_or(name);
+    for remote in git::remotes(root)? {
+        if let Some(rest) = short.strip_prefix(&format!("{remote}/")) {
+            return Ok((remote, branch(rest)));
+        }
+    }
+    Ok(("origin".to_string(), branch(name)))
 }
 
 /// The command that fixes the first error, else the first warning, when one command does. A

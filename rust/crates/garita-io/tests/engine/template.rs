@@ -97,6 +97,7 @@ fn doctor_of_template() -> Report {
         dir: repo.root(),
         version: "0.1.0".to_string(),
         path: Some(repo.base().join("bin").into_os_string()),
+        base: None,
     });
     assert_contract(&v.report);
     v.report
