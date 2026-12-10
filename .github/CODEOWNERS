@@ -3,9 +3,7 @@
 /.github/release-paths                                                       @beauwilliams
 /.github/CODEOWNERS                                                          @beauwilliams
 /knope.toml                                                                  @beauwilliams
-/rust/Cargo.toml                                                             @beauwilliams
 /rust/crates/*/Cargo.toml                                                    @beauwilliams
-/rust/Cargo.lock                                                             @beauwilliams
 /rust/rust-toolchain.toml                                                    @beauwilliams
 /rust/rust-toolchain                                                         @beauwilliams
 /rust/deny.toml                                                              @beauwilliams
