@@ -170,9 +170,12 @@ bypass actors the repository names as people, typed as the rulesets API types th
 `{actor_type, actor_id}`, and limited to `Team` and `OrganizationAdmin`. `OrganizationAdmin` is
 matched by its type alone. It applies only to the ruleset that requires `garita/needs-person`
 (§6). An empty or missing list accepts no bypass. A team's bypass may reach members of its child
-teams, so the listed teams' child teams must hold people too; `doctor` does not check this. It is
-new beyond decision 643, so it is the maintainer's to confirm. Phase 1 adds it: the `risk` section
-rejects unknown keys today, so a policy that sets it earlier is unreadable, which fails closed.
+teams, so the listed teams' child teams must hold people too; `doctor` does not check this. It was
+new beyond decision 643, and the maintainer confirmed it on 2026-12-10 (decision 2991), asked
+"garita: confirm the risk.people key (who may clear garita/needs-person)" and answering "Confirm as
+specified, OrganizationAdmin only for now (recommended)". An `actor_id` given for
+`OrganizationAdmin` is ignored. A garita older than Phase 1 rejects the key as unknown, so a policy
+that sets it is unreadable there, which fails closed.
 
 **What it requires,** for the classes that need a person:
 
@@ -445,6 +448,17 @@ finding with a revert next_action. Keep branch-rewritable (force push and deleti
 - **What changes.** §3's table, severity text, a new accepted-risk text and
   `doctor/merged-with-bypass`; §6's bypass sentence and its "carries that warning" text; the
   Summary and Phase 1; open questions 2 and 5, and new open questions 6 to 9.
+
+Decision 2991. The maintainer was asked: "garita: confirm the risk.people key (who may clear
+garita/needs-person)". They answered on 2026-12-10: "Confirm as specified, OrganizationAdmin only for
+now (recommended)".
+
+- **The decision.** `risk.people` stands as §3 specifies it: bypass actors typed
+  `{actor_type, actor_id}`, limited to `Team` and `OrganizationAdmin`, read from the target tip, and
+  an empty or missing list accepts no bypass. garita's own policy lists `OrganizationAdmin` only for
+  now.
+- **What changes.** §3's `risk.people` paragraph records the confirmation in place of "the
+  maintainer's to confirm".
 
 ## Open questions
 

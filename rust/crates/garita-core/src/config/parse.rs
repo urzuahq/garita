@@ -12,7 +12,7 @@ use super::{
 use crate::argv::{Arg, Command, Placeholder};
 use crate::regenerate::{self, Spec};
 use crate::report::{CheckKind, ScopeKind, Severity, Trigger};
-use crate::risk::{Escalation, MatchRule, RiskClass, RiskPolicy, Session};
+use crate::risk::{Escalation, MatchRule, Person, RiskClass, RiskPolicy, Session};
 use crate::system1;
 use crate::weakening::{self, Pattern, Rule, Settings};
 
@@ -37,7 +37,9 @@ const RISK_KEYS: &[&str] = &[
     "enforce",
     "match",
     "escalate",
+    "people",
 ];
+const PERSON_KEYS: &[&str] = &["actor_type", "actor_id"];
 const WEAKENING_KEYS: &[&str] = &["tests", "expected", "skip_markers", "assertions"];
 const ESCALATE_KEYS: &[&str] = &[
     "rule",
@@ -533,6 +535,10 @@ impl Walker {
             .get("escalate")
             .map(|v| self.escalations(v, &join(path, "escalate"), &names))
             .unwrap_or_default();
+        let people = f
+            .get("people")
+            .map(|v| self.people(v, &join(path, "people")))
+            .unwrap_or_default();
         let classes: Option<Vec<RiskClass>> = classes.into_iter().collect();
         Some(RiskPolicy {
             classes: classes.filter(|c| !c.is_empty())?,
@@ -541,7 +547,56 @@ impl Walker {
             enforce,
             rules: rules.into_iter().collect::<Option<_>>()?,
             escalate: escalate.into_iter().collect::<Option<_>>()?,
+            people: people.into_iter().collect::<Option<_>>()?,
         })
+    }
+
+    fn people(&mut self, value: &Value, path: &str) -> Vec<Option<Person>> {
+        let Some(items) = value.as_sequence() else {
+            self.wrong_type(
+                path,
+                "a list of bypass actors, each { actor_type, actor_id }",
+            );
+            return vec![None];
+        };
+        items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| self.person(item, &format!("{path}[{i}]")))
+            .collect()
+    }
+
+    fn person(&mut self, value: &Value, path: &str) -> Option<Person> {
+        let f = self.fields(value, path, PERSON_KEYS);
+        if !value.is_mapping() {
+            return None;
+        }
+        let kind_path = join(path, "actor_type");
+        let id_path = join(path, "actor_id");
+        let Some(kind) = f.get("actor_type") else {
+            self.missing(&kind_path, "Team or OrganizationAdmin");
+            return None;
+        };
+        let options = [("Team", true), ("OrganizationAdmin", false)];
+        let team = self.choice(kind, &kind_path, &options)?;
+        let id = f.get("actor_id");
+        if team {
+            return match id {
+                Some(v) => self.positive_int(v, &id_path).map(Person::Team),
+                None => {
+                    self.missing(&id_path, "a Team is named by its numeric id");
+                    None
+                }
+            };
+        }
+        if id.is_some_and(|v| !v.is_null() && v.as_u64().is_none()) {
+            self.wrong_type(
+                &id_path,
+                "a whole number or null; it is ignored for OrganizationAdmin",
+            );
+            return None;
+        }
+        Some(Person::OrganizationAdmin)
     }
 
     fn classes(&mut self, value: &Value, path: &str) -> Vec<Option<RiskClass>> {
