@@ -3,15 +3,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::Instant;
 
-use garita_core::regenerate::Rule;
+use garita_core::regenerate::{MAX_FILE_BYTES, Rule};
 use garita_core::report::Finding;
+use sha2::Digest;
 
 use super::workspace::{Node, Workspace, shown, under, walk};
-use super::{Blob, Job, Stop, file_finding, generated, rule_finding};
+use super::{
+    Blob, Extracted, Halt, Job, Stop, Sum, file_finding, generated, rule_finding, too_large,
+};
 use crate::git::{self, EntryKind, TreeEntry};
 
 const LISTED: usize = 10;
@@ -25,10 +28,11 @@ pub fn compare(
     job: &Job<'_>,
     ws: &Workspace,
     entries: &[TreeEntry],
-    committed: &BTreeMap<Vec<u8>, Blob>,
+    extracted: &Extracted,
     deadline: Instant,
     log: &Path,
-) -> Result<Compared, Stop> {
+) -> Result<Compared, Halt> {
+    let committed = &extracted.committed;
     let written = walk(&ws.tree())?;
     let mut paths: BTreeSet<&Vec<u8>> = committed.keys().collect();
     paths.extend(written.keys().filter(|p| generated(job.spec, p)));
@@ -52,7 +56,7 @@ pub fn compare(
         };
         findings.extend(found);
     }
-    findings.extend(outside(job, ws, entries, &written, deadline)?);
+    findings.extend(outside(job, ws, entries, &extracted.sums, &written)?);
     Ok(Compared {
         findings,
         examined: u64::try_from(paths.len()).unwrap_or(u64::MAX),
@@ -78,17 +82,56 @@ fn node_kind(node: &Node) -> Option<EntryKind> {
     }
 }
 
-/// The bytes at a path the walk found: a file's content or a symlink's target.
-fn bytes_at(ws: &Workspace, path: &[u8], node: &Node) -> Result<Vec<u8>, Stop> {
+fn unreadable(path: &[u8], e: &io::Error) -> Stop {
+    Stop::environment(format!(
+        "could not read `{}` after the generator ran: {e}",
+        shown(path)
+    ))
+}
+
+/// The bytes at a path the walk found under `paths`: a file's content or a symlink's target.
+fn bytes_at(job: &Job<'_>, ws: &Workspace, path: &[u8], node: &Node) -> Result<Vec<u8>, Halt> {
     match node {
         Node::Symlink(target) => Ok(target.clone()),
-        Node::File { .. } => fs::read(under(&ws.tree(), path)?).map_err(|e| {
-            Stop::environment(format!(
-                "could not read `{}` after the generator ran: {e}",
-                shown(path)
-            ))
-        }),
+        Node::File { .. } => {
+            let at = under(&ws.tree(), path)?;
+            let len = fs::metadata(&at).map_err(|e| unreadable(path, &e))?.len();
+            if len > MAX_FILE_BYTES {
+                return Err(too_large(job, path, len));
+            }
+            Ok(fs::read(&at).map_err(|e| unreadable(path, &e))?)
+        }
         Node::Other => Ok(Vec::new()),
+    }
+}
+
+/// Whether what the walk found at `path` holds other bytes than `sum`, read in a stream and only
+/// when the lengths agree.
+fn differs_from(ws: &Workspace, path: &[u8], node: &Node, sum: &Sum) -> Result<bool, Stop> {
+    match node {
+        Node::Symlink(target) => Ok(Sum::of(target) != *sum),
+        Node::File { .. } => {
+            let at = under(&ws.tree(), path)?;
+            let mut file = fs::File::open(&at).map_err(|e| unreadable(path, &e))?;
+            let len = file.metadata().map_err(|e| unreadable(path, &e))?.len();
+            if len != sum.len {
+                return Ok(true);
+            }
+            let mut hasher = sha2::Sha256::new();
+            let mut buf = vec![0; 64 * 1024];
+            let mut read = 0u64;
+            loop {
+                let n = file.read(&mut buf).map_err(|e| unreadable(path, &e))?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+                read += n as u64;
+            }
+            let found: [u8; 32] = hasher.finalize().into();
+            Ok(read != sum.len || found != sum.sha256)
+        }
+        Node::Other => Ok(true),
     }
 }
 
@@ -100,7 +143,7 @@ fn differs(
     node: &Node,
     deadline: Instant,
     log: &Path,
-) -> Result<Option<Finding>, Stop> {
+) -> Result<Option<Finding>, Halt> {
     let at = &job.tree.as_str()[..7.min(job.tree.as_str().len())];
     let Some(kind) = node_kind(node) else {
         let message = format!(
@@ -108,7 +151,7 @@ fn differs(
         );
         return Ok(Some(file_finding(job, Rule::Differs, path, message)));
     };
-    let bytes = bytes_at(ws, path, node)?;
+    let bytes = bytes_at(job, ws, path, node)?;
     if kind == blob.kind && bytes == blob.bytes {
         return Ok(None);
     }
@@ -157,18 +200,18 @@ fn diff(
 }
 
 /// The `outside-paths` note: files outside `paths` that the generator created, changed or
-/// deleted, each blob compared byte for byte with what is on disk.
+/// deleted, each blob compared by length and SHA-256 with what is on disk.
 fn outside(
     job: &Job<'_>,
     ws: &Workspace,
     entries: &[TreeEntry],
+    sums: &BTreeMap<Vec<u8>, Sum>,
     written: &BTreeMap<Vec<u8>, Node>,
-    deadline: Instant,
 ) -> Result<Option<Finding>, Stop> {
     let mut created = Vec::new();
     let mut changed = Vec::new();
     let mut deleted = Vec::new();
-    let mut same_kind: Vec<&TreeEntry> = Vec::new();
+
     let tracked: BTreeSet<&[u8]> = entries
         .iter()
         .filter(|e| e.kind != EntryKind::Gitlink)
@@ -181,7 +224,15 @@ fn outside(
         match written.get(&e.path) {
             None => deleted.push(shown(&e.path)),
             Some(node) if node_kind(node) != Some(e.kind) => changed.push(shown(&e.path)),
-            Some(_) => same_kind.push(e),
+            Some(node) => {
+                let differs = match sums.get(&e.path) {
+                    Some(sum) => differs_from(ws, &e.path, node, sum)?,
+                    None => true,
+                };
+                if differs {
+                    changed.push(shown(&e.path));
+                }
+            }
         }
     }
     for path in written.keys() {
@@ -189,7 +240,6 @@ fn outside(
             created.push(shown(path));
         }
     }
-    changed.extend(changed_content(job, ws, &same_kind, written, deadline)?);
     changed.sort();
     let parts: Vec<String> = [
         ("created", created),
@@ -208,41 +258,6 @@ fn outside(
         parts.join("; ")
     );
     Ok(Some(rule_finding(job, Rule::OutsidePaths, None, message)))
-}
-
-fn changed_content(
-    job: &Job<'_>,
-    ws: &Workspace,
-    entries: &[&TreeEntry],
-    written: &BTreeMap<Vec<u8>, Node>,
-    deadline: Instant,
-) -> Result<Vec<String>, Stop> {
-    let oids: Vec<&str> = entries.iter().map(|e| e.oid.as_str()).collect();
-    let mut changed = Vec::new();
-    let mut failure = None;
-    let mut sink = |i: usize, body: &[u8]| -> Result<(), String> {
-        let Some((e, node)) = entries
-            .get(i)
-            .and_then(|e| Some((e, written.get(&e.path)?)))
-        else {
-            return Err("git returned more blobs than asked for".to_string());
-        };
-        match bytes_at(ws, &e.path, node) {
-            Ok(bytes) if bytes != body => changed.push(shown(&e.path)),
-            Ok(_) => {}
-            Err(stop) => {
-                failure = Some(stop);
-                return Err(String::new());
-            }
-        }
-        Ok(())
-    };
-    let read = git::cat_blobs(job.root, &oids, deadline, &mut sink);
-    if let Some(stop) = failure {
-        return Err(stop);
-    }
-    read.map_err(|e| Stop::git(e, "read the tree"))?;
-    Ok(changed)
 }
 
 fn listed(names: &[String]) -> String {

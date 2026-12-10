@@ -138,9 +138,9 @@ The generator gets an allowlist, not garita's environment:
   runs cannot find an enclosing repository;
 - the names in the check's `env`, passed through.
 
-Every other `GIT_*` variable is cleared, whatever `env` says. A hook sets `GIT_DIR`,
-`GIT_INDEX_FILE` and others at the commit trigger, and a generator that inherited them would read
-and write the user's repository. No token reaches the generator unless `env` names it, and a variable named in `env`
+Every other `GIT_*` variable is cleared, and a `GIT_*` name in `env` is a configuration error. A
+hook sets `GIT_DIR`, `GIT_INDEX_FILE` and others at the commit trigger, and a generator that
+inherited them would read and write the user's repository. No token reaches the generator unless `env` names it, and a variable named in `env`
 that holds a credential is the repository's choice, visible in its configuration.
 
 **What this does and does not guarantee.** garita writes nothing to the user's tree, index or refs.
@@ -151,7 +151,8 @@ checkout's `.git/config`, which in CI may hold a persisted credential. When a `r
 read from the merge base, as RFC-3 §3 reads a required check, its `generate` argv is the base's,
 but the script it names is still the head's. A change that edits the generator and the generated
 file together passes, as it should; what it changed is in the diff, and a generator under a
-protected path needs a person to change.
+protected path needs a person to change. At the timeout garita kills the generator's process
+group, so a descendant that calls `setsid` leaves the group and can outlive the run.
 
 ### 4. What it reports
 
@@ -163,6 +164,7 @@ protected path needs a person to change.
 | `regenerated/generator-failed` | `error` | The generator exited non-zero |
 | `regenerated/submodule-skipped` | `info` | The tree has a submodule entry, which is not written |
 | `regenerated/outside-paths` | `info` | The generator created, changed or deleted files outside `paths`, by hash, listed in the message |
+| `regenerated/too-large` | `error` | A committed blob or a file the generator wrote under `paths` is over 100 MiB; the check is `not-run` |
 
 Each file finding carries `file`, the generator as `fix_argv` (the finding contract's array form,
 agent-cli-kit RFC-4), and, in garita's extended contract, `repro_argv`:

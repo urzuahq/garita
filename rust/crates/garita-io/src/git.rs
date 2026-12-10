@@ -54,6 +54,8 @@ pub enum GitError {
     TimedOut(String),
     #[error("{0}")]
     Sink(String),
+    #[error("blob {index} of the request is {size} bytes, over the limit")]
+    TooLarge { index: usize, size: u64 },
     #[error("could not use the temporary index {path}: {source}")]
     TempIndex { path: String, source: io::Error },
     #[error("could not make the temporary git directory {path}: {source}")]

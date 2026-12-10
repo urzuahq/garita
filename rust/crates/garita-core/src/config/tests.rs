@@ -1443,7 +1443,13 @@ fn a_regenerated_check_rejects_an_env_entry_that_is_not_a_variable_name() {
         paths(&with_check(&format!("{REGENERATED}    env: [\"\"]\n"))),
         ["checks.c.env[0]"]
     );
-    for env in ["[\"A=B\"]", "[\"A\\0\"]", "A"] {
+    for env in [
+        "[\"A=B\"]",
+        "[\"A\\0\"]",
+        "A",
+        "[GIT_DIR]",
+        "[A, GIT_SSH_COMMAND]",
+    ] {
         assert_eq!(
             paths(&with_check(&format!("{REGENERATED}    env: {env}\n"))),
             ["checks.c.env"],

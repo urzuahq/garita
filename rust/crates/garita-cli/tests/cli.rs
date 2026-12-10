@@ -919,7 +919,7 @@ fn a_regenerated_generator_sees_no_git_variable_and_no_unlisted_token() {
     t.write(
         ".garita/config.yaml",
         &format!(
-            "schema_version: 1\nchecks:\n  gen:\n    builtin: regenerated\n    generate: [sh, -c, \"env > '{}'; cp in.txt out.txt\"]\n    paths: [out.txt]\n    env: [GIT_LISTED, LISTED_TOKEN]\n    on: [commit]\n",
+            "schema_version: 1\nchecks:\n  gen:\n    builtin: regenerated\n    generate: [sh, -c, \"env > '{}'; cp in.txt out.txt\"]\n    paths: [out.txt]\n    env: [LISTED_TOKEN]\n    on: [commit]\n",
             log.display()
         ),
     );
