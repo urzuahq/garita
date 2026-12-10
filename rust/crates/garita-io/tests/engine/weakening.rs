@@ -1,9 +1,10 @@
 use std::fs;
+use std::path::Path;
 
 use garita_core::report::{Report, RunStatus, Severity, Trigger};
 use serde_json::{Value, json};
 
-use crate::support::Repo;
+use crate::support::{Repo, git_in};
 
 const RISK: &str = "risk:
   classes:
@@ -296,6 +297,61 @@ fn a_pass_that_cannot_read_a_blob_escalates_as_unavailable() {
             "pattern": "test-weakening",
             "class": "guarded",
         }])
+    );
+}
+
+/// A blob-less clone of `feature` whose base blobs only a lazy fetch could read.
+fn partial_clone(origin: &Repo) -> Repo {
+    origin.git(&["config", "uploadpack.allowFilter", "true"]);
+    let url = format!("file://{}", origin.root().display());
+    let clone = origin.base().join("clone");
+    git_in(
+        origin.base(),
+        &[
+            "clone",
+            "-q",
+            "--filter=blob:none",
+            "--branch",
+            "feature",
+            &url,
+            clone.to_str().unwrap(),
+        ],
+    );
+    origin.adopt("clone")
+}
+
+/// Whether git honours `GIT_NO_LAZY_FETCH`, which git 2.44 added.
+fn refuses_lazy_fetch() -> bool {
+    let out = git_in(Path::new("."), &["--version"]);
+    let mut parts = out
+        .trim_start_matches("git version ")
+        .split('.')
+        .map(|p| p.trim().parse::<u32>().unwrap_or(0));
+    (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) >= (2, 44)
+}
+
+#[test]
+fn a_partial_clone_escalates_as_unavailable_without_fetching() {
+    if !refuses_lazy_fetch() {
+        eprintln!("skipped: git before 2.44 ignores GIT_NO_LAZY_FETCH");
+        return;
+    }
+    let origin = repo();
+    origin.write(
+        "tests/a.rs",
+        "#[test]\nfn adds() {\n    assert_eq!(2, 2);\n}\n",
+    );
+    origin.commit_all("change");
+    let base_blob = origin.git(&["rev-parse", "main:tests/a.rs"]);
+    let repo = partial_clone(&origin);
+    let report = garita_io::engine::risk(&repo.root(), "0.1.0", Some("origin/main"));
+    let rules: Vec<String> = weakenings(&report).into_iter().map(|w| w.0).collect();
+    assert_eq!(rules, ["test-weakening/unavailable"]);
+    assert_eq!(risk(&report)["class"], "guarded");
+    let missing = repo.git(&["rev-list", "--objects", "--missing=print", "origin/main"]);
+    assert!(
+        missing.contains(&format!("?{}", base_blob.trim())),
+        "the pass fetched the base blob"
     );
 }
 

@@ -346,9 +346,12 @@ pub fn touched_since(
 }
 
 /// A `git diff` of HEAD, or the index when `staged`, against `merge_base`, that no diff driver,
-/// text conversion, submodule setting or filesystem monitor configured in the repository can change.
+/// text conversion, submodule setting or filesystem monitor configured in the repository can change,
+/// and that never fetches a missing object from a promisor remote.
 fn plain_diff(root: &Path, merge_base: &ObjectId, staged: bool, args: &[&str]) -> Command {
     let mut cmd = command(root);
+    // A lazy fetch can start a process that calls setsid and so outlives the deadline's group kill.
+    cmd.env("GIT_NO_LAZY_FETCH", "1");
     cmd.args([
         "-c",
         "core.fsmonitor=false",
@@ -863,10 +866,19 @@ mod tests {
 
     #[test]
     fn a_command_past_its_deadline_is_killed() {
+        let (reader, writer) = io::pipe().unwrap();
         let mut cmd = command(Path::new("."));
-        cmd.arg("--version");
-        let past = Instant::now();
-        assert!(matches!(run_until(cmd, past), Err(GitError::TimedOut(_))));
+        cmd.args(["hash-object", "--stdin"]).stdin(reader);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let started = Instant::now();
+        thread::spawn(move || {
+            let _ = tx.send(run_until(cmd, started + Duration::from_millis(200)));
+        });
+        let got = rx.recv_timeout(Duration::from_secs(3));
+        drop(writer);
+        let got = got.expect("git outlived its deadline by seconds");
+        assert!(matches!(got, Err(GitError::TimedOut(_))), "{got:?}");
+        assert!(started.elapsed() >= Duration::from_millis(200));
     }
 
     #[test]

@@ -1,8 +1,8 @@
 ---
 Stable-Id: 01M8RDE8AJV8M5AYB4ZCE9D8KF
-Status: Open
+Status: Fixed
 Found-in: post-merge review of #67
-Realized-by:
+Realized-by: code:rust/crates/garita-io/src/git.rs, test:rust/crates/garita-io/tests/engine/weakening.rs
 ---
 # 1 — Test-weakening timeout leaves git's own children running
 
@@ -28,3 +28,4 @@ No test ran git against a command that starts children, so only the direct proce
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
+> | 2026-12-10 | Fixed: `a_command_past_its_deadline_is_killed` blocks `git hash-object --stdin` on an open pipe with a 200 ms deadline and fails when the kill is missing; the pass's diffs run with `GIT_NO_LAZY_FETCH=1`, so in a partial clone a missing blob escalates as `unavailable` and no fetch (nor a `setsid` descendant) starts, pinned by `a_partial_clone_escalates_as_unavailable_without_fetching`; git before 2.44 ignores the variable and keeps the group kill only | structural |
