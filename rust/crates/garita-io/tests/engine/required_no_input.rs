@@ -14,6 +14,12 @@ fn rust_check(repo: &Repo, globs: &str, extra: &str) -> String {
     format!("  rust:\n    run: {fail} {{files}}\n    globs: {globs}\n    on: [ci]\n{extra}")
 }
 
+/// A `rust` check at `ci` that fails whenever it runs and takes no `{files}`, though it declares `globs`.
+fn globbed_check(repo: &Repo, globs: &str) -> String {
+    let fail = repo.tool("fail", "exit 1");
+    format!("  rust:\n    run: {fail}\n    globs: {globs}\n    on: [ci]\n")
+}
+
 /// A config whose `ci` trigger sees only the change's files.
 fn config(top: &str, checks: &str) -> String {
     format!("schema_version: 1\n{top}triggers:\n  ci: {{ scope: changed }}\nchecks:\n{checks}")
@@ -78,6 +84,42 @@ fn assert_counted(repo: &Repo, report: &Report) {
 fn an_enforced_docs_only_change_meets_a_class_whose_base_rust_check_has_no_input() {
     let repo = docs_only(ENFORCED);
     assert_counted(&repo, &repo.run_at(Trigger::Ci).report);
+}
+
+#[test]
+fn a_globbed_check_without_files_skipped_for_no_input_meets_the_class() {
+    let both = |r: &Repo| config(ENFORCED, &globbed_check(r, "['src/**']"));
+    let repo = branched(both, both, "docs/a.md");
+    assert_counted(&repo, &repo.run_at(Trigger::Ci).report);
+}
+
+#[test]
+fn a_globbed_check_without_files_still_fails_the_class_when_a_matching_file_changes() {
+    let both = |r: &Repo| config(ENFORCED, &globbed_check(r, "['src/**']"));
+    let repo = branched(both, both, "src/a.rs");
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(check(r, "rust").status, CheckStatus::Fail, "{r:#?}");
+    assert_eq!(risk(r).met, Some(false));
+    assert_eq!(out.exit_code(), 1);
+}
+
+#[test]
+fn a_globbed_check_without_files_is_not_narrowed_by_cwd_when_the_class_needs_it() {
+    let both = |r: &Repo| {
+        let fail = r.tool("fail", "exit 1");
+        config(
+            ENFORCED,
+            &format!(
+                "  rust:\n    run: {fail}\n    cwd: src\n    globs: ['src/**', 'toolchain']\n    on: [ci]\n"
+            ),
+        )
+    };
+    let repo = branched(both, both, "toolchain");
+    let out = repo.run_at(Trigger::Ci);
+    let r = &out.report;
+    assert_eq!(check(r, "rust").status, CheckStatus::Fail, "{r:#?}");
+    assert_eq!(risk(r).met, Some(false));
 }
 
 #[test]

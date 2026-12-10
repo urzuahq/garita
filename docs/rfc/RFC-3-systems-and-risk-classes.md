@@ -223,7 +223,12 @@ checks:
     select, the skip leaves the requirement unmet.
   - With an unreadable class there is no target branch definition, so no `no-input` skip counts as
     met. This fails closed.
-  - A check without `{files}` has no counted `no-input` skip.
+  - A check without `{files}` has no counted `no-input` skip, unless it declares `globs` and no file
+    in scope matches them (RFC-1 §3). Amended 2026-12-08, in answer to "garita: skip a check when
+    the change touches none of its paths?": "a) Amend RFC-1 §3: a check that declares globs is
+    skipped with no-input (info, passes) when no file in the trigger's scope matches them, whether
+    or not it takes {files}. ci and merge use scope all, so they still run it whenever matching
+    files exist. Decision 404 is unchanged for checks that did run." (decision 1837).
 - **Observe before enforcing.** With `enforce: false` the class is matched and reported in full, and
   its requirements decide nothing: a missed requirement is a `risk` finding at `info`, and the report
   says the class was observed. Every receipt records the class matched, so a repository can measure
@@ -442,8 +447,9 @@ Decided by the maintainer on 2026-11-29, in answer to "garita: six edge cases of
 - **An unreadable base policy counts no `no-input` skip** (§3). This fails closed.
 - **`risk.required[].met_by` is `"no-input"` for a counted skip** (§6), and left out otherwise;
   `status` stays `skipped`.
-- **Only a check with `{files}` can have a counted `no-input` skip** (§3). A check without `{files}`
-  skipped because the change moved or deleted its directories stays unmet.
+- **Only a check with `{files}` or `globs` can have a counted `no-input` skip** (§3; `globs`
+  added by decision 1837). A check with neither, skipped because the change moved or deleted its
+  directories, stays unmet.
 
 Decided by the maintainer on 2026-12-02, in answer to "Case folding: amend RFC-3 §3 and RFC-10 for
 RFC-12 §3?": "a: yes, amend RFC-3 and RFC-10 for case folding; garita drafts both after the reset"
