@@ -15,6 +15,9 @@ pub const PASSED: [&str; 7] = [
     "RUSTUP_TOOLCHAIN",
 ];
 
+/// The largest file a `regenerated` check reads, committed or written: GitHub's own file limit.
+pub const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
+
 /// The variables garita sets itself, which `env` cannot pass through.
 pub const SET: [&str; 2] = ["HOME", "GIT_CEILING_DIRECTORIES"];
 
@@ -50,6 +53,7 @@ pub enum Rule {
     GeneratorFailed,
     SubmoduleSkipped,
     OutsidePaths,
+    TooLarge,
 }
 
 impl Rule {
@@ -61,6 +65,7 @@ impl Rule {
             Rule::GeneratorFailed => "generator-failed",
             Rule::SubmoduleSkipped => "submodule-skipped",
             Rule::OutsidePaths => "outside-paths",
+            Rule::TooLarge => "too-large",
         }
     }
 
@@ -76,6 +81,8 @@ pub fn bad_env_name(name: &str) -> Option<&'static str> {
         Some("a variable name cannot be empty")
     } else if name.contains(['=', '\0']) {
         Some("a variable name cannot hold `=` or a NUL")
+    } else if name.starts_with("GIT_") {
+        Some("a `GIT_*` variable never reaches the generator (RFC-8 §3), so `env` cannot name one")
     } else {
         None
     }
@@ -103,6 +110,14 @@ mod tests {
         assert!(s.passes("TOKEN"));
         assert!(s.passes("PATH"));
         assert!(!s.passes("SECRET"));
+    }
+
+    #[test]
+    fn a_git_variable_cannot_be_an_env_entry() {
+        assert!(bad_env_name("GIT_DIR").is_some());
+        assert!(bad_env_name("GIT_").is_some());
+        assert_eq!(bad_env_name("GITHUB_TOKEN"), None);
+        assert_eq!(bad_env_name("git_dir"), None);
     }
 
     #[test]

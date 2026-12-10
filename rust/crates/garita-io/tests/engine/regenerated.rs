@@ -313,6 +313,58 @@ fn changes_outside_paths_are_listed_and_do_not_fail_the_check() {
 }
 
 #[test]
+fn a_same_length_edit_outside_paths_is_listed() {
+    let repo = generated(&regen(
+        "[sh, -c, \"cp input.txt gen/out.txt && printf 'one\\\\ntwX\\\\n' > input.txt\"]",
+        "",
+    ));
+    let report = run(&repo, Trigger::Ci, &["gen"]);
+    let f = one(&report, "regenerated/outside-paths");
+    assert!(f.message.contains("changed `input.txt`"), "{}", f.message);
+}
+
+const OVER_CAP: u64 = garita_core::regenerate::MAX_FILE_BYTES + 1;
+
+/// A sparse file of `OVER_CAP` zero bytes, cheap to write.
+fn sparse(path: &Path) {
+    let file = fs::File::create(path).unwrap();
+    file.set_len(OVER_CAP).unwrap();
+}
+
+fn assert_too_large(report: &Report, path: &str) {
+    assert_eq!(
+        check(report, "gen").status,
+        CheckStatus::NotRun,
+        "{report:#?}"
+    );
+    let f = one(report, "regenerated/too-large");
+    assert_eq!(f.file.as_deref(), Some(path));
+    assert_eq!(f.severity, Severity::Error);
+    assert!(f.message.contains(&OVER_CAP.to_string()), "{}", f.message);
+    assert!(f.repro_argv.is_some(), "{f:#?}");
+    assert!(f.fix_argv.is_none(), "{f:#?}");
+}
+
+#[test]
+fn a_committed_blob_over_the_size_cap_is_not_run_with_a_finding() {
+    let repo = generated(&regen(COPY, ""));
+    sparse(&repo.root().join("big.bin"));
+    repo.commit_all("big");
+    let report = run(&repo, Trigger::Ci, &["gen"]);
+    assert_too_large(&report, "big.bin");
+}
+
+#[test]
+fn a_generated_file_over_the_size_cap_is_not_run_with_a_finding() {
+    let generate = format!(
+        "[sh, -c, \"mkdir -p gen && dd if=/dev/zero of=gen/out.txt bs=1 count=0 seek={OVER_CAP} 2>/dev/null\"]"
+    );
+    let repo = generated(&regen(&generate, ""));
+    let report = run(&repo, Trigger::Ci, &["gen"]);
+    assert_too_large(&report, "gen/out.txt");
+}
+
+#[test]
 fn the_commit_trigger_judges_the_index_not_the_working_tree() {
     let repo = generated(&regen(COPY, "    on: [commit]\n"));
     repo.write("input.txt", "one\ntwo\nthree\n");

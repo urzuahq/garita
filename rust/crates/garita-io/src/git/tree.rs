@@ -87,10 +87,12 @@ fn entry(line: &[u8]) -> Result<TreeEntry, GitError> {
     })
 }
 
-/// Streams each blob in `oids` to `sink` in order, killing git once `deadline` passes.
+/// Streams each blob in `oids` to `sink` in order, killing git once `deadline` passes. A blob
+/// over `max` bytes stops the read before any of it is held.
 pub fn cat_blobs(
     root: &Path,
     oids: &[&str],
+    max: u64,
     deadline: Instant,
     sink: &mut BlobSink<'_>,
 ) -> Result<(), GitError> {
@@ -122,7 +124,7 @@ pub fn cat_blobs(
         }
     });
     let read = match stdout {
-        Some(stdout) => read_batch(BufReader::new(stdout), oids, sink),
+        Some(stdout) => read_batch(BufReader::new(stdout), oids, max, sink),
         None => Err(Batch::Io(io::Error::other("no stdout"))),
     };
     done.store(true, Ordering::Relaxed);
@@ -134,6 +136,7 @@ pub fn cat_blobs(
     }
     match read {
         Err(Batch::Sink(message)) => Err(GitError::Sink(message)),
+        Err(Batch::TooLarge { index, size }) => Err(GitError::TooLarge { index, size }),
         Err(Batch::Io(e)) => Err(GitError::Unexpected {
             args: desc,
             output: e.to_string(),
@@ -180,9 +183,15 @@ fn watch(
 enum Batch {
     Io(io::Error),
     Sink(String),
+    TooLarge { index: usize, size: u64 },
 }
 
-fn read_batch(mut out: impl BufRead, oids: &[&str], sink: &mut BlobSink<'_>) -> Result<(), Batch> {
+fn read_batch(
+    mut out: impl BufRead,
+    oids: &[&str],
+    max: u64,
+    sink: &mut BlobSink<'_>,
+) -> Result<(), Batch> {
     let bad = |what: String| Batch::Io(io::Error::new(io::ErrorKind::InvalidData, what));
     for (i, oid) in oids.iter().enumerate() {
         let mut header = Vec::new();
@@ -190,10 +199,14 @@ fn read_batch(mut out: impl BufRead, oids: &[&str], sink: &mut BlobSink<'_>) -> 
         let header = String::from_utf8_lossy(&header);
         let mut words = header.trim_end().split(' ');
         let size = match (words.next(), words.next(), words.next()) {
-            (Some(got), Some("blob"), Some(size)) if got == *oid => size.parse::<usize>(),
+            (Some(got), Some("blob"), Some(size)) if got == *oid => size.parse::<u64>(),
             _ => return Err(bad(format!("`{oid}` is not a blob: {}", header.trim_end()))),
         }
         .map_err(|e| bad(e.to_string()))?;
+        if size > max {
+            return Err(Batch::TooLarge { index: i, size });
+        }
+        let size = usize::try_from(size).map_err(|e| bad(e.to_string()))?;
         let mut body = vec![0; size];
         out.read_exact(&mut body).map_err(Batch::Io)?;
         let mut newline = [0u8; 1];

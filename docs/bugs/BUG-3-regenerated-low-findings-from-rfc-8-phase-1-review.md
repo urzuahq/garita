@@ -1,8 +1,8 @@
 ---
 Stable-Id: 01M8RDE95WWDAMVQ61XWT85J8P
-Status: Open
+Status: Fixed
 Found-in: post-merge review of #72
-Realized-by:
+Realized-by: code:rust/crates/garita-io/src/engine/regenerate/mod.rs, code:rust/crates/garita-io/src/engine/regenerate/compare.rs, code:rust/crates/garita-core/src/regenerate.rs, test:rust/crates/garita-io/tests/engine/regenerated.rs, test:rust/crates/garita-core/src/config/tests.rs
 ---
 # 3 — regenerated: low findings from RFC-8 phase 1 review
 
@@ -30,3 +30,4 @@ Nothing exercised a blob large enough to matter, and nothing asserted that a dro
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
+> | 2026-12-10 | Fixed: a committed blob or a written file under `paths` over 100 MiB makes the check `not-run` with a `regenerated/too-large` finding, read before any of it is held; a `GIT_*` name in `env` is a configuration error; RFC-8 §3 states the `setsid` escape; the `outside-paths` pass compares length and SHA-256 kept from the extraction instead of reading each blob again | structural |

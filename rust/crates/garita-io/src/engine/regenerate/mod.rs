@@ -12,8 +12,8 @@ use std::time::{Instant, SystemTime};
 
 use garita_core::ObjectId;
 use garita_core::config::{Check, Config};
-use garita_core::regenerate::{Rule, Spec};
-use garita_core::report::{Finding, Severity, Trigger};
+use garita_core::regenerate::{MAX_FILE_BYTES, Rule, Spec};
+use garita_core::report::{Finding, RunError, Severity, Trigger};
 
 use super::builtin::{self, Context, Found, Stop, Timing};
 use super::exec::read_tail;
@@ -45,6 +45,65 @@ struct Blob {
     bytes: Vec<u8>,
 }
 
+/// A committed blob outside `paths`, by length and SHA-256, so the `outside-paths` pass
+/// need not read it from git again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Sum {
+    len: u64,
+    sha256: [u8; 32],
+}
+
+impl Sum {
+    fn of(bytes: &[u8]) -> Self {
+        use sha2::Digest;
+        Self {
+            len: bytes.len() as u64,
+            sha256: sha2::Sha256::digest(bytes).into(),
+        }
+    }
+}
+
+/// What the tree holds as extracted: blobs under `paths` whole, every other blob by its sum.
+struct Extracted {
+    committed: BTreeMap<Vec<u8>, Blob>,
+    sums: BTreeMap<Vec<u8>, Sum>,
+}
+
+/// Why the check stopped: a [`Stop`], or a file over [`MAX_FILE_BYTES`] with its finding.
+enum Halt {
+    Stop(Stop),
+    TooLarge(Box<Finding>, Stop),
+}
+
+impl From<Stop> for Halt {
+    fn from(stop: Stop) -> Self {
+        Halt::Stop(stop)
+    }
+}
+
+impl From<RunError> for Halt {
+    fn from(e: RunError) -> Self {
+        Halt::Stop(Stop::from(e))
+    }
+}
+
+fn too_large(job: &Job<'_>, path: &[u8], size: u64) -> Halt {
+    let message = format!(
+        "is {size} bytes, over the {MAX_FILE_BYTES} bytes a `regenerated` check reads, so it was not compared"
+    );
+    let mut finding = rule_finding(job, Rule::TooLarge, Some(shown(path)), message);
+    finding.repro_argv = Some(garita_core::report::rerun_argv(
+        Some(job.trigger),
+        &[&job.check.name],
+        &[],
+    ));
+    let stop = Stop::environment(format!(
+        "`{}` is {size} bytes, over the {MAX_FILE_BYTES}-byte limit of a `regenerated` check",
+        shown(path)
+    ));
+    Halt::TooLarge(Box::new(finding), stop)
+}
+
 impl Job<'_> {
     fn context(&self) -> Context<'_> {
         Context {
@@ -70,7 +129,14 @@ pub fn run(job: &Job<'_>) -> CheckResult {
             let log = output
                 .clone()
                 .unwrap_or_else(|| ws.base().join("output.log"));
-            let done = regenerate(job, &ws, deadline, &log, &mut found);
+            let done = match regenerate(job, &ws, deadline, &log, &mut found) {
+                Ok(()) => Ok(()),
+                Err(Halt::Stop(stop)) => Err(stop),
+                Err(Halt::TooLarge(finding, stop)) => {
+                    found.findings.push(*finding);
+                    Err(stop)
+                }
+            };
             tail = read_tail(&log);
             done
         });
@@ -105,13 +171,13 @@ fn regenerate(
     deadline: Instant,
     log: &Path,
     found: &mut Found,
-) -> Result<(), Stop> {
+) -> Result<(), Halt> {
     let entries =
         git::ls_tree(job.root, job.tree, deadline).map_err(|e| Stop::git(e, "read the tree"))?;
     if let Some(why) = entries.iter().find_map(|e| refused_path(&e.path)) {
-        return Err(Stop::environment(why));
+        return Err(Stop::environment(why).into());
     }
-    let committed = extract(job, ws, &entries, deadline)?;
+    let extracted = extract(job, ws, &entries, deadline)?;
     kept_as_named(ws, &entries)?;
     for e in entries.iter().filter(|e| e.kind == EntryKind::Gitlink) {
         let message = "a submodule is not written into the extracted tree, so the generator does not see its files".to_string();
@@ -119,7 +185,7 @@ fn regenerate(
             .findings
             .push(file_finding(job, Rule::SubmoduleSkipped, &e.path, message));
     }
-    for path in committed.keys() {
+    for path in extracted.committed.keys() {
         let at = under(&ws.tree(), path)?;
         std::fs::remove_file(&at)
             .map_err(|e| Stop::environment(format!("could not delete `{}`: {e}", shown(path))))?;
@@ -129,13 +195,13 @@ fn regenerate(
     invocation.env = environment(job.spec, ws);
     invocation.clear_env = true;
     let finished = match process::run(&invocation) {
-        Err(e) => return Err(Stop::environment(format!("the generator: {e}"))),
-        Ok(Outcome::CouldNotStart { reason }) => return Err(Stop::environment(reason)),
+        Err(e) => return Err(Stop::environment(format!("the generator: {e}")).into()),
+        Ok(Outcome::CouldNotStart { reason }) => return Err(Stop::environment(reason).into()),
         Ok(Outcome::Ran(finished)) => finished,
     };
     found.exit_code = finished.exit_code;
     if finished.timed_out {
-        return Err(Stop::TimedOut);
+        return Err(Stop::TimedOut.into());
     }
     if let Some(signal) = finished.signal {
         found.findings.push(builtin::crash(
@@ -154,20 +220,20 @@ fn regenerate(
             .push(rule_finding(job, Rule::GeneratorFailed, None, message));
         return Ok(());
     }
-    let compared = compare::compare(job, ws, &entries, &committed, deadline, log)?;
+    let compared = compare::compare(job, ws, &entries, &extracted, deadline, log)?;
     found.examined = Some(compared.examined);
     found.findings.extend(compared.findings);
     Ok(())
 }
 
 /// Writes every blob of the tree under the workspace, as stored, with symlinks last so no
-/// write passes through one; returns the committed blobs under `paths`.
+/// write passes through one.
 fn extract(
     job: &Job<'_>,
     ws: &Workspace,
     entries: &[TreeEntry],
     deadline: Instant,
-) -> Result<BTreeMap<Vec<u8>, Blob>, Stop> {
+) -> Result<Extracted, Halt> {
     let dir = ws.tree();
     let blobs: Vec<&TreeEntry> = entries
         .iter()
@@ -175,6 +241,7 @@ fn extract(
         .collect();
     let oids: Vec<&str> = blobs.iter().map(|e| e.oid.as_str()).collect();
     let mut committed = BTreeMap::new();
+    let mut sums = BTreeMap::new();
     let mut links: Vec<(&[u8], PathBuf, Vec<u8>)> = Vec::new();
     let mut sink = |i: usize, body: &[u8]| -> Result<(), String> {
         let Some(e) = blobs.get(i) else {
@@ -189,6 +256,8 @@ fn extract(
                     bytes: body.to_vec(),
                 },
             );
+        } else {
+            sums.insert(e.path.clone(), Sum::of(body));
         }
         let written = match e.kind {
             EntryKind::File { executable } => write_file(&path, body, executable),
@@ -200,12 +269,17 @@ fn extract(
         };
         written.map_err(|err| refused(&e.path, &err.to_string()))
     };
-    git::cat_blobs(job.root, &oids, deadline, &mut sink)
-        .map_err(|e| Stop::git(e, "extract the tree"))?;
+    match git::cat_blobs(job.root, &oids, MAX_FILE_BYTES, deadline, &mut sink) {
+        Err(git::GitError::TooLarge { index, size }) => {
+            let path = blobs.get(index).map_or(&[][..], |e| e.path.as_slice());
+            return Err(too_large(job, path, size));
+        }
+        read => read.map_err(|e| Stop::git(e, "extract the tree"))?,
+    }
     for (rel, path, target) in links {
         write_link(&path, &target).map_err(|e| Stop::environment(refused(rel, &e.to_string())))?;
     }
-    Ok(committed)
+    Ok(Extracted { committed, sums })
 }
 
 fn refused(path: &[u8], why: &str) -> String {
