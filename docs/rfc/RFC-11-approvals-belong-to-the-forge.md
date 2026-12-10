@@ -563,23 +563,35 @@ configurable the level."
      judges against is the newest one fetched and a run judged under an older tip cannot post
      after a newer one. It writes the `--needs` report in a worktree of the head that is checked
      out, since urzua reads records as files: that step runs with no token in its environment, no
-     system or global git config, so git-lfs never runs on the head's files, and no hooks, and
-     runs nothing from the head. Only then does it mint an installation token from the key, which
-     only the step that runs
-     `garita needs-person --pr <N> --target origin/<target> --post` holds. garita reads the head's
+     system or global git config, so git-lfs never runs on the head's files, no git filter in any
+     config scope or include, and no hooks, and runs nothing from the head. Only then does it mint
+     an installation token from the key, which only the step that runs
+     `garita needs-person --pr <N> --target origin/<target> --post`, again with no system or global
+     git config, holds, and a last step that runs only when the job failed or was cancelled after
+     the token was minted. That step posts `failure` to the pull request's current head with
+     `gh api`, saying the judgment did not complete, so a judgment that stops partway never leaves
+     an earlier `success` in place. garita reads the head's
      paths and policies from git objects in a worktree of its own with nothing checked out, reads
      the head commit and the author from the API, and takes the target from its flag; nothing in
      the triggering payload names a branch it uses. Its triggers are `pull_request_target` (opened, synchronize,
      reopened, edited), whose run takes its workflow file from the target branch and whose ref the
      environment admits only for a pull request into that branch; `push` to the target, which
-     re-judges every open pull request into it; and `workflow_run` of the review relay below.
+     re-judges every open pull request into it; `workflow_run` of the review relay below; and a
+     `schedule` every 30 minutes, which runs at the default branch's ref and re-judges every open
+     pull request into the target as the push does. The schedule covers what no other run does: a
+     relay-started run that never arrives (the relay edited or deleted, a fork's run held for
+     approval) and a job that fails before the token is minted, which can post nothing. More than
+     256 open pull requests into the target is the exception: a matrix holds at most 256 jobs, so
+     the sweep fails without judging any and the statuses stay as last posted.
    - **Reviews.** A relay workflow on `pull_request_review` (submitted, dismissed, edited), with no
      permissions and no secrets, does nothing itself. Its completion starts the poster through
      `workflow_run`, which runs at the default branch's ref, so the environment admits it when the
      target is the default branch. The poster finds the pull request from the run's head commit
      through `GET /repos/{o}/{r}/commits/{sha}/pulls`, since the payload's `pull_requests` is empty
      for a fork. The relay runs from the pull request's merge ref, so a head can delete or edit it;
-     that only stops the re-judgment, and the status stays as last posted until the next push.
+     that only stops the re-judgment by review, and the status stays as last posted until the
+     next push to the head or the target, or the next scheduled re-judge, at most 30 minutes
+     later.
      As §6 requires until this answer is confirmed, a run started by the relay passes
      `--only-failure`: it posts a failure and withholds a success, so a review only re-judges
      toward failure. The repository variable `GARITA_NEEDS_PERSON_OQ5_CONFIRMED`, unset by
@@ -604,7 +616,8 @@ configurable the level."
      emits `diff.decider-required` with no `needs.group` unless it is given `--actors`, and garita
      refuses a decider finding with no group, so a record moving to its success status fails the
      status until a bypass by an actor in `risk.people` clears it. And urzua's deciders are a list
-     of logins in its config, while garita reads a group as a GitHub team. Meeting such a need
+     of logins in its config, while garita reads a group as a GitHub team, and a need with a
+     non-empty `logins` stays unmet (open question 1). Meeting such a need
      needs either urzua emitting `needs.group` as a team slug, or garita meeting a group from a
      list of logins; which is not decided.
    - **What `doctor` still cannot verify:** a key kept outside Actions, that the posting job runs no
