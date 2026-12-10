@@ -1,8 +1,8 @@
 ---
 Stable-Id: 01M8RDE8QDB5NN4REM94PB4F1T
-Status: Open
+Status: Fixed
 Found-in: post-merge review of #68
-Realized-by:
+Realized-by: code:rust/crates/garita-io/src/engine/turbo.rs, test:rust/crates/garita-io/tests/engine/required_noop.rs, test:rust/crates/garita-io/tests/engine/stages.rs
 ---
 # 2 — A turbo task that ran with no log is not counted as a unit
 
@@ -27,3 +27,4 @@ No test pinned that a check where every task is exit 0 with no log passes (RFC-2
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-01 | Filed | structural |
+> | 2026-12-10 | Fixed: a turbo task with no log and exit 0 is counted as a unit; pinned by two tests; the wall-clock budget in the stages test is widened; the crash/timeout rule is stated in the new changeset, the released one being immutable | structural |
