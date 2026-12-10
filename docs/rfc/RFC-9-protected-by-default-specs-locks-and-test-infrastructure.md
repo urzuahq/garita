@@ -8,7 +8,8 @@ Author: beauwilliams
 # 9 — Protected by default: specs, locks and test infrastructure
 
 > **Accepted, 2026-11-29.** The maintainer accepted this record, in answer to "Mark garita's
-> RFCs 6-10 Accepted?": "accept all five now" (decision 388).
+> RFCs 6-10 Accepted?": "accept all five now" (decision 388). Amended 2026-12-10: §4 states
+> garita's own protected list as it now stands.
 
 ## Summary
 
@@ -188,16 +189,34 @@ pub const BUILTIN_PROTECTED: [&str; 4] = [
 
 ### 4. garita's own configuration
 
-In Phase 2, garita's own `.garita/config.yaml` adopts the template's protected patterns that match
-files this repository has, and adds the generated files RFC-8 §5 cannot regenerate from the tree:
+In Phase 2, garita's own `.garita/config.yaml` adopted the template's protected patterns that match
+files this repository has, and added the generated files RFC-8 §5 cannot regenerate from the tree.
+Amended 2026-12-10, this section states the configuration as it now stands. Since Phase 2,
+`protected` became a class that needs a person and `guarded` stopped needing one (decision 1064,
+#107), and #127, #148 and #152 reshaped the list. #152 (decision 2607) moved gate and
+supply-chain configuration that does not run in a release build to `guarded`.
 
-- `CHANGELOG.md`, written only by the release workflow;
-- `rust/crates/garita-core/tests/contract/VERSION`, `SHA256SUMS` and `*.schema.json`, the vendored
-  contract and its record of the upstream commit.
+garita's `risk.protected` holds 21 patterns, in three groups:
+
+- **CI and release machinery:** `.github/workflows/**`, `.github/scripts/**`,
+  `.github/release-paths`, `.github/CODEOWNERS` and `knope.toml`.
+- **Build and supply chain:** `rust/Cargo.toml`, `rust/crates/*/Cargo.toml`, `rust/Cargo.lock`,
+  `rust/rust-toolchain.toml`, `rust/rust-toolchain`, `rust/deny.toml`, `**/build.rs`, `.cargo/**`,
+  `rust/.cargo/**`, `Makefile`, `GNUmakefile` and `makefile`.
+- **Scripts that install or check the contract:** `scripts/install.sh`, `scripts/install-test.sh`,
+  `scripts/contract-check.sh` and `scripts/conform-fixture.sh`.
+
+`docs/rfc/**` and `.urzua/**` are not in that list. They are `guarded`, by `match` rules, as are
+`.garita/**`, `.orch/**`, `.podio/**`, `.gitattributes` and the vendored contract's `VERSION`,
+`SHA256SUMS` and `*.schema.json`. `guarded` is declared with `approvals: 0`, so garita's classes do
+not ask for a person on these paths. The decision logic in `garita-core` and `garita-io` is
+`guarded` the same way.
+
+`CHANGELOG.md` is on neither list: Phase 2 protected it, and #148 took it out. A release pull
+request still needs a person, because it edits `rust/Cargo.toml` and `rust/Cargo.lock`.
 
 The contract's `examples/` are not protected: they are garita's own expected output, and RFC-7's
-`expected` list escalates their removed lines. With `CHANGELOG.md` protected, a release pull request
-is `guarded`, so a person merges it.
+`expected` list escalates their removed lines.
 
 ## Phases
 
