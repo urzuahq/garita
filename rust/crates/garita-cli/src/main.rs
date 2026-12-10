@@ -34,8 +34,12 @@ enum Command {
     Policy(PolicyArgs),
     /// Give one verdict, allow or refuse, for the proposed content of each path
     Judge(JudgeArgs),
-    /// Check the local setup
-    Doctor,
+    /// Check the local setup, and that the forge enforces the reviews the policy asks for
+    Doctor {
+        /// The target branch, such as origin/main; its tip's policy is the one checked
+        #[arg(long)]
+        base: Option<String>,
+    },
     /// Print the commands this tool offers, as JSON
     Describe,
     /// Manage git hooks
@@ -158,11 +162,12 @@ fn main() -> ExitCode {
             guarded(|| judge(args, paired))
         }
         Command::Describe => describe(),
-        Command::Doctor => guarded(|| {
+        Command::Doctor { base } => guarded(|| {
             doctor::doctor(&doctor::Request {
                 dir,
                 version: VERSION.to_string(),
                 path: std::env::var_os("PATH"),
+                base,
             })
             .report
         }),

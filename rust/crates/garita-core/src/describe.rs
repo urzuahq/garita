@@ -48,6 +48,39 @@ pub struct Command {
     /// The agent-cli-kit RFC-7 queries the command answers, under the name RFC-7 §9 reserves.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub queries: Vec<&'static str>,
+    /// The finding ids garita raises itself from the command: its extended contract (RFC-1 §5).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<&'static str>,
+}
+
+/// The ids `garita doctor` raises about the local setup; [`crate::forge::RULES`] adds the
+/// forge's.
+pub const DOCTOR_LOCAL_RULES: [&str; 18] = [
+    "doctor/hook-missing",
+    "doctor/hook-outdated",
+    "doctor/hook-modified",
+    "doctor/hook-calls-garita",
+    "doctor/hook-foreign",
+    "doctor/hook-not-executable",
+    "doctor/garita-not-on-path",
+    "doctor/cwd-missing",
+    "doctor/partition-root-missing",
+    "doctor/unknown-parser",
+    "doctor/tool-not-executable",
+    "doctor/tool-missing",
+    "doctor/contract-version",
+    "doctor/native-describe",
+    "doctor/receipts-not-ignored",
+    "doctor/shallow",
+    "doctor/trigger-without-checks",
+    "doctor/base-unresolved",
+];
+
+fn doctor_rules() -> Vec<&'static str> {
+    DOCTOR_LOCAL_RULES
+        .into_iter()
+        .chain(crate::forge::RULES)
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -249,6 +282,15 @@ fn base() -> Arg {
     )
 }
 
+fn doctor_base() -> Arg {
+    valued(
+        ArgKind::Option,
+        "--base",
+        ArgType::String,
+        "The target branch's ref, such as origin/main; the forge's rules for that branch are checked against the policy at its tip.",
+    )
+}
+
 fn command(name: &'static str, safe: bool, scopes: &[&'static str], args: Vec<Arg>) -> Command {
     let metrics: &[&'static str] = if name == "run" {
         &["duration_ms", "files"]
@@ -264,6 +306,7 @@ fn command(name: &'static str, safe: bool, scopes: &[&'static str], args: Vec<Ar
         args,
         stdin: None,
         queries: Vec::new(),
+        rules: Vec::new(),
     }
 }
 
@@ -301,7 +344,10 @@ pub fn describe(version: &str) -> Describe {
                 queries: vec!["judge"],
                 ..command("judge", true, &[], judge_args())
             },
-            command("doctor", true, &[], Vec::new()),
+            Command {
+                rules: doctor_rules(),
+                ..command("doctor", true, &[], vec![doctor_base()])
+            },
             command("hooks install", false, &[], vec![replace]),
             command("hooks uninstall", false, &[], Vec::new()),
         ],

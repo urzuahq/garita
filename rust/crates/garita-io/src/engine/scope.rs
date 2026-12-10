@@ -295,6 +295,16 @@ pub(crate) fn merge_base(
     )))
 }
 
+/// The first base candidate that names a commit, with that commit.
+pub(crate) fn first_candidate(root: &Path) -> Result<Option<(String, ObjectId)>, GitError> {
+    for candidate in Fallback::Any.candidates() {
+        if let Some(tip) = git::resolve_commit(root, candidate.full)? {
+            return Ok(Some((candidate.name.to_string(), tip)));
+        }
+    }
+    Ok(None)
+}
+
 /// Why no base ref can be found for the `changed` and `affected` scopes at the commit and push
 /// triggers, when none can.
 pub(crate) fn base_unresolved(root: &Path) -> Result<Option<String>, GitError> {
