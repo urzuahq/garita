@@ -28,6 +28,18 @@ make. Until the secrets are set, `prepare-release.yml` prints a notice and does 
 7. Confirm that the `no-changeset` label exists. It is already created; the release pull request is
    given it because it consumes changesets instead of adding one.
 
+## Who the release is attributed to
+
+The ruleset's `require_extra_approval_for_unattributed_changes` treats a commit whose author email no
+GitHub account owns as unattributed. So the release commit is authored as the App's own bot user,
+`<app-slug>[bot]`, with the address `<id>+<app-slug>[bot]@users.noreply.github.com`. Nothing is
+hard-coded: `prepare-release.yml` reads `app-slug` from the token action and looks up the bot's
+numeric id with `gh api /users/<app-slug>%5Bbot%5D`, and fails if either is missing. The release tag
+and release are created through the releases API with `GITHUB_TOKEN`, so they belong to
+`github-actions[bot]` and need no local git identity. `.github/scripts/release-invariants.sh` fails
+any workflow that sets a git identity that is neither that run-time form nor a literal
+`<id>+<name>[bot]@users.noreply.github.com`.
+
 ## How to check it works
 
 The first push to `main` after the secrets are set runs `prepare release`. With no changeset waiting

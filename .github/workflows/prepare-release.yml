@@ -59,10 +59,12 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: rust
+      # No secret reaches this job, so the release App's identity is not known here; the
+      # publish job re-authors the commit as the App's bot before pushing it.
       - name: configure git identity for the release commit
         run: |
-          git config user.name "garita-release-bot"
-          git config user.email "garita-release-bot@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
       # Only knope's `releases::no_release` is tolerated; anything else fails the job.
       - name: commit the release on a local branch
         id: prepare
@@ -143,6 +145,22 @@ jobs:
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
+      - name: author the release commit as the App's bot
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          [ -n "$APP_SLUG" ] || { echo "::error::the token action returned no app-slug"; exit 1; }
+          APP_BOT_ID=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
+          case "$APP_BOT_ID" in
+            ''|*[!0-9]*) echo "::error::could not read the numeric id of ${APP_SLUG}[bot]"; exit 1 ;;
+          esac
+          git -c core.hooksPath=/dev/null \
+            -c user.name="${APP_SLUG}[bot]" \
+            -c user.email="${APP_BOT_ID}+${APP_SLUG}[bot]@users.noreply.github.com" \
+            commit -q --amend --no-edit --reset-author
+          git log -1 --format='release commit authored by %an <%ae>'
       - name: push the release branch
         env:
           TOKEN: ${{ steps.app-token.outputs.token }}
