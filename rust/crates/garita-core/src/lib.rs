@@ -5,6 +5,7 @@ pub mod argv;
 pub mod clean_tree;
 pub mod config;
 pub mod describe;
+pub mod forge;
 pub mod glob;
 pub mod judge;
 #[cfg(test)]

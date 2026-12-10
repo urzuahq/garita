@@ -33,6 +33,7 @@ fn doctor_at(dir: &Path, path: Option<OsString>) -> Report {
         dir: dir.to_path_buf(),
         version: "0.1.0".to_string(),
         path,
+        base: None,
     });
     assert_contract(&v.report);
     assert_relative(&v.report, dir);
@@ -639,4 +640,145 @@ fn doctor_names_a_missing_hook_relative_to_the_repository() {
         finding(&report, "doctor/hook-missing").message,
         ".git/hooks/pre-commit does not exist; run `garita hooks install`"
     );
+}
+
+const GUARDED_POLICY: &str = "risk:\n  classes:\n    - { name: routine, approvals: 0 }\n    - { name: guarded, approvals: 1 }\n  default: routine\n  protected: [\".github/CODEOWNERS\", \"CODEOWNERS\", \"docs/CODEOWNERS\"]\n  match:\n    - { paths: [\"docs/**\"], class: routine }\n    - { paths: [\"src/auth/**\"], class: guarded }\n  people:\n    - { actor_type: OrganizationAdmin }\n";
+
+/// A healthy repository whose committed policy has a class that needs a person.
+fn guarded() -> Repo {
+    let repo = healthy();
+    repo.config(&format!(
+        "schema_version: 1\nchecks:\n  lint:\n    run: lint {{files}}\n    on: [commit, push]\n{GUARDED_POLICY}"
+    ));
+    repo.commit_unhooked("policy");
+    repo
+}
+
+/// A `gh` that answers each `gh api` path from a file, as the recorded GitHub answers in
+/// garita-core's forge fixture say, and 404 for any other path.
+fn fake_gh(repo: &Repo) {
+    let dir = repo.base().join("gh");
+    fs::create_dir_all(&dir).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../garita-core/tests/fixtures/forge/healthy.json");
+    let recorded: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(fixture).unwrap()).unwrap();
+    let key = |path: &str| {
+        path.trim_start_matches('/')
+            .replace(['/', '?', '&', '=', '.'], "_")
+    };
+    for (path, r) in recorded["get"].as_object().unwrap() {
+        let answer = format!(
+            "HTTP/2.0 {} X\nContent-Type: application/json\n\n{}",
+            r["status"], r["body"]
+        );
+        fs::write(dir.join(key(path)), answer).unwrap();
+    }
+    for (path, r) in recorded["raw"].as_object().unwrap() {
+        let answer = format!(
+            "HTTP/2.0 {} X\n\n{}",
+            r["status"],
+            r["body"].as_str().unwrap()
+        );
+        fs::write(dir.join(key(path)), answer).unwrap();
+    }
+    repo.tool(
+        "gh",
+        &format!(
+            "for last; do :; done\nf=\"{}/$(printf %s \"$last\" | tr '/?&=.' '_____')\"\nif [ -f \"$f\" ]; then cat \"$f\"; else printf 'HTTP/2.0 404 Not Found\\n\\n{{}}'; exit 1; fi",
+            dir.display()
+        ),
+    );
+}
+
+#[test]
+fn a_policy_needing_a_person_with_no_github_remote_is_rulesets_unreadable_and_the_rest_reports() {
+    let repo = guarded();
+    fs::remove_file(hook(&repo, "pre-push")).unwrap();
+    let report = doctor(&repo);
+    let f = finding(&report, "doctor/rulesets-unreadable");
+    assert_eq!(f.severity, Severity::Error);
+    assert!(f.message.contains("GitHub repository"), "{}", f.message);
+    assert!(has(&report, "doctor/hook-missing"));
+    assert_eq!(report.status, RunStatus::Fail);
+}
+
+#[test]
+fn doctor_reads_the_forge_through_gh_and_passes_when_it_enforces_the_policy() {
+    let repo = guarded();
+    repo.git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/acme/widgets.git",
+    ]);
+    repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    fake_gh(&repo);
+    let report = doctor(&repo);
+    let forge: Vec<&str> = run_rules(&report)
+        .into_iter()
+        .filter(|r| garita_core::forge::RULES.contains(r))
+        .collect();
+    assert!(forge.is_empty(), "{report:#?}");
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+
+    fs::write(
+        repo.base()
+            .join("gh/repos_acme_widgets_actions_permissions_workflow"),
+        "HTTP/2.0 200 OK\n\n{\"can_approve_pull_request_reviews\": true}",
+    )
+    .unwrap();
+    let report = doctor(&repo);
+    assert_eq!(
+        finding(&report, "doctor/actions-can-approve").severity,
+        Severity::Error
+    );
+}
+
+#[test]
+fn a_base_on_another_branch_is_base_not_default() {
+    let repo = guarded();
+    repo.git(&["remote", "add", "origin", "git@github.com:acme/widgets.git"]);
+    repo.git(&["update-ref", "refs/remotes/origin/release", "HEAD"]);
+    fake_gh(&repo);
+    let v = doctor::doctor(&Request {
+        dir: repo.root(),
+        version: "0.1.0".to_string(),
+        path: Some(path_of(&repo)),
+        base: Some("origin/release".to_string()),
+    });
+    assert_contract(&v.report);
+    let f = finding(&v.report, "doctor/base-not-default");
+    assert_eq!(f.severity, Severity::Warning);
+    assert!(f.message.contains("`release`"));
+    assert!(has(&v.report, "doctor/rulesets-unreadable"));
+}
+
+#[test]
+fn a_policy_where_no_class_needs_a_person_never_asks_the_forge() {
+    let repo = healthy();
+    repo.config("schema_version: 1\nchecks:\n  lint:\n    run: lint {files}\n    on: [commit, push]\nrisk:\n  classes: [{ name: only, approvals: 0 }]\n");
+    repo.commit_unhooked("policy");
+    let report = doctor(&repo);
+    assert!(!has(&report, "doctor/rulesets-unreadable"), "{report:#?}");
+}
+
+#[test]
+fn garita_describe_lists_every_doctor_finding_id_as_extended_contract() {
+    let described = garita_core::describe::describe("0.0.0");
+    let listed = &described.command("doctor").unwrap().rules;
+    for source in [
+        include_str!("../../src/doctor.rs"),
+        include_str!("../../../garita-core/src/forge.rs"),
+    ] {
+        for (at, _) in source.match_indices("\"doctor/") {
+            let id = &source[at + 1..];
+            let id = &id[..id.find('"').unwrap()];
+            assert!(
+                listed.contains(&id),
+                "{id} is not in describe's doctor rules"
+            );
+        }
+    }
+    assert_eq!(listed.len(), 36);
 }
