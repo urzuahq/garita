@@ -72,11 +72,14 @@ fn required_at_ci(head: &Config, judged: &Judged) -> Vec<RequiredCheck> {
             .map(|c| c.name.as_str())
             .collect(),
     };
+    let requires = judged.risk.as_ref().and_then(|r| r.requires);
+    let found = |name: &str| checks.find(name).map(|o| o.check);
     names
         .into_iter()
+        .filter(|name| found(name).is_none_or(|c| checks::counts(c, requires)))
         .map(|name| RequiredCheck {
             check: name.to_string(),
-            system: 0,
+            system: found(name).map_or(0, garita_core::config::Check::system),
             status: None,
             met_by: None,
         })

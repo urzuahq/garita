@@ -13,6 +13,7 @@ use crate::argv::{Arg, Command, Placeholder};
 use crate::regenerate::{self, Spec};
 use crate::report::{CheckKind, ScopeKind, Severity, Trigger};
 use crate::risk::{Escalation, MatchRule, RiskClass, RiskPolicy, Session};
+use crate::system1;
 use crate::weakening::{self, Pattern, Rule, Settings};
 
 const TOP_KEYS: &[&str] = &[
@@ -82,6 +83,9 @@ const CHECK_KEYS: &[&str] = &[
     "paths",
     "env",
     "session",
+    "system",
+    "threshold",
+    "observe",
 ];
 const REGENERATED_KEYS: &[&str] = &["generate", "paths", "env"];
 const NOT_REGENERATED: &str = "only a `regenerated` check runs a generator";
@@ -365,6 +369,9 @@ impl Walker {
             config.checks = self.checks(v);
         }
         self.staged(&f, stages.as_ref(), &config.checks);
+        if let Some(risk) = &config.risk {
+            self.requirable(risk, &config.checks);
+        }
         config.stages = stages.flatten().unwrap_or_default();
         Some(config)
     }
@@ -628,10 +635,10 @@ impl Walker {
 
     fn system(&mut self, value: &Value, path: &str) -> Option<u8> {
         match value.as_u64() {
-            Some(0) => Some(0),
+            Some(n @ (0 | 1)) => u8::try_from(n).ok(),
             Some(n) if n <= HIGHEST_SYSTEM => {
                 let message = format!(
-                    "a class may require system {n} only once a check of that system can be declared, and none can yet; remove `requires` or set it to 0"
+                    "a class may require system {n} only once a check of that system can be declared, and none can yet; remove `requires` or set it to 0 or 1"
                 );
                 self.invalid(path, message);
                 None
@@ -639,6 +646,28 @@ impl Walker {
             _ => {
                 self.wrong_type(path, "a system: 0, 1 or 2");
                 None
+            }
+        }
+    }
+
+    /// RFC-3 §5: a class that requires System 1 needs an enforced System 1 check at `ci` or
+    /// `merge`, since a local hook can be skipped.
+    fn requirable(&mut self, risk: &RiskPolicy, checks: &[Check]) {
+        let enforced = checks.iter().any(|c| {
+            c.system() == 1
+                && c.enforces()
+                && !c.advisory
+                && c.on
+                    .iter()
+                    .any(|t| matches!(t, Trigger::Ci | Trigger::Merge))
+        });
+        if enforced {
+            return;
+        }
+        for (i, class) in risk.classes.iter().enumerate() {
+            if class.requires >= 1 {
+                let message = "a class may require system 1 only when a System 1 check with `observe: false`, not advisory, runs at `ci` or `merge`";
+                self.invalid(&format!("risk.classes[{i}].requires"), message);
             }
         }
     }
@@ -1048,6 +1077,7 @@ impl Walker {
             .get("min_severity")
             .and_then(|v| self.choice(v, &join(&path, "min_severity"), MIN_SEVERITY))
             .unwrap_or(Severity::Info);
+        let system1 = self.system1(&f, &path, form.as_ref());
         let session = self.session(
             f.get("session").copied(),
             &join(&path, "session"),
@@ -1072,8 +1102,73 @@ impl Walker {
             advisory,
             min_severity,
             session,
+            system1: system1?,
         })
         .inspect(|check| self.check_invocation(check, &path))
+    }
+
+    /// `system`, `threshold` and `observe`: `Some(None)` for a System 0 check, `None` when they
+    /// are invalid.
+    fn system1(
+        &mut self,
+        f: &Fields<'_>,
+        path: &str,
+        form: Option<&CheckForm>,
+    ) -> Option<Option<system1::Settings>> {
+        let system = match f.get("system") {
+            None => 0,
+            Some(v) => match v.as_u64() {
+                Some(n @ (0 | 1)) => n,
+                Some(2) => {
+                    let message = "no System 2 check can be declared yet; use 0 or 1";
+                    self.invalid(&join(path, "system"), message);
+                    return None;
+                }
+                _ => {
+                    self.wrong_type(&join(path, "system"), "a system: 0 or 1");
+                    return None;
+                }
+            },
+        };
+        if system == 0 {
+            let note = "only a System 1 check has a threshold and an observe mode";
+            self.forbid(f, path, &["threshold", "observe"], note);
+            return Some(None);
+        }
+        if form.is_some_and(|form| !matches!(form, CheckForm::Run { .. })) {
+            let message = "a System 1 check runs a command with `run`";
+            self.invalid(&join(path, "system"), message);
+        }
+        let note = "garita reads a System 1 check's score itself, from one run of its command";
+        self.forbid(
+            f,
+            path,
+            &["parser", "via", "partition", "min_severity"],
+            note,
+        );
+        let threshold_path = join(path, "threshold");
+        let threshold = match f.get("threshold") {
+            Some(v) => {
+                let t = v.as_f64().filter(|t| (0.0..=1.0).contains(t));
+                if t.is_none() {
+                    self.wrong_type(&threshold_path, "a number from 0 to 1");
+                }
+                t
+            }
+            None => {
+                let hint = "a System 1 check declares the score that holds a change, such as 0.8";
+                self.missing(&threshold_path, hint);
+                None
+            }
+        };
+        let observe = match f.get("observe") {
+            Some(v) => self.boolean(v, &join(path, "observe")),
+            None => Some(true),
+        };
+        Some(Some(system1::Settings {
+            threshold: threshold?,
+            observe: observe?,
+        }))
     }
 
     /// RFC-13 §2: `true`, `false` or `{ timeout }`; omitted, only urzua runs in session.
@@ -1160,6 +1255,11 @@ impl Walker {
         if check.cwd.is_some() && check.partition.is_some() {
             let message = "a check runs in one `cwd` or once per `partition` root, not both";
             self.invalid(&join(path, "cwd"), message);
+        }
+        if check.system1.is_some() && command.has_placeholder() {
+            let message = "a System 1 check is one run of its scorer and gives one score; remove `{files}` and `{affected}` from `run`";
+            self.invalid(&join(path, "run"), message);
+            return;
         }
         if command.placeholders().contains(&Placeholder::Affected) && check.via.is_none() {
             let message = "`{affected}` is filled by a task runner; add `via: turbo`";

@@ -57,6 +57,7 @@ fn definitions() -> Vec<Option<Check>> {
                             advisory: false,
                             min_severity,
                             session: session.map(Duration::from_secs),
+                            system1: None,
                         }));
                     }
                 }

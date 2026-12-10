@@ -506,6 +506,7 @@ fn check_with(budget: Option<u64>, on: Vec<Trigger>, on_exceed: Option<OnExceed>
         advisory: false,
         min_severity: Severity::Info,
         session: None,
+        system1: None,
     }
 }
 
@@ -881,25 +882,146 @@ fn a_class_session_is_refuse_or_ask_and_refuse_when_omitted() {
     }
 }
 
+const SCORER: &str = "  scorer:\n    run: score\n    system: 1\n    threshold: 0.8\n";
+
+fn with_scorer(risk: &str, scorer: &str) -> String {
+    format!("schema_version: 1\nrisk:\n{risk}checks:\n{scorer}")
+}
+
 #[test]
-fn requires_above_zero_is_an_error_until_a_system_can_be_declared() {
+fn requires_two_is_an_error_until_a_system_2_check_can_be_declared() {
     let risk = ok(&with_risk("  classes: [{ name: a, requires: 0 }]\n")).risk;
     assert_eq!(risk.unwrap().classes[0].requires, 0);
-    for n in [1, 2] {
-        let e = errs(&with_risk(&format!(
-            "  classes: [{{ name: a, requires: {n} }}]\n"
-        )));
-        assert_eq!(e.len(), 1, "{e:?}");
-        assert_eq!(e[0].path(), "risk.classes[0].requires");
-        let message = e[0].to_string();
-        assert!(message.contains("none can yet"), "{message}");
-        assert!(message.contains("set it to 0"), "{message}");
-    }
+    let e = errs(&with_risk("  classes: [{ name: a, requires: 2 }]\n"));
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].path(), "risk.classes[0].requires");
+    let message = e[0].to_string();
+    assert!(message.contains("none can yet"), "{message}");
+    assert!(message.contains("set it to 0 or 1"), "{message}");
     for bad in ["3", "-1", "one"] {
         let e = errs(&with_risk(&format!(
             "  classes: [{{ name: a, requires: {bad} }}]\n"
         )));
         assert!(e[0].to_string().contains("a system: 0, 1 or 2"), "{e:?}");
+    }
+}
+
+#[test]
+fn requires_one_needs_an_enforced_system_1_check_at_ci_or_merge() {
+    let class = "  classes: [{ name: a }, { name: b, requires: 1 }]\n";
+    let refused = [
+        String::new(),
+        SCORER.to_string(),
+        format!("{SCORER}    observe: false\n    on: [commit, push]\n"),
+        format!("{SCORER}    observe: false\n    advisory: true\n"),
+    ];
+    for checks in &refused {
+        let e = errs(&with_scorer(
+            class,
+            if checks.is_empty() { "  {}\n" } else { checks },
+        ));
+        let at: Vec<&str> = e.iter().map(ConfigError::path).collect();
+        assert_eq!(at, ["risk.classes[1].requires"], "{checks}");
+        assert!(e[0].to_string().contains("observe: false"), "{e:?}");
+    }
+    for on in ["[ci]", "[merge]", "[push, ci]"] {
+        let c = ok(&with_scorer(
+            class,
+            &format!("{SCORER}    observe: false\n    on: {on}\n"),
+        ));
+        assert_eq!(c.risk.unwrap().classes[1].requires, 1);
+    }
+}
+
+#[test]
+fn a_system_1_check_declares_its_threshold_and_observes_by_default() {
+    let c = ok(&format!("schema_version: 1\nchecks:\n{SCORER}"));
+    let check = c.check("scorer").unwrap();
+    assert_eq!(check.system(), 1);
+    assert!(!check.enforces());
+    let settings = check.system1.unwrap();
+    assert_eq!((settings.threshold, settings.observe), (0.8, true));
+    assert!(matches!(&check.form, CheckForm::Run { parser, .. } if parser == "exit-code"));
+    let c = ok(&format!(
+        "schema_version: 1\nchecks:\n{SCORER}    observe: false\n"
+    ));
+    let check = c.check("scorer").unwrap();
+    assert!(check.enforces());
+    for edge in ["0", "1", "0.0", "1.0"] {
+        let yaml = format!(
+            "schema_version: 1\nchecks:\n  s:\n    run: x\n    system: 1\n    threshold: {edge}\n"
+        );
+        assert!(ok(&yaml).checks[0].system1.is_some(), "{edge}");
+    }
+    let plain = ok(&with_check("    run: x\n    system: 0\n"));
+    assert_eq!(
+        (plain.checks[0].system(), plain.checks[0].system1),
+        (0, None)
+    );
+    assert!(plain.checks[0].enforces());
+}
+
+#[test]
+fn a_system_1_threshold_is_a_number_from_0_to_1() {
+    for bad in ["1.01", "-0.1", "2", "high", ".nan", "[0.5]"] {
+        let e = errs(&with_check(&format!(
+            "    run: x\n    system: 1\n    threshold: {bad}\n"
+        )));
+        assert_eq!(e.len(), 1, "{bad}: {e:?}");
+        assert_eq!(e[0].path(), "checks.c.threshold", "{bad}");
+        assert!(e[0].to_string().contains("a number from 0 to 1"), "{e:?}");
+    }
+    let e = errs(&with_check("    run: x\n    system: 1\n"));
+    assert_eq!(e[0].path(), "checks.c.threshold");
+    assert!(matches!(e[0], ConfigError::Missing { .. }), "{e:?}");
+    let e = errs(&with_check(
+        "    run: x\n    system: 1\n    threshold: 0.5\n    observe: maybe\n",
+    ));
+    assert_eq!(e[0].path(), "checks.c.observe");
+}
+
+#[test]
+fn system_1_keys_belong_to_a_system_1_run_check() {
+    let cases = [
+        ("    run: x\n    threshold: 0.5\n", "checks.c.threshold"),
+        ("    run: x\n    observe: true\n", "checks.c.observe"),
+        ("    run: x\n    system: 2\n", "checks.c.system"),
+        ("    run: x\n    system: one\n", "checks.c.system"),
+        (
+            "    native: t\n    system: 1\n    threshold: 0.5\n",
+            "checks.c.system",
+        ),
+        (
+            "    run: x\n    parser: oxlint\n    system: 1\n    threshold: 0.5\n",
+            "checks.c.parser",
+        ),
+        (
+            "    run: x\n    via: turbo\n    system: 1\n    threshold: 0.5\n",
+            "checks.c.via",
+        ),
+        (
+            "    run: x\n    system: 0\n    observe: false\n",
+            "checks.c.observe",
+        ),
+        (
+            "    run: x\n    system: 1\n    threshold: 0.5\n    partition: { by: dir, roots: ['p/*'] }\n",
+            "checks.c.partition",
+        ),
+        (
+            "    run: x\n    system: 1\n    threshold: 0.5\n    min_severity: error\n",
+            "checks.c.min_severity",
+        ),
+        (
+            "    run: x {files}\n    system: 1\n    threshold: 0.5\n",
+            "checks.c.run",
+        ),
+    ];
+    for (body, path) in cases {
+        let at: Vec<String> = errs(&with_check(body))
+            .iter()
+            .map(|e| e.path().to_string())
+            .collect();
+        assert!(at.iter().any(|p| p == path), "{body}: {at:?}");
     }
 }
 

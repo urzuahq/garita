@@ -232,9 +232,21 @@ pub struct Check {
     pub min_severity: Severity,
     /// The check's timeout when it runs in session (RFC-13 §2); `None` when it is not marked.
     pub session: Option<Duration>,
+    /// A System 1 check's threshold and mode; `None` for a System 0 check.
+    pub system1: Option<crate::system1::Settings>,
 }
 
 impl Check {
+    /// The system the check belongs to (RFC-3 §2).
+    pub fn system(&self) -> u8 {
+        u8::from(self.system1.is_some())
+    }
+
+    /// Whether the check can block for its system: a System 1 check in observe mode never does.
+    pub fn enforces(&self) -> bool {
+        self.system1.is_none_or(|s| !s.observe)
+    }
+
     /// The trigger a check demotes to from `from`: the next later one in its own `on` list.
     pub fn next_trigger(&self, from: Trigger) -> Option<Trigger> {
         self.on.iter().copied().find(|t| *t > from)

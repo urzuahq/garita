@@ -532,19 +532,39 @@ impl Risk {
     /// Sets `required` and fills `reached` and `met` from it. Both are null when `required` is
     /// empty, so nothing required never meets a class. Otherwise a required check that did not
     /// pass or warn, and has no `met_by`, makes `met` false, and both stay null while one has no
-    /// status.
+    /// status. `met` is also false when `reached` is below the class's `requires`.
     pub fn with_required(mut self, required: Vec<RequiredCheck>) -> Self {
         let failed = required.iter().any(|r| r.status.is_some() && !r.meets());
         let unknown = required.iter().any(|r| r.status.is_none());
         (self.reached, self.met) = match (failed, unknown) {
             _ if required.is_empty() => (None, None),
-            (true, _) => (None, Some(false)),
+            (true, _) => (reached(&required), Some(false)),
             (false, true) => (None, None),
-            (false, false) => (Some(0), Some(true)),
+            (false, false) => {
+                let reached = reached(&required);
+                (
+                    reached,
+                    Some(self.requires.is_none_or(|r| reached >= Some(r))),
+                )
+            }
         };
         self.required = required;
         self
     }
+}
+
+/// The highest system for which every required check of it and of each system below meets its
+/// class, counting up from 0.
+fn reached(required: &[RequiredCheck]) -> Option<u8> {
+    let highest = required.iter().map(|r| r.system).max()?;
+    (0..=highest)
+        .take_while(|s| {
+            required
+                .iter()
+                .filter(|r| r.system == *s)
+                .all(RequiredCheck::meets)
+        })
+        .last()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
