@@ -743,7 +743,11 @@ fn environment_gap(
         ));
     };
     let name = only["name"].as_str().unwrap_or_default();
-    let kind = only["type"].as_str().unwrap_or("branch");
+    let Some(kind) = only["type"].as_str() else {
+        return Some(format!(
+            "admits `{name}` with no type, so whether it names a branch or a tag cannot be read"
+        ));
+    };
     let glob = name.contains(['*', '?', '[', ']']);
     if kind != "branch" || name != target || glob {
         return Some(format!(

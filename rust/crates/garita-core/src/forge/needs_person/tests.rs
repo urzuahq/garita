@@ -260,6 +260,32 @@ fn reviews_that_page_past_the_limit_leave_the_group_unmet() {
 }
 
 #[test]
+fn a_member_and_an_approval_on_a_second_page_are_counted() {
+    let mut forge = recorded();
+    let others: Vec<Value> = (0..100)
+        .map(|i| json!({ "id": 5000 + i, "login": "other", "type": "User" }))
+        .collect();
+    forge.set(MEMBERS, 200, Value::Array(others));
+    forge.set(
+        &MEMBERS.replace("&page=1", "&page=2"),
+        200,
+        json!([{ "id": 201, "login": "decider", "type": "User" }]),
+    );
+    let comments: Vec<Value> = (0..100)
+        .map(|i| review(3000 + i, "commenter", "User", "COMMENTED", &head()))
+        .collect();
+    forge.reviews(Value::Array(comments));
+    forge.set(
+        &REVIEWS.replace("&page=1", "&page=2"),
+        200,
+        json!([approved(201, "decider")]),
+    );
+    let j = forge.judged(&deciders());
+    assert!(j.success, "{j:#?}");
+    assert_eq!(rules(&j), ["needs-person/group-met"]);
+}
+
+#[test]
 fn a_head_branch_in_a_fork_has_no_readable_pusher() {
     let mut forge = recorded();
     forge.reviews(json!([approved(201, "decider")]));

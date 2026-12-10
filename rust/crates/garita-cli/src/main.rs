@@ -120,6 +120,9 @@ struct NeedsPersonArgs {
     /// Post the status to the head commit; without it nothing is posted
     #[arg(long)]
     post: bool,
+    /// Post only a failure; a success is judged and reported, and not posted
+    #[arg(long, requires = "post")]
+    only_failure: bool,
     /// A report, written by the poster's own job, whose findings carry "needs group X"
     #[arg(long)]
     needs: Option<PathBuf>,
@@ -185,6 +188,7 @@ fn main() -> ExitCode {
                 pr: args.pr,
                 target: args.target,
                 post: args.post,
+                only_failure: args.only_failure,
                 needs: args.needs,
                 path: std::env::var_os("PATH"),
             })

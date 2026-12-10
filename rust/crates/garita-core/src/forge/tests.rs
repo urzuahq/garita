@@ -977,4 +977,13 @@ fn an_environment_that_admits_more_than_the_target_is_status_unpinned() {
         json!({ "total_count": 1, "branch_policies": [{ "name": "main", "type": "tag" }] }),
     );
     assert!(unpinned(&run(&forge))[0].contains("tag pattern"));
+    forge.set(
+        ENVIRONMENT_POLICIES,
+        200,
+        json!({ "total_count": 1, "branch_policies": [{ "name": "main" }] }),
+    );
+    let found = run(&forge);
+    let warned = unpinned(&found);
+    assert_eq!(warned.len(), 1, "{warned:#?}");
+    assert!(warned[0].contains("no type"), "{}", warned[0]);
 }

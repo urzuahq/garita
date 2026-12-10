@@ -12,7 +12,7 @@ use garita_core::forge::Forge;
 use garita_core::forge::github::{PullRequest, Reader};
 use garita_core::forge::needs_person::{self, Need};
 use garita_core::judge::DECIDER_RULE;
-use garita_core::report::{Examined, RunError, Severity};
+use garita_core::report::{Examined, Report, RunContext, RunError, Severity};
 use garita_core::risk::{RiskPolicy, Touched};
 use serde_json::Value;
 
@@ -26,6 +26,10 @@ use crate::verdict::{self, Verdict, finding};
 
 const NEEDS_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
+/// The fields of a finding's `needs` garita understands; any other, such as a count, may ask
+/// for more than one approval from a member meets (RFC-11 open question 1).
+const NEED_FIELDS: [&str; 3] = ["group", "logins", "resolved_at"];
+
 /// What `garita needs-person` judges.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
@@ -35,6 +39,8 @@ pub struct Request {
     /// configuration.
     pub target: String,
     pub post: bool,
+    /// With `post`, post only a failure: a run that may not turn the status to passing.
+    pub only_failure: bool,
     /// A report whose findings carry "needs group X", written by the poster's own job.
     pub needs: Option<PathBuf>,
     /// The `PATH` `gh` is looked up in.
@@ -150,29 +156,45 @@ fn judge_located(request: &Request, at: &Located, forge: &dyn Forge) -> Verdict 
     }
     let judged = needs_person::judge(forge, &at.owner, &at.repo, &pr, &needs);
     findings.extend(judged.findings.iter().cloned());
-    let mut posted = 0;
-    if request.post {
-        match reader.post_status(&pr.head_sha, &judged.fields()) {
-            Ok(()) => posted = 1,
-            Err(why) => findings.push(finding(
-                Severity::Error,
-                "needs-person/post-failed",
-                format!(
-                    "`{}` was not posted to {}: {why}",
-                    judged.state(),
-                    pr.head_sha
-                ),
-            )),
+    let counted = |posted| {
+        Examined::from([
+            (
+                "needs".to_string(),
+                u64::try_from(needs.len()).unwrap_or(u64::MAX),
+            ),
+            ("posted".to_string(), posted),
+        ])
+    };
+    if !request.post {
+        return verdict::verdict(findings, counted(0), None);
+    }
+    if request.only_failure && judged.success {
+        findings.push(finding(
+            Severity::Info,
+            "needs-person/success-withheld",
+            format!(
+                "`success` was judged and not posted to {}: this run may only post a failure, so the status stays as last posted",
+                pr.head_sha
+            ),
+        ));
+        return verdict::verdict(findings, counted(0), None);
+    }
+    match reader.post_status(&pr.head_sha, &judged.fields()) {
+        Ok(()) => verdict::verdict(findings, counted(1), None),
+        // A failed post leaves whatever status the head had, so the run must not look judged.
+        Err(why) => {
+            let error = RunError::environment(format!(
+                "`{}` was judged and not posted to the head {} of pull request #{}, which keeps the status it had: {why}",
+                judged.state(),
+                pr.head_sha,
+                pr.number
+            ));
+            let mut report =
+                Report::from_run(RunContext::default(), Vec::new(), findings, Some(error));
+            report.examined = counted(0);
+            Verdict { report }
         }
     }
-    let examined = Examined::from([
-        (
-            "needs".to_string(),
-            u64::try_from(needs.len()).unwrap_or(u64::MAX),
-        ),
-        ("posted".to_string(), posted),
-    ]);
-    verdict::verdict(findings, examined, None)
 }
 
 /// The needs the change's git history gives: everything but the content-based ones.
@@ -382,9 +404,23 @@ fn content_needs(file: &Path, head: &str) -> Result<Vec<Need>, String> {
         let place = f["file"]
             .as_str()
             .map_or_else(String::new, |p| format!(" in `{p}`"));
-        out.push(Need::Group {
-            group: group.to_string(),
-            from: format!("`{rule}`{place}"),
+        let from = format!("`{rule}`{place}");
+        let group = group.to_string();
+        let unknown: Vec<String> = needs
+            .as_object()
+            .into_iter()
+            .flat_map(|o| o.keys())
+            .filter(|k| !NEED_FIELDS.contains(&k.as_str()))
+            .cloned()
+            .collect();
+        out.push(if unknown.is_empty() {
+            Need::Group { group, from }
+        } else {
+            Need::GroupUnsupported {
+                group,
+                from,
+                fields: unknown,
+            }
         });
     }
     Ok(out)

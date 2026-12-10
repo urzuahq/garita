@@ -539,13 +539,16 @@ configurable the level."
      and organization `members: read`, and nothing on `administration`, write on `members` or the
      custom properties, so `doctor/rules-editable-by-app` passes it. The ruleset requiring
      `garita/needs-person` pins it to this App's id (`integration_id`). One App and one poster per
-     target branch.
+     target branch. Until this answer is confirmed, `doctor` checks only that the pin names an App
+     other than GitHub Actions: it does not know this App's id, so a status pinned to any other
+     App passes that check.
    - **Where its key lives.** Only as a secret of an environment named `garita-needs-person`, the
      name `doctor` reads. No repository or organization secret holds it.
    - **The branch policy on that environment.** Custom branch policies with
      `protected_branches: false`, and exactly one policy, of type `branch`, naming the target
      branch with no glob. `doctor` reads the environment and reports a missing one, or any other
-     policy, as `doctor/status-unpinned`.
+     policy, as `doctor/status-unpinned`; a policy with no `type` is reported too, never read as a
+     branch.
    - **The poster.** A workflow on the target branch with one job in that environment. It checks
      out the target branch without persisting credentials, fetches the pull request's head as
      objects only (`refs/pull/<N>/head`), builds garita from the target checkout, mints an
@@ -576,7 +579,8 @@ configurable the level."
      cannot be read, names a commit other than the head, or holds urzua's decider finding with no
      group fails the status. When the target tip's policy declares a native check, the only kind
      whose findings carry a group (urzua emits "needs group X", §1), leaving the report out fails
-     the status too, since its needs went unjudged.
+     the status too, since its needs went unjudged. A need with a field garita does not understand,
+     such as a count, stays unmet while open question 1 is open.
      Otherwise the status covers only the needs with no static path.
    - **What `doctor` still cannot verify:** a key kept outside Actions, that the posting job runs no
      code from the head, and that no other place holds the key. It keeps reporting those as

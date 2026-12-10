@@ -20,7 +20,7 @@ pub const RULES: [&str; 10] = [
     "needs-person/group-met",
     "needs-person/forge-reviews",
     "needs-person/base-differs",
-    "needs-person/post-failed",
+    "needs-person/success-withheld",
 ];
 
 /// GitHub's limit on a commit status's description.
@@ -47,6 +47,12 @@ pub enum Need {
     Group {
         group: String,
         from: String,
+    },
+    /// "needs group X" with fields garita does not understand, such as a count.
+    GroupUnsupported {
+        group: String,
+        from: String,
+        fields: Vec<String>,
     },
 }
 
@@ -84,6 +90,21 @@ impl Need {
             Need::Group { group, from } => (
                 "needs-person/group-unmet",
                 format!("{from} needs group `{group}`"),
+            ),
+            Need::GroupUnsupported {
+                group,
+                from,
+                fields,
+            } => (
+                "needs-person/group-unmet",
+                format!(
+                    "{from} needs group `{group}` with {}, which garita does not understand while RFC-11 open question 1 is open, so approvals do not meet it",
+                    fields
+                        .iter()
+                        .map(|f| format!("`{f}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
             ),
         }
     }

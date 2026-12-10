@@ -314,6 +314,10 @@ fn needs_person_args() -> Vec<Arg> {
             "--post",
             "Post the garita/needs-person status to the head commit through gh; without it the status is judged and reported, and nothing is posted.",
         ),
+        flag(
+            "--only-failure",
+            "With --post, post the status only when it is failure: a success is judged and reported and nothing is posted, so a run that may not turn the status to passing, such as one started by a review while RFC-11 open question 5 is open, only re-judges toward failure.",
+        ),
         option(
             "--needs",
             ArgType::Path,

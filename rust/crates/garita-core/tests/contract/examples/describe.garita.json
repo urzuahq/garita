@@ -276,6 +276,13 @@
           "required": false
         },
         {
+          "kind": "flag",
+          "means": "With --post, post the status only when it is failure: a success is judged and reported and nothing is posted, so a run that may not turn the status to passing, such as one started by a review while RFC-11 open question 5 is open, only re-judges toward failure.",
+          "name": "--only-failure",
+          "repeatable": false,
+          "required": false
+        },
+        {
           "kind": "option",
           "means": "A garita or agent-cli-kit report whose findings carry needs.group, the content-based needs the status covers. It is only as trustworthy as the step that wrote it: write it in the poster's own job with tools the target branch installs. A report that did not run, cannot be read or names a commit other than the head keeps the status failing, and so does leaving it out when the target tip's policy declares a native check.",
           "name": "--needs",
@@ -297,7 +304,7 @@
         "needs-person/group-met",
         "needs-person/forge-reviews",
         "needs-person/base-differs",
-        "needs-person/post-failed"
+        "needs-person/success-withheld"
       ],
       "safe": false,
       "scopes": [],

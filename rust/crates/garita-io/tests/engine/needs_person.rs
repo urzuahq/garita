@@ -40,6 +40,7 @@ struct Recorded {
     get: BTreeMap<String, (u16, Value)>,
     asked: RefCell<Vec<String>>,
     posted: RefCell<Vec<Post>>,
+    post_answer: u16,
 }
 
 impl Forge for Recorded {
@@ -63,9 +64,11 @@ impl Forge for Recorded {
             .iter()
             .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
             .collect();
-        self.posted.borrow_mut().push((path.to_string(), fields));
+        if self.post_answer == 201 {
+            self.posted.borrow_mut().push((path.to_string(), fields));
+        }
         Reply::Answered {
-            status: 201,
+            status: self.post_answer,
             body: "{}".into(),
         }
     }
@@ -89,6 +92,7 @@ impl Recorded {
             get,
             asked: RefCell::new(Vec::new()),
             posted: RefCell::new(Vec::new()),
+            post_answer: 201,
         }
     }
 
@@ -150,6 +154,7 @@ fn request(repo: &Repo) -> Request {
         pr: 7,
         target: "origin/main".into(),
         post: true,
+        only_failure: false,
         needs: None,
         path: None,
     }
@@ -233,6 +238,18 @@ fn a_class_garita_cannot_read_keeps_the_status_failing() {
     repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     repo.git(&["checkout", "-q", "feature"]);
     assert_fails_with(&repo, "needs-person/class-unreadable");
+
+    let h = head(&repo);
+    let mut req = request(&repo);
+    req.needs = Some(write_report(
+        &repo,
+        &json!({ "status": "pass", "commit": h, "findings": [] }),
+    ));
+    let forge = Recorded::at(&h).approved_by(201, "decider", &h);
+    let report = needs_person_with(&req, &forge).report;
+    assert_eq!(report.status, RunStatus::Fail, "{report:#?}");
+    assert_eq!(rules(&report), ["needs-person/class-unreadable"]);
+    assert_eq!(posted_state(&forge), "failure");
 }
 
 #[test]
@@ -517,4 +534,85 @@ fn a_pull_request_that_cannot_be_read_posts_nothing() {
     let report = judged(&repo, &forge);
     assert_eq!(report.status, RunStatus::NotRun);
     assert!(forge.posted.borrow().is_empty());
+}
+
+#[test]
+fn a_status_that_cannot_be_posted_is_not_run_and_claims_nothing_posted() {
+    let repo = repo();
+    repo.write("src/lib.rs", "fn lib() { 1; }\n");
+    repo.commit_all("lib");
+    let passing = head(&repo);
+    repo.write("tests/a.rs", "#[test]\nfn adds() {\n}\n");
+    repo.commit_all("weaken");
+    let failing = head(&repo);
+    for (case, h) in [("success", &passing), ("failure", &failing)] {
+        repo.git(&["checkout", "-q", h]);
+        let mut forge = Recorded::at(h);
+        forge.post_answer = 502;
+        let report = judged(&repo, &forge);
+        assert_eq!(report.status, RunStatus::NotRun, "{case}: {report:#?}");
+        assert_eq!(report.exit_code(), 2, "{case}");
+        assert!(forge.posted.borrow().is_empty(), "{case}");
+        assert_eq!(report.examined.get("posted"), Some(&0), "{case}");
+        let error = report.error.as_deref().unwrap_or_default();
+        assert!(error.contains(h.as_str()), "{case}: {error}");
+        assert!(error.contains("HTTP 502"), "{case}: {error}");
+        assert!(error.contains(case), "{case}: {error}");
+    }
+}
+
+#[test]
+fn a_need_with_a_field_garita_does_not_understand_stays_unmet() {
+    let repo = repo();
+    repo.write("docs/adr/ADR-1.md", "Status: Accepted\n");
+    repo.commit_all("accept");
+    let h = head(&repo);
+    let mut req = request(&repo);
+    req.needs = Some(write_report(
+        &repo,
+        &json!({
+            "status": "pass",
+            "commit": h,
+            "findings": [{
+                "rule": "urzua/diff.decider-required",
+                "file": "docs/adr/ADR-1.md",
+                "needs": { "group": "deciders", "count": 2 },
+            }],
+        }),
+    ));
+    let forge = Recorded::at(&h).approved_by(201, "decider", &h);
+    let report = needs_person_with(&req, &forge).report;
+    assert_eq!(report.status, RunStatus::Fail, "{report:#?}");
+    assert_eq!(rules(&report), ["needs-person/group-unmet"]);
+    assert!(
+        report.findings[0].message.contains("`count`"),
+        "{report:#?}"
+    );
+    assert_eq!(posted_state(&forge), "failure");
+}
+
+#[test]
+fn only_failure_withholds_a_success_and_still_posts_a_failure() {
+    let repo = repo();
+    repo.write("src/lib.rs", "fn lib() { 1; }\n");
+    repo.commit_all("lib");
+    let mut req = request(&repo);
+    req.only_failure = true;
+    let forge = Recorded::at(&head(&repo));
+    let report = needs_person_with(&req, &forge).report;
+    assert_eq!(report.status, RunStatus::Pass, "{report:#?}");
+    assert!(forge.posted.borrow().is_empty());
+    assert_eq!(report.examined.get("posted"), Some(&0));
+    assert!(
+        rules(&report).contains(&"needs-person/success-withheld"),
+        "{report:#?}"
+    );
+
+    repo.write("tests/a.rs", "#[test]\nfn adds() {\n}\n");
+    repo.commit_all("weaken");
+    let forge = Recorded::at(&head(&repo));
+    let report = needs_person_with(&req, &forge).report;
+    assert_eq!(report.status, RunStatus::Fail, "{report:#?}");
+    assert_eq!(posted_state(&forge), "failure");
+    assert_eq!(report.examined.get("posted"), Some(&1));
 }
