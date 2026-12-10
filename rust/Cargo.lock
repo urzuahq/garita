@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "garita-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "garita-core",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "garita-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "caseless",
  "regex",
@@ -242,7 +242,7 @@ dependencies = [
 
 [[package]]
 name = "garita-io"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "garita-core",
  "libc",
