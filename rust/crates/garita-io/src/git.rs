@@ -440,8 +440,7 @@ pub fn numstat(
     Ok(changed)
 }
 
-/// The `-U0` patch of one path against `merge_base`, read as text whatever its attributes say,
-/// with changes in the amount of whitespace ignored.
+/// The `-U0` patch of one path against `merge_base`, read as text whatever its attributes say.
 pub fn patch(
     root: &Path,
     merge_base: &ObjectId,
@@ -449,7 +448,7 @@ pub fn patch(
     path: &[u8],
     deadline: Instant,
 ) -> Result<String, GitError> {
-    let args = ["--text", "--ignore-space-change", "-U0", "--no-color"];
+    let args = ["--text", "-U0", "--no-color"];
     let mut cmd = plain_diff(root, merge_base, staged, &args);
     cmd.arg(literal(path));
     run_until(cmd, deadline).map(|b| String::from_utf8_lossy(&b).into_owned())
