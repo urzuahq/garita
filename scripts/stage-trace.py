@@ -3,14 +3,19 @@
 Turns one garita run report, and the receipt it names under REPO, into a trace of
 specs/stages/GaritaStages.tla for `everystate conform` (RFC-15 §3). Writes the trace to TRACE as
 JSON Lines. Prints two lines on stdout: the model's size, `NChecks NStages`, and a TLA+ predicate
-that fixes the run's configuration, which conform's initial state conjoins with `Init`.
+that fixes the run's configuration, which conform's initial state conjoins with `Init`. The
+advisory checks and `budgets.stages` come from REPO/.garita/config.yaml, read in the block layout
+scripts/stage-conform.sh writes; `run` is the worst finding the report gives no listed check.
 """
 
 import json
 import os
+import re
 import sys
 
 STOPPED = ("stage-blocked", "stage-budget-skipped")
+SEVERITY = {"info": "none", "warning": "warning", "error": "error"}
+RANK = ["none", "warning", "error"]
 
 
 def main(report_path, root, trace_path):
@@ -36,6 +41,19 @@ def main(report_path, root, trace_path):
         stage_of[i] = stage_index[entry.get("stage")] if stages else 1
         final[i] = status_of(entry, report["findings"])
 
+    advisory_names, budget_skip = config_of(root)
+    advisory = sorted(index[n] for n in advisory_names if n in index)
+    listed = {c["name"] for c in report["checks"]}
+    run = max(
+        (
+            SEVERITY[f["severity"]]
+            for f in report["findings"]
+            if f.get("check") not in listed
+        ),
+        key=RANK.index,
+        default="none",
+    )
+
     required = sorted(index[r["check"]] for r in required_entries)
     met_by = sorted(index[r["check"]] for r in required_entries if r.get("met_by"))
     met = risk.get("met")
@@ -49,6 +67,9 @@ def main(report_path, root, trace_path):
                 "stageOf": stage_of,
                 "required": required,
                 "enforced": risk.get("enforced") is True,
+                "advisory": advisory,
+                "budgetSkip": budget_skip,
+                "run": run,
                 "check": list(check),
                 "stage": list(stage),
                 "stop": "none",
@@ -103,7 +124,31 @@ def main(report_path, root, trace_path):
         f"stageOf = <<{', '.join(map(str, stage_of))}>>"
         f" /\\ required = {{{', '.join(map(str, required))}}}"
         f" /\\ enforced = {'TRUE' if risk.get('enforced') is True else 'FALSE'}"
+        f" /\\ advisory = {{{', '.join(map(str, advisory))}}}"
+        f" /\\ budgetSkip = {'TRUE' if budget_skip else 'FALSE'}"
+        f' /\\ run = "{run}"'
     )
+
+
+def config_of(root):
+    advisory = []
+    budget_skip = False
+    in_checks = False
+    name = None
+    with open(os.path.join(root, ".garita", "config.yaml")) as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if re.match(r"budgets:.*\bstages:\s*skip\b", line):
+                budget_skip = True
+            if re.match(r"\S", line):
+                in_checks = line == "checks:"
+                continue
+            heading = re.fullmatch(r"  ([^\s:]+):", line)
+            if in_checks and heading:
+                name = heading.group(1)
+            elif in_checks and name and re.fullmatch(r"    advisory:\s*true", line):
+                advisory.append(name)
+    return advisory, budget_skip
 
 
 def status_of(entry, findings):

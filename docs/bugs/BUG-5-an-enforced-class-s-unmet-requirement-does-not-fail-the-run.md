@@ -1,8 +1,8 @@
 ---
 Stable-Id: 01M9GQPF1157NQP7HK3TN45Z58
-Status: Open
+Status: Fixed
 Found-in: RFC-15's `everystate conform` check of garita 0.5.1's run reports (MILE-2)
-Realized-by:
+Realized-by: code:rust/crates/garita-io/src/engine/session.rs, test:rust/crates/garita-io/tests/engine/required_no_input.rs, test:rust/crates/garita-io/tests/engine/observed.rs, test:rust/crates/garita-io/tests/engine/base_checks.rs
 ---
 # 5 — An enforced class's unmet requirement does not fail the run
 
@@ -34,6 +34,7 @@ states the rule as `NeverPassesUnmet`, and conform rejects the report at its `De
 
 - RFC-3 §3 ("Missing a class's requirement is a `risk` finding at `error`") and §6 (`met`).
 - RFC-15 §4 and open question 2: what `next_action` the fix should give.
+- The fix: #172 (0d5c947).
 - MILE-2.
 
 > **Revision log**
@@ -41,3 +42,4 @@ states the rule as `NeverPassesUnmet`, and conform rejects the report at its `De
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-10 | Filed | structural |
+> | 2026-12-10 | Fixed by #172: under an enforced class, each required check that ends without meeting it (demoted at `ci` or `merge`, a `no-input` skip that does not count, a crash under `on_crash: warn`, a failure, a `not-run`) gets a `risk` error naming it, so the run fails and `next_action` re-runs that check by name at the same trigger; a check demoted at `commit` or `push` is left to its later trigger. RFC-15's corpus runs the demoted and the `no-input` reports at `ci`, and both conform | structural |

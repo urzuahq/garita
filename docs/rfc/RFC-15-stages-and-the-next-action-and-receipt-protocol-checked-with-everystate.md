@@ -18,16 +18,17 @@ states two properties:
    start never counts as met.
 2. **The next_action and receipt protocol.** Every run reaches one verdict, and a run whose class
    is enforced never passes with a required check unmet. `next_action` is null exactly when the run
-   passes or warns, names only checks that failed or that the budget skipped, and the receipt's
-   `result` follows the verdict.
+   passes or warns, names only checks that failed, that the budget skipped, or that an enforced
+   class requires and that ended unmet, and the receipt's `result` follows the verdict.
 
 everystate model-checks the specification, and `everystate conform` checks garita's own run reports
 against it: `scripts/stage-conform.sh` runs the built garita in fixture repositories, turns each
 report into a trace, and requires every trace to be a behaviour of the specification and every
 hand-edited report that breaks a property to be rejected. CI runs that one script.
 
-Writing the rules down found one place where garita does not keep them: a run whose enforced class
-has a required check skipped by demotion passes with `met` false. BUG-5 records it.
+Writing the rules down found one place where garita did not keep them: a run whose enforced class
+had a required check skipped by demotion passed with `met` false. BUG-5 records it, and #172 fixed
+it.
 
 ## Amends
 
@@ -40,7 +41,7 @@ Where the restatement had to choose, it follows the records over the code (§4).
 handful of staged configurations, and each asserts what one run reports. The rules are about every
 run: no ordering of stage outcomes, budget skips, advisory checks and class requirements may start
 a stage after a failure or let a run pass with a requirement unmet. A model with three checks and
-two stages has 2,156,348 distinct states, and everystate visits all of them in about 16 seconds.
+two stages has 4,450,944 distinct states, and everystate visits all of them in under a minute.
 
 **A report is the contract, so it is what should be checked.** The model alone says the rules are
 consistent with each other. It does not say the binary keeps them. `everystate conform` closes that
@@ -50,10 +51,10 @@ each check's and each stage's status, the finding that says why a check was skip
 `next_action_argv`, `risk.required`, `risk.met`, and the receipt whose `result` it names.
 
 **It already found a gap.** RFC-3 §3 says that missing a class's requirement is a `risk` finding at
-`error`. garita raises that finding only for an observed class, at `info`. For an enforced class it
-relies on the required check's own status to fail the run, and a required check that was skipped
-for demotion has no failing status: the run passes, exit 0, beside `met: false`. The specification
-encodes RFC-3's rule, so conform rejects that report (BUG-5).
+`error`. garita raised that finding only for an observed class, at `info`. For an enforced class it
+relied on the required check's own status to fail the run, and a required check that was skipped
+for demotion has no failing status: the run passed, exit 0, beside `met: false`. The specification
+encodes RFC-3's rule, so conform rejected that report (BUG-5, fixed by #172).
 
 ## Proposal
 
@@ -69,6 +70,7 @@ model checker tries every one:
 | `enforced` | the class is enforced, not observed (RFC-3 §3) |
 | `advisory` | the advisory checks (RFC-1 §9) |
 | `budgetSkip` | `budgets.stages: skip` (RFC-6 §2) |
+| `run` | the worst finding about the run that no check made: none, `warning` or `error` |
 
 and the run's state:
 
@@ -91,14 +93,16 @@ opts in. `SkipStage(s)` skips a stage after a stop, giving each of its checks th
 `not-run` with `next_action` `garita doctor`, or `garita describe` after a usage error. `Decide`
 reaches the verdict once every stage is settled, by RFC-1 §5: `not-run` wins, then any failure or
 error fails, then any warning warns. It computes `met` by RFC-3 §6, and adds RFC-3 §3's error when
-an enforced class's requirement is missed. `next_action` is chosen as RFC-1's extended contract and
-RFC-6 §2 say: failing checks, or the whole trigger when an error belongs to the run, or the failing
-and budget-skipped checks after a budget skip. `Done` lets a finished run stutter.
+an enforced class's requirement is missed: on each required check that ran without meeting the
+class (`Unmet`); a miss that is a check a stop skipped fails the run, since the stop blocks it. `next_action` is chosen as
+RFC-1's extended contract and RFC-6 §2 say: the failing checks and those with an error, or the
+whole trigger when an error belongs to the run, or those checks and the budget-skipped ones after a
+budget skip. `Done` lets a finished run stutter.
 
 **What the model leaves out.** Time: whether the budget is spent before a stage is a free choice,
 which covers every timing. A check's findings: they are folded into its status, which is how
 `status_of` in `garita-io/src/engine/judge.rs` derives it. Findings about the run that no check
-made, such as a trigger's `budget` or a finding on the configuration, are one free severity. Check
+made, such as a trigger's `budget` or a finding on the configuration, are one severity, `run`. Check
 and stage names: the model numbers them. Systems: every check is system 0, so `reached` and
 `requires` are not modelled. The files a `next_action` passes with `--files` are not modelled,
 only the checks it names.
@@ -123,7 +127,7 @@ Property 2, the next_action and receipt protocol (RFC-1 §5 and §8, RFC-3 §3):
 | `NeverPassesUnmet` | a run whose class is enforced passes or warns only when `met` is not `false` |
 | `ReceiptFollowsVerdict` | no receipt before the verdict; after it, `PASSED`, `WARNED` or `FAILED` as the verdict is `pass`, `warn` or `fail`, `FAILED` for `not-run`, or `unwritten` |
 | `NextActionOnlyOnBlock` | `next_action` is null on `pass` and `warn`, `garita doctor` or `garita describe` on `not-run`, and a re-run on `fail` |
-| `NextActionNamesNoBlockedCheck` | a `next_action` that names checks names at least one, and only checks that failed or that the budget skipped |
+| `NextActionNamesNoBlockedCheck` | a `next_action` that names checks names at least one, and only checks that failed, that the budget skipped, or that are in `Unmet` |
 
 The configuration checks every one: `INVARIANTS` for the state properties, `PROPERTIES` for the
 action and liveness ones. Each property fails the model check when the rule it stands for is taken
@@ -141,8 +145,9 @@ and `Decide` with the verdict, `next_action`, the receipt's `result`, `met` and 
 skips that met the class. A report with no checks that is `not-run` becomes `Abort`. A run with no
 `stages` is one stage whose status the report does not give, so that observation leaves it out.
 The configuration comes from the report: `stageOf` from each check's `stage`, `required`,
-`enforced` and `met_by` from `risk`. Advisory checks and `budgets.stages` are not in the report,
-so the trace leaves them free and conform finds a value that fits.
+`enforced` and `met_by` from `risk`, and `run` from the worst finding that names no listed check.
+Advisory checks and `budgets.stages` are not in the report, so the converter reads them from the
+fixture's `.garita/config.yaml`.
 
 `scripts/stage-conform.sh [GARITA]` does the whole check:
 
@@ -151,29 +156,36 @@ so the trace leaves them free and conform finds a value that fits.
    a failed first stage that blocks the next, all stages passing, an advisory warning, an empty
    stage, a check that cannot start, three stages with the middle one failing, a budget skip, a
    budget skip of only advisory checks, a run with no stages that fails and one that passes, an
-   observed class, no class at all, a run that cannot start, and a usage error. Each report must
-   conform. Each trace is checked with the model's size set from its report, and with its
-   configuration fixed in the initial state, so conform considers only the advisory and budget
-   choices.
+   observed class, no class at all, a run that cannot start, a usage error, and three runs at `ci`
+   under an enforced class: a required check demoted on its second run, a `no-input` skip that
+   does not count because the change deletes the only file under the check's globs, and a
+   `no-input` skip that counts. Each report must conform. Each trace is checked with the model's
+   size set from its report, and with its whole configuration fixed in the initial state, so
+   conform chooses only how the run unfolds.
 3. It hand-edits copies of real reports to break one rule each, and conform must reject every one:
    a blocked stage that ran, a blocked required check counted as met, a run that passes with a
    required check skipped, a `next_action` that names a blocked check, a failing run with no
-   `next_action`, a failing run whose receipt says `PASSED`, and a `not-run` whose receipt says
-   `PASSED`.
+   `next_action`, a failing run whose receipt says `PASSED`, a `not-run` whose receipt says
+   `PASSED`, a run that fails and re-runs its trigger though no check and no finding about the run
+   gave a reason, and a run with no class that warns although a check that is not advisory was
+   skipped by the budget.
 
 A trace is one finite run, so conform checks the invariants along it and the temporal properties
-are left to the model check. The script takes about 20 seconds and prints one line per case.
+are left to the model check. The script takes one to two minutes and prints one line per case.
 
 ### 4. Where the specification follows the records over the code
 
 RFC-3 §3 says missing a class's requirement is a `risk` finding at `error`, and the specification
-says so in `Decide`. garita does not raise it for an enforced class. When the requirement is
-missed because a required check failed or could not start, the run fails or is `not-run` anyway,
-and the reports conform. When it is missed because a required check was skipped for demotion, the
-run passes with `met: false`. Running garita twice at `ci` on a configuration whose required check
-goes over its budget under `on_exceed: demote` produces that report, and conform rejects it at
-`Decide`: the specification allows only `fail` there. BUG-5 records it. The fixture corpus leaves
-that scenario out until BUG-5 is fixed, so the CI step stays green on the rules garita keeps.
+says so in `Decide`. garita did not raise it for an enforced class. When the requirement was
+missed because a required check failed or could not start, the run failed or was `not-run` anyway,
+and the reports conformed. When it was missed because a required check was skipped for demotion,
+the run passed with `met: false`. Running garita twice at `ci` on a configuration whose required
+check goes over its budget under `on_exceed: demote` produced that report, and conform rejected it
+at `Decide`: the specification allows only `fail` there. BUG-5 records it. #172 fixed it: under an
+enforced class each required check that ends unmet gets a `risk` error naming it, so the run fails
+and `next_action` re-runs that check by name at the same trigger. The specification follows that
+`next_action` (open question 2), and the corpus runs the demoted report and a `no-input` skip that
+does not count, both at `ci`.
 
 ### 5. In CI
 
@@ -197,7 +209,7 @@ converter are under `scripts/`, in the `standard` class.
   approves it.
 - **Phase 2:** the CI step. Done when `.github/workflows/checks.yml` runs `scripts/stage-conform.sh`
   and it passes on the pull request that adds it.
-- **Later:** once BUG-5 is fixed, the demoted-requirement scenario joins the corpus.
+- **Later:** none. BUG-5 is fixed (#172), and the demoted-requirement scenario is in the corpus.
 
 ## Open questions
 
@@ -206,11 +218,10 @@ converter are under `scripts/`, in the `standard` class.
    (RFC-6 §2, RFC-3 §3). It needs the head, the merge base and the tip as variables and a report
    that says which definition each check used, which the report does not say today. Should the
    report gain that, so conform can check it?
-2. **BUG-5's fix.** The specification follows RFC-3 §3: an enforced class's missed requirement is an
-   error about the run, so `next_action` re-runs the whole trigger when no check failed. Is that the
-   `next_action` the maintainer wants, or should the finding name the required check, so the re-run
-   is that check alone?
-3. **A larger model.** Three checks and two stages take about 16 seconds. Should CI also check four
+2. **BUG-5's fix.** Decided by #172: the `risk` error names the required check that ended unmet, so
+   `next_action` re-runs that check alone, by name at the same trigger, rather than the whole
+   trigger. The specification's `Decide` and `NextActionNamesNoBlockedCheck` follow it.
+3. **A larger model.** Three checks and two stages take under a minute. Should CI also check four
    checks and three stages, at the cost of minutes?
 4. **Protecting the model configuration.** Should `.garita/config.yaml` add `specs/**` to its
    `protected` list, as RFC-9's template does, so a change to `GaritaStages.cfg` needs a person as

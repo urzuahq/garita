@@ -25,6 +25,7 @@ VARIABLES
     enforced,    \* whether the class is enforced, not only observed
     advisory,    \* the advisory checks
     budgetSkip,  \* `budgets.stages: skip`
+    run,         \* the worst finding about the run that no check made
     check,       \* each check's status
     stage,       \* each stage's status
     stop,        \* why the stages from here on do not start
@@ -34,8 +35,8 @@ VARIABLES
     receipt,     \* the receipt's `result`, "unwritten" when it could not be stored
     met          \* the class's `met`: "true", "false" or "null"
 
-config == <<stageOf, required, enforced, advisory, budgetSkip>>
-vars == <<stageOf, required, enforced, advisory, budgetSkip,
+config == <<stageOf, required, enforced, advisory, budgetSkip, run>>
+vars == <<stageOf, required, enforced, advisory, budgetSkip, run,
           check, stage, stop, metBy, status, next, receipt, met>>
 
 Members(s) == {c \in Checks : stageOf[c] = s}
@@ -52,12 +53,19 @@ MetOf(chk, by) ==
     ELSE IF \E c \in required : chk[c] = "absent" THEN "null"
     ELSE "true"
 
+\* RFC-3 §3: under an enforced class, each required check that ran without meeting the class
+\* has an error on it; a check a stop skipped has none, since the stop already blocks.
+Unmet == IF enforced
+         THEN {c \in required : check[c] \notin {"absent"} \cup Stopped /\ ~Meets(c)}
+         ELSE {}
+
 TypeOK ==
     /\ stageOf \in [Checks -> 0..NStages]
     /\ required \subseteq Checks
     /\ enforced \in BOOLEAN
     /\ advisory \subseteq Checks
     /\ budgetSkip \in BOOLEAN
+    /\ run \in Severities
     /\ check \in [Checks -> CheckStates]
     /\ stage \in [Stages -> StageStates]
     /\ stop \in {"none", "stage-blocked", "stage-budget"}
@@ -73,6 +81,7 @@ Init ==
     /\ enforced \in BOOLEAN
     /\ advisory \in SUBSET Checks
     /\ budgetSkip \in BOOLEAN
+    /\ run \in Severities
     /\ check = [c \in Checks |-> IF stageOf[c] = 0 THEN "absent" ELSE "pending"]
     /\ stage = [s \in Stages |-> "pending"]
     /\ stop = "none"
@@ -149,36 +158,34 @@ ResultOf(v) == CASE v = "pass" -> "PASSED"
                  [] v = "warn" -> "WARNED"
                  [] OTHER -> "FAILED"
 
-(* Once every stage is settled the run reaches its verdict. `run` is the  *)
-(* worst finding about the run that no check made: a trigger's budget, a  *)
-(* finding on the change's configuration.                                  *)
+(* Once every stage is settled the run reaches its verdict, from its      *)
+(* checks, the class's requirements and `run`: a trigger's budget, a stage  *)
+(* budget stop, a finding on the change's configuration.                   *)
 Decide ==
     /\ status = "running"
     /\ \A s \in Stages : stage[s] # "pending"
-    /\ \E run \in Severities :
-        LET notRun == {c \in Checks : check[c] = "not-run"}
-            failing == {c \in Checks : check[c] = "fail"}
-            warned == {c \in Checks : check[c] = "warn"}
-            byBudget == {c \in Checks : check[c] = "stage-budget-skipped"}
-            budget == IF byBudget = {} THEN "none"
-                      ELSE IF byBudget \subseteq advisory THEN "warning"
-                      ELSE "error"
-            m == MetOf(check, metBy)
-            \* RFC-3 §3: missing an enforced class's requirement is an error.
-            missed == enforced /\ m = "false"
-            v == IF notRun # {} THEN "not-run"
-                 ELSE IF failing # {} \/ budget = "error" \/ run = "error" \/ missed THEN "fail"
-                 ELSE IF warned # {} \/ budget = "warning" \/ run = "warning" THEN "warn"
-                 ELSE "pass"
-        IN /\ status' = v
-           /\ met' = m
-           /\ next' = CASE v \in {"pass", "warn"} -> NoNext
-                        [] v = "not-run" -> [kind |-> "doctor", checks |-> {}]
-                        [] byBudget # {} -> [kind |-> "checks", checks |-> failing \cup byBudget]
-                        [] run = "error" \/ budget = "error" \/ failing = {} ->
-                               [kind |-> "trigger", checks |-> {}]
-                        [] OTHER -> [kind |-> "checks", checks |-> failing]
-           /\ receipt' \in {ResultOf(v), "unwritten"}
+    /\ LET notRun == {c \in Checks : check[c] = "not-run"}
+           failing == {c \in Checks : check[c] = "fail"}
+           warned == {c \in Checks : check[c] = "warn"}
+           byBudget == {c \in Checks : check[c] = "stage-budget-skipped"}
+           budget == IF byBudget = {} THEN "none"
+                     ELSE IF byBudget \subseteq advisory THEN "warning"
+                     ELSE "error"
+           m == MetOf(check, metBy)
+           errored == failing \cup Unmet
+           missed == enforced /\ m = "false"
+           v == IF notRun # {} THEN "not-run"
+                ELSE IF errored # {} \/ budget = "error" \/ run = "error" \/ missed THEN "fail"
+                ELSE IF warned # {} \/ budget = "warning" \/ run = "warning" THEN "warn"
+                ELSE "pass"
+       IN /\ status' = v
+          /\ met' = m
+          /\ next' = CASE v \in {"pass", "warn"} -> NoNext
+                       [] v = "not-run" -> [kind |-> "doctor", checks |-> {}]
+                       [] byBudget # {} -> [kind |-> "checks", checks |-> errored \cup byBudget]
+                       [] run = "error" \/ errored = {} -> [kind |-> "trigger", checks |-> {}]
+                       [] OTHER -> [kind |-> "checks", checks |-> errored]
+          /\ receipt' \in {ResultOf(v), "unwritten"}
     /\ UNCHANGED <<config, check, stage, stop, metBy>>
 
 Done == status # "running" /\ UNCHANGED vars
@@ -238,10 +245,11 @@ NextActionOnlyOnBlock ==
     /\ status = "not-run" => next.kind \in {"doctor", "describe"}
     /\ status = "fail" => next.kind \in {"trigger", "checks"}
 
-\* next_action re-runs only checks that failed or that the budget skipped,
-\* never a check a failed stage blocked.
+\* next_action re-runs only checks that failed, that the budget skipped, or
+\* that an enforced class requires and that ran without meeting it; never a
+\* check a failed stage blocked.
 NextActionNamesNoBlockedCheck ==
     /\ next.kind = "checks" => next.checks # {}
-    /\ \A c \in next.checks : check[c] \in {"fail", "stage-budget-skipped"}
+    /\ \A c \in next.checks : check[c] \in {"fail", "stage-budget-skipped"} \/ c \in Unmet
 
 =============================================================================

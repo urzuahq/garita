@@ -91,7 +91,9 @@ jobs:
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o everystate.crate "https://static.crates.io/crates/everystate/everystate-$version.crate"
           echo "$sha256  everystate.crate" | shasum -a 256 -c -
           tar -xzf everystate.crate
-          cargo install --quiet --locked --root "$RUNNER_TEMP/everystate" --path "everystate-$version"
+          toolchain="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$GITHUB_WORKSPACE/rust/rust-toolchain.toml")"
+          test -n "$toolchain"
+          RUSTUP_TOOLCHAIN="$toolchain" cargo install --quiet --locked --root "$RUNNER_TEMP/everystate" --path "everystate-$version"
           export PATH="$RUNNER_TEMP/everystate/bin:$PATH"
           cd "$GITHUB_WORKSPACE"
           scripts/stage-conform.sh rust/target/debug/garita

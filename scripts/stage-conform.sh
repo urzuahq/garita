@@ -9,12 +9,13 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 spec="$root/specs/stages/GaritaStages.tla"
-garita="$(realpath "${1:-$root/rust/target/debug/garita}")"
+garita="${1:-$root/rust/target/debug/garita}"
 
-if [ ! -x "$garita" ]; then
+if [ ! -f "$garita" ] || [ ! -x "$garita" ]; then
   echo "stage-conform.sh: no garita binary at $garita; build it with cargo build first" >&2
   exit 2
 fi
+garita="$(realpath "$garita")"
 if ! command -v everystate > /dev/null; then
   echo "stage-conform.sh: everystate is not on PATH" >&2
   exit 2
@@ -32,6 +33,13 @@ else
   exit 1
 fi
 
+# Commits everything in the repository at DIR with MESSAGE.
+commit() {
+  git -C "$1" add -A
+  git -C "$1" -c user.name=fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false \
+    commit -q --no-verify -m "$2"
+}
+
 # Makes a fixture repository with CONFIG as its .garita/config.yaml, committed.
 repo() {
   local dir="$work/$1"
@@ -39,9 +47,19 @@ repo() {
   git -C "$dir" init -q -b main
   printf '.garita/receipts/\n' > "$dir/.gitignore"
   printf '%s' "$2" > "$dir/.garita/config.yaml"
-  git -C "$dir" add -A
-  git -C "$dir" -c user.name=fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false \
-    commit -q --no-verify -m fixture
+  commit "$dir" fixture
+}
+
+# In the fixture repository it runs in, commits src/a.rs and docs/a.md on main, then makes a
+# feature branch whose one commit is what the shell command CHANGE does.
+feature() {
+  mkdir -p src docs
+  echo a > src/a.rs
+  echo a > docs/a.md
+  commit . base
+  git switch -q -c feature
+  eval "$1"
+  commit . change
 }
 
 # Conforms REPORT, read with the receipts under REPO, and prints conform's exit status.
@@ -62,11 +80,15 @@ conform() {
   echo "$code"
 }
 
-# Runs garita with ARGS in the scenario's repository and requires its report to conform.
+# Runs garita with ARGS in the scenario's repository, after the shell command in `prep` if set,
+# and requires its report to conform.
 scenario() {
   local name="$1" config="$2"
   shift 2
   repo "$name" "$config"
+  if [ -n "${prep:-}" ]; then
+    (cd "$work/$name" && eval "$prep")
+  fi
   local report="$work/$name.json"
   (cd "$work/$name" && "$garita" "$@" > "$report") || true
   local status code
@@ -212,6 +234,36 @@ scenario usage-error "${head}checks:
 $(check fmt '"true"')
 " run --trigger push --no-such-flag
 
+enforced_ci='schema_version: 1
+risk:
+  classes: [{ name: routine }]
+triggers:
+  ci: { scope: changed }
+'
+rust='checks:
+  rust:
+    run: "false {files}"
+    parser: exit-code
+    globs: ["src/**"]
+    on: [ci]
+'
+ci=(run --trigger ci --base main)
+
+# A required check over budget at ci is demoted to merge on its next run, and fails the class.
+prep='feature "echo b > docs/a.md" && { "$garita" "${ci[@]}" > /dev/null || true; }' \
+  scenario enforced-demoted "${enforced_ci}budgets: { on_exceed: demote }
+checks:
+  slow:
+    run: \"sleep 0.4\"
+    parser: exit-code
+    budget: { duration: 150ms }
+    on: [ci, merge]
+" "${ci[@]}"
+
+prep='feature "git rm -q src/a.rs"' scenario enforced-no-input-unmet "${enforced_ci}${rust}" "${ci[@]}"
+
+prep='feature "echo b > docs/a.md"' scenario enforced-no-input-met "${enforced_ci}${rust}" "${ci[@]}"
+
 planted blocked-stage-ran staged-blocked '
 r["checks"][2]["status"] = "pass"
 r["findings"] = [f for f in r["findings"] if f["rule"] != "stage-blocked"]
@@ -235,6 +287,17 @@ receipt["result"] = "PASSED"'
 planted not-run-passes staged-not-run '
 r["next_action_argv"] = None
 receipt["result"] = "PASSED"'
+planted fails-without-cause staged-pass '
+r["status"] = "fail"
+r["next_action_argv"] = ["garita", "run", "--trigger", "push"]
+receipt["result"] = "FAILED"'
+planted budget-skip-warns budget-skip '
+r["status"] = "warn"
+r.update(next_action=None, next_action_argv=None)
+receipt["result"] = "WARNED"
+r["risk"] = None
+for f in r["findings"]:
+    f["severity"] = "warning" if f["severity"] == "error" else f["severity"]'
 
 if [ "$failures" -ne 0 ]; then
   echo "stage-conform.sh: $failures case(s) failed" >&2
