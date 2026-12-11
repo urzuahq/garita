@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   rust:
-    uses: urzuahq/platform/.github/workflows/rust.yml@736dd7eb5905e2e0e9d5dc5fe5d1f27497c1e3cf # v0.11.0
+    uses: urzuahq/platform/.github/workflows/rust.yml@9682b81b3a90e091ddb859b2906a5dd88a8d2aa7 # v0.11.1
     permissions:
       contents: read
     with:
@@ -53,10 +53,10 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref }}
-      - uses: urzuahq/platform/ci/actions/install-knope@736dd7eb5905e2e0e9d5dc5fe5d1f27497c1e3cf # v0.11.0
+      - uses: urzuahq/platform/ci/actions/install-knope@9682b81b3a90e091ddb859b2906a5dd88a8d2aa7 # v0.11.1
       - name: knope.toml is valid
         run: knope --validate
-      - uses: urzuahq/platform/ci/actions/workflow-lint@736dd7eb5905e2e0e9d5dc5fe5d1f27497c1e3cf # v0.11.0
+      - uses: urzuahq/platform/ci/actions/workflow-lint@9682b81b3a90e091ddb859b2906a5dd88a8d2aa7 # v0.11.1
       - name: release invariants planted-violation cases
         run: .github/scripts/release-invariants.test.sh
       - name: the release guard tolerates only a true no-release (planted-violation cases)
@@ -119,7 +119,7 @@ jobs:
         run: |
           scripts/conform-fixture.sh rust/target/debug/garita "$RUNNER_TEMP/garita-fixture"
           echo "$RUNNER_TEMP/garita-fixture/bin" >> "$GITHUB_PATH"
-      - uses: urzuahq/platform/ci/actions/agent-cli-contract@736dd7eb5905e2e0e9d5dc5fe5d1f27497c1e3cf # v0.11.0
+      - uses: urzuahq/platform/ci/actions/agent-cli-contract@9682b81b3a90e091ddb859b2906a5dd88a8d2aa7 # v0.11.1
         with:
           binary: rust/target/debug/garita
           schemas-dir: rust/crates/garita-core/tests/contract
