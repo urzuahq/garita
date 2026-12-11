@@ -12,13 +12,23 @@ on:
         required: false
         type: string
         default: '["ubuntu-latest","macos-latest"]'
+      mode:
+        description: The lane for the Rust tests, full or fast.
+        required: false
+        type: string
+        default: full
+      packages:
+        description: Space-separated workspace packages the fast lane tests.
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   rust:
-    uses: urzuahq/platform/.github/workflows/rust.yml@af473767d13d2365d546e7f8b0aab0f8c99350b4 # v0.8.0
+    uses: urzuahq/platform/.github/workflows/rust.yml@9682b81b3a90e091ddb859b2906a5dd88a8d2aa7 # v0.11.1
     permissions:
       contents: read
     with:
@@ -26,11 +36,16 @@ jobs:
       working-directory: rust
       leak-prefix: garita-
       os: ${{ inputs.os }}
+      mode: ${{ inputs.mode }}
+      packages: ${{ inputs.packages }}
 
   repo:
     name: repo (knope, workflow lint, script tests)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: ${{ github.workflow }}-repo-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
     steps:
@@ -38,10 +53,10 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref }}
-      - uses: urzuahq/platform/ci/actions/install-knope@21886db0427ea52c580734377df87e3ee8f5cb36 # v0.6.0
+      - uses: urzuahq/platform/ci/actions/install-knope@9682b81b3a90e091ddb859b2906a5dd88a8d2aa7 # v0.11.1
       - name: knope.toml is valid
         run: knope --validate
-      - uses: urzuahq/platform/ci/actions/workflow-lint@21886db0427ea52c580734377df87e3ee8f5cb36 # v0.6.0
+      - uses: urzuahq/platform/ci/actions/workflow-lint@9682b81b3a90e091ddb859b2906a5dd88a8d2aa7 # v0.11.1
       - name: release invariants planted-violation cases
         run: .github/scripts/release-invariants.test.sh
       - name: the release guard tolerates only a true no-release (planted-violation cases)
@@ -62,6 +77,9 @@ jobs:
     name: contract (vendored schemas and the kit's conformance runner)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    concurrency:
+      group: ${{ github.workflow }}-contract-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
     steps:
@@ -101,7 +119,7 @@ jobs:
         run: |
           scripts/conform-fixture.sh rust/target/debug/garita "$RUNNER_TEMP/garita-fixture"
           echo "$RUNNER_TEMP/garita-fixture/bin" >> "$GITHUB_PATH"
-      - uses: urzuahq/platform/ci/actions/agent-cli-contract@21886db0427ea52c580734377df87e3ee8f5cb36 # v0.6.0
+      - uses: urzuahq/platform/ci/actions/agent-cli-contract@9682b81b3a90e091ddb859b2906a5dd88a8d2aa7 # v0.11.1
         with:
           binary: rust/target/debug/garita
           schemas-dir: rust/crates/garita-core/tests/contract

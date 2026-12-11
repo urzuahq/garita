@@ -36,7 +36,7 @@ jobs:
           persist-credentials: true
           fetch-depth: 0
           ref: ${{ github.event.pull_request.merge_commit_sha }}
-      - uses: urzuahq/platform/ci/actions/install-knope@21886db0427ea52c580734377df87e3ee8f5cb36 # v0.6.0
+      - uses: urzuahq/platform/ci/actions/install-knope@9682b81b3a90e091ddb859b2906a5dd88a8d2aa7 # v0.11.1
       # With a [github] config knope creates the tag through the releases API, as the token's owner,
       # so no local git identity is involved.
       - name: tag and create the GitHub release

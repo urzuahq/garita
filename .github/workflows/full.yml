@@ -1,0 +1,67 @@
+name: full
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+    permissions:
+      contents: read
+    with:
+      os: '["ubuntu-latest","macos-latest"]'
+
+  release-invariants:
+    name: release invariants
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    concurrency:
+      group: ${{ github.workflow }}-release-invariants-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: check the invariants on this ref
+        run: |
+          .github/scripts/release-invariants.sh \
+            .changeset rust/Cargo.toml "$(git tag --sort=-v:refname | head -1)"
+
+  install-script:
+    name: install script tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    concurrency:
+      group: ${{ github.workflow }}-install-script-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make install-script-test
+
+  full:
+    name: full
+    needs: [checks, release-invariants, install-script]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: fail unless every job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: .github/scripts/ci-gate.sh
