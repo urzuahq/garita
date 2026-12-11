@@ -1,0 +1,14 @@
+{
+ "1118": ["rework", "its protected list missed ci/actions/homebrew-bump, which pushes with a write credential; todo 1253 added it the same day (platform #33)"],
+ "1161": ["rework", "landed twice: site #39, then #40, an empty commit from the same todo and patch hash"],
+ "1624": ["rework", "redone by 1692 on the same branch after decision 1582 split the CodeRabbit gate by class"],
+ "1628": ["rework", "redone by 1689 on the same branch after decision 1582"],
+ "1642": ["rework", "redone by 1690 on the same branch after decision 1582"],
+ "2015": ["rework", "amended by 2021 on the same branch: Accepted, Deciders and the Draft start were missing (podio#9)"],
+ "2186": ["rework", "incomplete: 2297 added the generated /command file and harness.lock entry the PR's test needed (urzua#784)"],
+ "2364": ["rework", "amended by 2503: CI's urzua v0.4.20 rejected the schedule block"],
+ "2484": ["rework", "amended by 2507: the hook settings, plugin hooks, harness lock and AGENTS.md it implies were stale (urzua#795)"],
+ "2014": ["skipped", "superseded by 2015, which adds the Accept button"],
+ "2424": ["skipped", "duplicate of 2427"],
+ "2438": ["skipped", "replaced by 2442, which keeps .git-hooks protected after central's review"]
+}
