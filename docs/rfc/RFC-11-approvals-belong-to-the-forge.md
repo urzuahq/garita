@@ -385,7 +385,8 @@ passes on the next run of a target-branch poster, such as the next push.
 **Who can post it.** A status is only as strong as the credentials that can post it:
 
 - It is pinned to an App other than GitHub Actions. Pinned to integration 15368, any branch's
-  `on: push` workflow with `statuses: write` can post success to another pull request's head. `doctor` learns
+  `on: push` workflow with `statuses: write` can post success to another pull request's head.
+  `doctor` learns
   which App from `doctor.needs_person_app` (§3).
 - The App's key lives only in an environment whose deployment-branch policy allows only the target
   branch, or outside Actions. A key kept as a repository secret is readable by any workflow a branch

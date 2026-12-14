@@ -967,6 +967,21 @@ fn a_pin_to_another_app_or_none_is_status_unpinned_when_the_app_is_configured() 
 }
 
 #[test]
+fn another_garita_status_is_not_judged_against_the_needs_person_app() {
+    let yaml = needs_person_app(6_220_299);
+    let mut forge = Recorded::healthy();
+    pin_needs_person(&mut forge, json!(6_220_299));
+    forge.edit(NEEDS, |r| {
+        let checks = r["rules"][0]["parameters"]["required_status_checks"]
+            .as_array_mut()
+            .unwrap();
+        checks.push(json!({ "context": "garita/other", "integration_id": 9001 }));
+    });
+    let found = run_with(&forge, &yaml);
+    assert!(unpinned(&found).is_empty(), "{found:#?}");
+}
+
+#[test]
 fn a_branch_protection_pin_is_judged_against_the_configured_needs_person_app() {
     let protection = |app: u64| {
         json!({
