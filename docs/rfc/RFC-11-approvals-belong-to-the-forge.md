@@ -603,8 +603,10 @@ was explained: "Okay, cool. Let's do it. It's good to dog food." The answer is r
      `garita needs-person --pr <N> --target origin/<target> --post`, again with no system or global
      git config, holds, and a last step that runs only when the job failed or was cancelled after
      the token was minted. That step posts `failure` to the pull request's current head with
-     `gh api`, saying the judgment did not complete, so a judgment that stops partway never leaves
-     an earlier `success` in place. garita reads the head's
+     `gh api`, saying the judgment did not complete, so a judgment that stops after the token is
+     minted does not leave an earlier `success` in place, provided that post succeeds. One that
+     stops before the token is minted leaves the status as last posted until a later run
+     succeeds. garita reads the head's
      paths and policies from git objects in a worktree of its own with nothing checked out, reads
      the head commit and the author from the API, and takes the target from its flag; nothing in
      the triggering payload names a branch it uses. Its triggers are `pull_request_target` (opened, synchronize,
@@ -624,8 +626,9 @@ was explained: "Okay, cool. Let's do it. It's good to dog food." The answer is r
      through `GET /repos/{o}/{r}/commits/{sha}/pulls`, since the payload's `pull_requests` is empty
      for a fork. The relay runs from the pull request's merge ref, so a head can delete or edit it;
      that only stops the re-judgment by review, and the status stays as last posted until the
-     next push to the head or the target, or the next scheduled re-judge, at most 30 minutes
-     later.
+     next push to the head or the target, or the next scheduled re-judge that succeeds. The
+     schedule runs every 30 minutes, but a run can fail, and a sweep over more than 256 open pull
+     requests judges none, so either can leave the status longer.
      As §6 requires until this answer is confirmed, a run started by the relay passes
      `--only-failure`: it posts a failure and withholds a success, so a review only re-judges
      toward failure. The repository variable `GARITA_NEEDS_PERSON_OQ5_CONFIRMED`, unset by
