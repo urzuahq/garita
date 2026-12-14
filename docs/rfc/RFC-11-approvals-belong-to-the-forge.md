@@ -370,9 +370,10 @@ branch, and on a review that is submitted, dismissed or edited, since that chang
 reports. The status may pass only from a poster that meets the no-head-code rule below. A
 `pull_request_review` run takes its workflow file from the pull request's merge ref, so it cannot
 be that poster. A review event must reach a target-branch poster, for example through
-`workflow_run` or an equivalent, as open question 5's answer does. Until the repository sets
-`vars.GARITA_NEEDS_PERSON_OQ5_CONFIRMED` to `true`, a review event cannot turn the status to passing
-on its own. It only re-judges toward failure, so after an approval the status
+`workflow_run` or an equivalent, as open question 5's answer does. The poster's workflow (#187,
+not yet merged) passes `--only-failure` to garita for a review event until the repository sets
+`vars.GARITA_NEEDS_PERSON_OQ5_CONFIRMED` to `true`; until then a review event cannot turn the
+status to passing on its own. It only re-judges toward failure, so after an approval the status
 passes on the next run of a target-branch poster, such as the next push.
 
 **Who can post it.** A status is only as strong as the credentials that can post it:
@@ -519,7 +520,7 @@ the environment `garita-needs-person` with a single branch policy naming `main`,
   other than GitHub Actions.
 - **What does not change.** `doctor/status-unpinned` stays a `warning`. Review events keep posting
   only `failure` until the repository sets `vars.GARITA_NEEDS_PERSON_OQ5_CONFIRMED` to `true`, a
-  setting the maintainer makes.
+  setting the maintainer makes; the poster's workflow that reads it arrives with #187.
 
 ## Open questions
 
