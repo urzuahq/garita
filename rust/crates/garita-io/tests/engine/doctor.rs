@@ -722,7 +722,12 @@ fn doctor_reads_the_forge_through_gh_and_passes_when_it_enforces_the_policy() {
     assert_eq!(forge, ["doctor/status-unpinned"], "{report:#?}");
     let open = finding(&report, "doctor/status-unpinned");
     assert_eq!(open.severity, Severity::Warning);
-    assert!(open.message.contains("open question 5"), "{}", open.message);
+    assert!(
+        open.message
+            .contains("`doctor.needs_person_app` is not set"),
+        "{}",
+        open.message
+    );
     assert_eq!(report.exit_code(), 0, "{report:#?}");
 
     fs::write(

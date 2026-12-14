@@ -258,6 +258,8 @@ impl Check {
 pub struct DoctorConfig {
     /// Keyed by the full finding id, such as `doctor/codeowners-drift`.
     pub levels: BTreeMap<String, Severity>,
+    /// The id of the GitHub App that posts `garita/needs-person`, once the repository names it.
+    pub needs_person_app: Option<u64>,
 }
 
 impl DoctorConfig {

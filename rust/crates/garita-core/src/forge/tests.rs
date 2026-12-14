@@ -154,15 +154,16 @@ fn doctor(yaml: &str) -> DoctorConfig {
     Config::parse(yaml).unwrap().doctor
 }
 
-/// The findings, less the `doctor/status-unpinned` warning every run carries while RFC-11 open
-/// question 5 is open.
+/// The findings, less the `doctor/status-unpinned` warning that who posts the status is not fully
+/// verified.
 fn run_with(forge: &Recorded, yaml: &str) -> Vec<Finding> {
     without_open_question(judge(forge, &main(), &policy(yaml), &doctor(yaml)))
 }
 
 fn without_open_question(mut found: Vec<Finding>) -> Vec<Finding> {
-    found
-        .retain(|f| !(f.rule == "doctor/status-unpinned" && f.message.contains("open question 5")));
+    found.retain(|f| {
+        !(f.rule == "doctor/status-unpinned" && f.message.contains("not fully verified"))
+    });
     found
 }
 
@@ -875,7 +876,7 @@ fn unpinned(found: &[Finding]) -> Vec<&str> {
 }
 
 #[test]
-fn who_posts_the_status_carries_a_warning_while_open_question_5_is_open() {
+fn who_posts_the_status_carries_a_warning_while_the_app_is_not_configured() {
     let found = judge(
         &Recorded::healthy(),
         &main(),
@@ -884,7 +885,11 @@ fn who_posts_the_status_carries_a_warning_while_open_question_5_is_open() {
     );
     let warned = unpinned(&found);
     assert_eq!(warned.len(), 1, "{found:#?}");
-    assert!(warned[0].contains("open question 5"), "{}", warned[0]);
+    assert!(
+        warned[0].contains("`doctor.needs_person_app` is not set"),
+        "{}",
+        warned[0]
+    );
     let observing = POLICY.replace("risk:\n", "risk:\n  enforce: false\n");
     let found = judge(
         &Recorded::healthy(),
@@ -914,6 +919,108 @@ fn a_garita_status_pinned_to_no_app_or_to_github_actions_is_status_unpinned() {
             warned[0].contains("`garita/needs-person`, required by ruleset `needs person` (2)")
         );
     }
+}
+
+fn needs_person_app(id: u64) -> String {
+    format!("{POLICY}\ndoctor:\n  needs_person_app: {id}\n")
+}
+
+fn pin_needs_person(forge: &mut Recorded, pin: Value) {
+    forge.edit(NEEDS, |r| {
+        r["rules"][0]["parameters"]["required_status_checks"][0]["integration_id"] = pin;
+    });
+}
+
+#[test]
+fn a_pin_to_the_configured_needs_person_app_passes() {
+    let yaml = needs_person_app(9001);
+    let found = judge(
+        &Recorded::healthy(),
+        &main(),
+        &policy(&yaml),
+        &doctor(&yaml),
+    );
+    let warned = unpinned(&found);
+    assert_eq!(warned.len(), 1, "{found:#?}");
+    assert!(!warned[0].contains("is not set"), "{}", warned[0]);
+    assert!(!warned[0].contains("open question 5"), "{}", warned[0]);
+    assert!(run_with(&Recorded::healthy(), &yaml).is_empty());
+}
+
+#[test]
+fn a_pin_to_another_app_or_none_is_status_unpinned_when_the_app_is_configured() {
+    let yaml = needs_person_app(6_220_299);
+    for (pin, found_says) in [
+        (json!(9001), "9001"),
+        (json!(15368), "15368"),
+        (Value::Null, "no App"),
+    ] {
+        let mut forge = Recorded::healthy();
+        pin_needs_person(&mut forge, pin);
+        let found = run_with(&forge, &yaml);
+        let warned = unpinned(&found);
+        assert_eq!(warned.len(), 1, "{found:#?}");
+        assert!(warned[0].contains("6220299"), "{}", warned[0]);
+        assert!(warned[0].contains(found_says), "{}", warned[0]);
+        assert!(warned[0].contains("`garita/needs-person`"), "{}", warned[0]);
+    }
+}
+
+#[test]
+fn another_garita_status_is_not_judged_against_the_needs_person_app() {
+    let yaml = needs_person_app(6_220_299);
+    let mut forge = Recorded::healthy();
+    pin_needs_person(&mut forge, json!(6_220_299));
+    forge.edit(NEEDS, |r| {
+        let checks = r["rules"][0]["parameters"]["required_status_checks"]
+            .as_array_mut()
+            .unwrap();
+        checks.push(json!({ "context": "garita/other", "integration_id": 9001 }));
+    });
+    let found = run_with(&forge, &yaml);
+    assert!(unpinned(&found).is_empty(), "{found:#?}");
+}
+
+#[test]
+fn a_branch_protection_pin_is_judged_against_the_configured_needs_person_app() {
+    let protection = |app: u64| {
+        json!({
+            "required_status_checks": {
+                "strict": true,
+                "checks": [{ "context": "garita/needs-person", "app_id": app }],
+            },
+            "enforce_admins": { "enabled": true },
+            "allow_force_pushes": { "enabled": false },
+            "allow_deletions": { "enabled": false },
+        })
+    };
+    let path = "/repos/acme/widgets/branches/main/protection";
+    let yaml = needs_person_app(6_220_299);
+    let mut forge = Recorded::healthy();
+    pin_needs_person(&mut forge, json!(6_220_299));
+    forge.set(path, 200, protection(6_220_299));
+    assert!(unpinned(&run_with(&forge, &yaml)).is_empty());
+    forge.set(path, 200, protection(42));
+    let found = run_with(&forge, &yaml);
+    let warned = unpinned(&found);
+    assert_eq!(warned.len(), 1, "{found:#?}");
+    assert!(warned[0].contains("branch protection"), "{}", warned[0]);
+    assert!(warned[0].contains("42"), "{}", warned[0]);
+}
+
+#[test]
+fn without_needs_person_app_any_app_but_actions_passes_and_the_warning_says_why() {
+    let mut forge = Recorded::healthy();
+    pin_needs_person(&mut forge, json!(123));
+    let found = judge(&forge, &main(), &policy(POLICY), &doctor(POLICY));
+    let warned = unpinned(&found);
+    assert_eq!(warned.len(), 1, "{found:#?}");
+    assert!(
+        warned[0].contains("`doctor.needs_person_app` is not set"),
+        "{}",
+        warned[0]
+    );
+    assert!(!warned[0].contains("open question 5"), "{}", warned[0]);
 }
 
 #[test]

@@ -316,7 +316,7 @@ fn needs_person_args() -> Vec<Arg> {
         ),
         flag(
             "--only-failure",
-            "With --post, post the status only when it is failure: a success is judged and reported and nothing is posted, so a run that may not turn the status to passing, such as one started by a review while RFC-11 open question 5 is open, only re-judges toward failure.",
+            "With --post, post the status only when it is failure: a success is judged and reported and nothing is posted, so a run that may not turn the status to passing, such as one started by a review, whose workflow file comes from the pull request's merge ref (RFC-11 §6), only re-judges toward failure.",
         ),
         option(
             "--needs",

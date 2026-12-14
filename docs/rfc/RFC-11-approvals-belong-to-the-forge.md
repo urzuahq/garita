@@ -226,6 +226,14 @@ and a `warning` under `enforce: false`, as every finding without a level of its 
 unknown, which makes the config unreadable there and fails closed. The set of findings that may be
 set grows only by amending this section.
 
+**`doctor.needs_person_app`.** A key of the same section, a positive integer: the id of the App that
+posts `garita/needs-person` (§6). With it set, `doctor/status-unpinned` reports a required
+`garita/needs-person` status pinned to any other `integration_id` (`app_id` in branch protection),
+GitHub Actions or none included, and names the configured id and the one it found. With it unset,
+`doctor` cannot know the App, so any App but GitHub Actions passes. The level stays a `warning`; the
+key does not set it. Anything but a positive integer is a configuration error at
+`doctor.needs_person_app`.
+
 **Accepted risk: admin bypass (decision 1975).** An organization admin or a repository admin can
 bypass the review rules, and the organization accepts that. It is the default stance and no key
 declares it. An admin bypass is the `OrganizationAdmin` actor, the repository `admin` role, or
@@ -378,6 +386,8 @@ passes on the next run of a target-branch poster, such as the next push.
 
 - It is pinned to an App other than GitHub Actions. Pinned to integration 15368, any branch's
   `on: push` workflow with `statuses: write` can post success to another pull request's head.
+  `doctor` learns
+  which App from `doctor.needs_person_app` (§3).
 - The App's key lives only in an environment whose deployment-branch policy allows only the target
   branch, or outside Actions. A key kept as a repository secret is readable by any workflow a branch
   adds. `doctor` reads `GET /repos/{o}/{r}/environments/{env}` and

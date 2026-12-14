@@ -17,8 +17,7 @@ use github::{Actor, Classic, Read, Reader, Ruleset, Unreadable};
 /// The status RFC-11 §6 has garita post for needs with no static path.
 pub const NEEDS_PERSON: &str = "garita/needs-person";
 
-/// The environment that holds the key of the App posting `garita/needs-person` (the proposed
-/// answer to RFC-11 open question 5).
+/// The environment that holds the key of the App posting `garita/needs-person` (RFC-11 §6).
 pub const NEEDS_PERSON_ENVIRONMENT: &str = "garita-needs-person";
 
 /// GitHub Actions' integration id, which any workflow's token posts statuses as.
@@ -645,17 +644,29 @@ impl Judge<'_> {
     }
 
     /// RFC-11 §6, "Who can post it": what `doctor` can verify of who posts a required garita
-    /// status, and a warning for the rest while open question 5 is open.
+    /// status, and a warning for the rest. A required `garita/needs-person` must be pinned to the
+    /// App `doctor.needs_person_app` names; with the key unset, any App but GitHub Actions passes.
     fn status_unpinned(&mut self, reader: &Reader<'_>, target: &str) {
         self.prefix.clear();
         let rule = "doctor/status-unpinned";
+        let configured = self.doctor.needs_person_app;
         for (context, app, by) in std::mem::take(&mut self.statuses) {
-            let why = match app {
-                None => "is pinned to no App, so any token that may write statuses can post it",
-                Some(ACTIONS_APP) => {
-                    "is pinned to GitHub Actions, so any branch's workflow with statuses: write can post it to another pull request's head"
+            let expected = configured.filter(|_| context == NEEDS_PERSON);
+            let why = match (app, expected) {
+                (Some(found), Some(want)) if found == want => continue,
+                (found, Some(want)) => {
+                    let found = found.map_or("no App".to_string(), |id| format!("App {id}"));
+                    format!(
+                        "is pinned to {found}, not the App {want} that `doctor.needs_person_app` names, so another App's token can post it"
+                    )
                 }
-                Some(_) => continue,
+                (None, None) => {
+                    "is pinned to no App, so any token that may write statuses can post it".into()
+                }
+                (Some(ACTIONS_APP), None) => {
+                    "is pinned to GitHub Actions, so any branch's workflow with statuses: write can post it to another pull request's head".into()
+                }
+                (Some(_), None) => continue,
             };
             self.push(
                 Severity::Warning,
@@ -685,11 +696,12 @@ impl Judge<'_> {
                 }
             }
         }
-        self.push(
-            Severity::Warning,
-            rule,
-            "who posts `garita/needs-person` is not fully verified: doctor cannot see a key kept outside Actions, or that the posting job runs no code from the head and takes nothing from the triggering payload (RFC-11 open question 5)".to_string(),
-        );
+        let unverified = if configured.is_some() {
+            "who posts `garita/needs-person` is not fully verified: doctor cannot see a key kept outside Actions, or that the posting job runs no code from the head and takes nothing from the triggering payload"
+        } else {
+            "who posts `garita/needs-person` is not fully verified: doctor cannot tell which App should post it, because `doctor.needs_person_app` is not set, nor see a key kept outside Actions, or that the posting job runs no code from the head and takes nothing from the triggering payload"
+        };
+        self.push(Severity::Warning, rule, unverified.to_string());
     }
 
     fn repository(&mut self, reader: &Reader<'_>, organization: bool) {
