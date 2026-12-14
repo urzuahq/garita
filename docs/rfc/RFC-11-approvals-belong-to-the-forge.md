@@ -504,10 +504,11 @@ configurable the level."
   a `warning`, holds while the key is unset.
 - **What does not change.** Every other finding keeps its level; none of them can be set.
 
-The answer to open question 5, given in chat; it has no decision number. The maintainer was asked
-to confirm open question 5's proposed answer: a dedicated garita needs-person App, its key only in
-the environment `garita-needs-person` with a single branch policy naming `main`, and the poster on
-`main`. They answered on 2026-12-14: "Let's do it. It's good to dog food."
+Decision 3719. The maintainer was asked to confirm open question 5's proposed answer: a dedicated
+garita needs-person App, its key only in the environment `garita-needs-person` with a single branch
+policy naming `main`, and the poster on `main`. They answered in chat on 2026-12-14, after the design
+was explained: "Okay, cool. Let's do it. It's good to dog food." The answer is recorded as decision
+3719, "Confirm", and they then created the App and the environment.
 
 - **The decision.** Open question 5's answer stands as written: the App, where its key lives, the
   environment's branch policy, the poster and its triggers, and how reviews reach it.
