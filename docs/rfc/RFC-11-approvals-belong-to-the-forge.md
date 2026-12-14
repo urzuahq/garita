@@ -394,9 +394,9 @@ passes on the next run of a target-branch poster, such as the next push.
 
 `doctor` cannot verify a key kept outside Actions, or that the job runs no head code (open question
 5). A `pull_request_review` run takes its workflow file from the pull request's merge ref, not the
-target branch. Until that is answered, `doctor/status-unpinned` is a `warning` whenever any of these
-cannot be verified, whatever `enforce` says. So until `doctor` knows the needs-person App's id
-(open question 5) it carries that warning on every repository, one in observe mode included.
+target branch. `doctor/status-unpinned` is a `warning` whenever any of these cannot be verified,
+whatever `enforce` says, and until `doctor` knows the needs-person App's id (open question 5) it
+carries that warning on every repository, one in observe mode included.
 
 **Merge queues.** The status must also be posted on the queue's `merge_group` commit (RFC-1 §7).
 That commit's branch, `gh-readonly-queue/...`, is not one the environment allows, so the status is
@@ -453,7 +453,8 @@ of everything.":
 - **What changes.** The Summary, §1, §2, §5, §6 and Non-goals say garita reads GitHub's computed
   approvals for content-based needs. `garita/needs-person` may pass when they meet group X, fails
   closed on any unreadable state, and is re-judged on `pull_request_review` toward failure only
-  until open question 5 is settled. Open questions 1 and 5 are amended. The Amends entries on
+  until open question 5 is settled (it was, on 2026-12-14; review events now wait on the repository
+  variable `GARITA_NEEDS_PERSON_OQ5_CONFIRMED` instead). Open questions 1 and 5 are amended. The Amends entries on
   `approved`, the RFC-3 non-goal, "Who may merge" and `author_counts` say what 784 changes in RFC-3,
   and that RFC-3's text is amended separately.
 - **What does not change.** The forge counts a class's approvals through its own rules (§3, §4).
@@ -502,16 +503,20 @@ configurable the level."
   a `warning`, holds while the key is unset.
 - **What does not change.** Every other finding keeps its level; none of them can be set.
 
-The answer to open question 5. The maintainer was asked to confirm open question 5's proposed
-answer (a dedicated garita needs-person App, its key only in the environment `garita-needs-person`
-with a single branch policy naming `main`, and the poster on `main`). They answered in chat on
-2026-12-14, relayed by the central orchestrator: "Let's do it. It's good to dog food."
+The answer to open question 5, given in chat; it has no decision number. The maintainer was asked
+to confirm open question 5's proposed answer: a dedicated garita needs-person App, its key only in
+the environment `garita-needs-person` with a single branch policy naming `main`, and the poster on
+`main`. They answered on 2026-12-14: "Let's do it. It's good to dog food."
 
 - **The decision.** Open question 5's answer stands as written: the App, where its key lives, the
   environment's branch policy, the poster and its triggers, and how reviews reach it.
-- **What changes.** Open question 5 is answered. Once the App exists, `doctor` learns its id and
-  `doctor/status-unpinned` reports a `garita/needs-person` requirement pinned to any other App;
-  until then it checks only that the pin names an App other than GitHub Actions.
+- **What changes.** Open question 5 is marked answered, and §3 (the `doctor/status-unpinned`
+  row), §6 ("Who can post it" and the review-event sentence), Phase 1 and the Decision 784 entry
+  now say what waits on what. Once the App exists, its id is written in the repository's garita
+  configuration, which `doctor` reads from the target tip like the rest of the policy (the key is
+  added with that change); `doctor/status-unpinned` then reports a `garita/needs-person`
+  requirement pinned to any other App. Until then `doctor` checks only that the pin names an App
+  other than GitHub Actions.
 - **What does not change.** `doctor/status-unpinned` stays a `warning`. Review events keep posting
   only `failure` until the repository sets `vars.GARITA_NEEDS_PERSON_OQ5_CONFIRMED` to `true`, a
   setting the maintainer makes.
