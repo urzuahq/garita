@@ -248,8 +248,8 @@ Each softened row, and why:
 - `doctor/review-bypassable`: `info` for an admin bypass, which the organization has accepted;
   `warning` for any other bypass, which nobody has.
 - `doctor/status-unpinned`: `warning`. An unpinned status can be forged, but the forge's required
-  review holds on protected paths whatever the status says, and open question 5 leaves the check
-  unverifiable for now.
+  review holds on protected paths whatever the status says, and `doctor` cannot verify the pin to
+  the needs-person App until it knows that App's id (open question 5).
 - `doctor/rules-editable-by-app`: `warning`. The agents' App can reach the rules, which is worth
   fixing, but nothing has accepted it, so it is not `info`.
 - `doctor/review-count-low`: `warning`. Per-path `required_reviewers` may not be available on every
@@ -378,7 +378,9 @@ branch, and on a review that is submitted, dismissed or edited, since that chang
 reports. The status may pass only from a poster that meets the no-head-code rule below. A
 `pull_request_review` run takes its workflow file from the pull request's merge ref, so it cannot
 be that poster. A review event must reach a target-branch poster, for example through
-`workflow_run` or an equivalent. Until open question 5 settles how, a review event cannot turn the
+`workflow_run` or an equivalent, as open question 5's answer does. The poster's workflow (#187,
+not yet merged) passes `--only-failure` to garita for a review event until the repository sets
+`vars.GARITA_NEEDS_PERSON_OQ5_CONFIRMED` to `true`; until then a review event cannot turn the
 status to passing on its own. It only re-judges toward failure, so after an approval the status
 passes on the next run of a target-branch poster, such as the next push.
 
@@ -403,9 +405,9 @@ passes on the next run of a target-branch poster, such as the next push.
 
 `doctor` cannot verify a key kept outside Actions, or that the job runs no head code (open question
 5). A `pull_request_review` run takes its workflow file from the pull request's merge ref, not the
-target branch. Until that is answered, `doctor/status-unpinned` is a `warning` whenever any of these
-cannot be verified, whatever `enforce` says. So until open question 5 is answered `doctor` carries
-that warning on every repository, one in observe mode included.
+target branch. `doctor/status-unpinned` is a `warning` whenever any of these cannot be verified,
+whatever `enforce` says, and until `doctor` knows the needs-person App's id (open question 5) it
+carries that warning on every repository, one in observe mode included.
 
 **Merge queues.** The status must also be posted on the queue's `merge_group` commit (RFC-1 §7).
 That commit's branch, `gh-readonly-queue/...`, is not one the environment allows, so the status is
@@ -431,7 +433,7 @@ not fill a forge review seat either. On a code-owned path a forge review is stil
 - **Phase 1:** #87's stricter-of-two rule (PR #90); §3's checks in `garita doctor`; §6's
   `garita/needs-person` status, passing a content-based need on GitHub's approvals and failing
   closed for a need with no static path; `doctor/merged-with-bypass` (§3). `doctor` keeps
-  `doctor/status-unpinned` as a warning until open question 5 is answered.
+  `doctor/status-unpinned` as a warning until it knows the needs-person App's id (open question 5).
 - **Phase 2:** whatever open question 1 decides.
 
 ## Decided so far
@@ -462,7 +464,8 @@ of everything.":
 - **What changes.** The Summary, §1, §2, §5, §6 and Non-goals say garita reads GitHub's computed
   approvals for content-based needs. `garita/needs-person` may pass when they meet group X, fails
   closed on any unreadable state, and is re-judged on `pull_request_review` toward failure only
-  until open question 5 is settled. Open questions 1 and 5 are amended. The Amends entries on
+  until open question 5 is settled (it was, on 2026-12-14; review events now wait on the repository
+  variable `GARITA_NEEDS_PERSON_OQ5_CONFIRMED` instead). Open questions 1 and 5 are amended. The Amends entries on
   `approved`, the RFC-3 non-goal, "Who may merge" and `author_counts` say what 784 changes in RFC-3,
   and that RFC-3's text is amended separately.
 - **What does not change.** The forge counts a class's approvals through its own rules (§3, §4).
@@ -511,6 +514,25 @@ configurable the level."
   a `warning`, holds while the key is unset.
 - **What does not change.** Every other finding keeps its level; none of them can be set.
 
+Decision 3719. The maintainer was asked to confirm open question 5's proposed answer: a dedicated
+garita needs-person App, its key only in the environment `garita-needs-person` with a single branch
+policy naming `main`, and the poster on `main`. They answered in chat on 2026-12-14, after the design
+was explained: "Okay, cool. Let's do it. It's good to dog food." The answer is recorded as decision
+3719, "Confirm", and they then created the App and the environment.
+
+- **The decision.** Open question 5's answer stands as written: the App, where its key lives, the
+  environment's branch policy, the poster and its triggers, and how reviews reach it.
+- **What changes.** Open question 5 is marked answered, and §3 (the `doctor/status-unpinned`
+  row), §6 ("Who can post it" and the review-event sentence), Phase 1 and the Decision 784 entry
+  now say what waits on what. Once the App exists, its id is written in the repository's garita
+  configuration, which `doctor` reads from the target tip like the rest of the policy (the key is
+  added with that change); `doctor/status-unpinned` then reports a `garita/needs-person`
+  requirement pinned to any other App. Until then `doctor` checks only that the pin names an App
+  other than GitHub Actions.
+- **What does not change.** `doctor/status-unpinned` stays a `warning`. Review events keep posting
+  only `failure` until the repository sets `vars.GARITA_NEEDS_PERSON_OQ5_CONFIRMED` to `true`, a
+  setting the maintainer makes; the poster's workflow that reads it arrives with #187.
+
 ## Open questions
 
 1. **Needs with no static path.** Decision 784 settles that a content-based need passes on GitHub's
@@ -548,17 +570,17 @@ configurable the level."
    and one poster per target branch is assumed. Until it is answered, §6's default holds:
    `doctor/status-unpinned` as a `warning`.
 
-   **Proposed answer, awaiting the maintainer's confirmation (MILE-13).** It is not decided. Until
-   the maintainer confirms it, §6's default holds and `doctor/status-unpinned` stays a `warning`.
+   **Answered (MILE-13).** The maintainer confirmed the answer below on 2026-12-14 (Decided so
+   far). `doctor/status-unpinned` stays a `warning` until `doctor` knows the App's id; then a pin
+   to any other App is reported.
 
    - **The App.** A GitHub App used for nothing else, which the maintainer creates. It is
      installed on the repository with `statuses: write`, `pull_requests: read`, `contents: read`
      and organization `members: read`, and nothing on `administration`, write on `members` or the
      custom properties, so `doctor/rules-editable-by-app` passes it. The ruleset requiring
      `garita/needs-person` pins it to this App's id (`integration_id`). One App and one poster per
-     target branch. Until this answer is confirmed, `doctor` checks only that the pin names an App
-     other than GitHub Actions: it does not know this App's id, so a status pinned to any other
-     App passes that check.
+     target branch. Until `doctor` knows this App's id, it checks only that the pin names an App
+     other than GitHub Actions, so a status pinned to any other App passes that check.
    - **Where its key lives.** Only as a secret of an environment named `garita-needs-person`, the
      name `doctor` reads. No repository or organization secret holds it.
    - **The branch policy on that environment.** Custom branch policies with
