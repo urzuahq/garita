@@ -41,7 +41,7 @@ const RISK_KEYS: &[&str] = &[
     "escalate",
     "people",
 ];
-const DOCTOR_KEYS: &[&str] = &["levels"];
+const DOCTOR_KEYS: &[&str] = &["levels", "needs_person_app"];
 const PERSON_KEYS: &[&str] = &["actor_type", "actor_id"];
 const WEAKENING_KEYS: &[&str] = &["tests", "expected", "skip_markers", "assertions"];
 const ESCALATE_KEYS: &[&str] = &[
@@ -510,6 +510,9 @@ impl Walker {
         let mut doctor = DoctorConfig::default();
         if let Some(v) = f.get("levels") {
             self.levels(v, &mut doctor);
+        }
+        if let Some(v) = f.get("needs_person_app") {
+            doctor.needs_person_app = self.positive_int(v, "doctor.needs_person_app");
         }
         doctor
     }

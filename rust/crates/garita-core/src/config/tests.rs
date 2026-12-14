@@ -1153,6 +1153,37 @@ fn doctor_and_its_levels_reject_unknown_keys_and_wrong_types() {
     );
 }
 
+#[test]
+fn doctor_needs_person_app_names_the_app_that_posts_the_status() {
+    let c = ok("schema_version: 1\ndoctor:\n  needs_person_app: 6220299\n");
+    assert_eq!(c.doctor.needs_person_app, Some(6_220_299));
+    assert_eq!(ok("schema_version: 1\n").doctor.needs_person_app, None);
+    let both = ok(
+        "schema_version: 1\ndoctor:\n  needs_person_app: 7\n  levels:\n    codeowners-drift: info\n",
+    );
+    assert_eq!(both.doctor.needs_person_app, Some(7));
+    assert_eq!(
+        both.doctor.level("doctor/codeowners-drift"),
+        Some(Severity::Info)
+    );
+}
+
+#[test]
+fn doctor_needs_person_app_refuses_what_is_not_a_positive_whole_number() {
+    for bad in ["0", "-5", "\"6220299\"", "1.5", "true", "[1]", "null"] {
+        let yaml = format!("schema_version: 1\ndoctor:\n  needs_person_app: {bad}\n");
+        assert_eq!(paths(&yaml), ["doctor.needs_person_app"], "{bad}");
+    }
+}
+
+#[test]
+fn doctor_still_rejects_an_unknown_key_beside_needs_person_app() {
+    assert_eq!(
+        paths("schema_version: 1\ndoctor:\n  needs_person_app: 7\n  needs_person_apps: 8\n"),
+        ["doctor.needs_person_apps"]
+    );
+}
+
 const STAGED: &str = "schema_version: 1
 stages: [static, test]
 budgets: { stages: skip }
