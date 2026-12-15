@@ -3,7 +3,7 @@ Stable-Id: 01M9X2WHYM841322HJAXNY87P6
 Status: Planned
 Phase: 1
 Track: rfc-13
-Blocked-on: urzua MILE-391 (the decider finding with group and logins)
+Blocked-on: urzua MILE-391 (the decider finding with group and logins), and the first urzua release that ships it, whose version is the threshold below
 Implements: RFC-13
 Depends-on: MILE-10
 ---
@@ -11,7 +11,7 @@ Depends-on: MILE-10
 
 ## What
 
-Finish the urzua adapter of RFC-13's `garita judge` for Phase 1. urzua's "needs decider group X" finding (RFC-13 §4) is named in the verdict. The refusal of every record path in session (`garita/record-in-session`) lifts once urzua reports that finding. This is the verdict urzua's harness calls through its JSON command line before it moves out of urzua.
+Finish the urzua adapter of RFC-13's `garita judge` for Phase 1. urzua's "needs decider group X" finding (RFC-13 §4) is named in the verdict. The refusal of every path inside the urzua check's `globs` in session (RFC-13, Phases; the `garita/record-in-session` cause from `record_cause` in `rust/crates/garita-core/src/judge.rs`) lifts once urzua reports that finding. This is the verdict urzua's harness calls through its JSON command line before it moves out of urzua.
 
 ## Why
 
@@ -20,7 +20,7 @@ Decision 3885, from the maintainer on 2026-12-15, accepts urzua's ADR-109: the h
 ## Done means
 
 - A `diff.decider-required` finding in the shape urzua documents for its MILE-391 puts `{group, source: urzua}` in the verdict's `whom` and names the group in its cause, and the path stays `refuse` (RFC-13 Phase 1), under a test built on urzua's documented example. A finding with no `logins` is `refuse` as well.
-- The refusal lifts only for an urzua at or above the first release that ships MILE-391's finding. That version is named here when urzua releases it, and it is checked against the version garita already reads from the tool's description. With such an urzua, a path inside the urzua check's `globs` is judged by urzua's report instead of `garita/record-in-session`. A test shows a record edit with no gated move is `allow`, and a gated move is `refuse` naming its group.
+- The refusal lifts only for an urzua at or above the first release that ships MILE-391's finding. That version is named here when urzua releases it, and garita compares it as a semantic version against the version it already reads from the tool's description. An unreadable or unparseable version keeps the refusal (next item). With such an urzua, a path inside the urzua check's `globs` is judged by urzua's report instead of `garita/record-in-session`. A test shows a record edit with no gated move is `allow`, and a gated move is `refuse` naming its group.
 - With an urzua below that version, or one whose version cannot be read, `garita/record-in-session` still refuses the path, under a test.
 
 > **Revision log**
