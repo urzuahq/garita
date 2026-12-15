@@ -221,8 +221,10 @@ checks:
     what urzua would have asked about.
   - garita's own `whom` and `why` stand. urzua's are not copied, so a verdict names only the groups
     garita resolved from the decider findings (§4), and in Phase 1 both are empty (§1).
-  - **A `kind` that disagrees with the exit code**, or a report garita cannot read after exit 1, is
-    `check-unreadable` at `error`, and `refuse` (§5). After exit 0, an unreadable report is
+  - **A `kind` that disagrees with the exit code** decides by the stricter of the two. A readable
+    `refuse` or `ask` after exit 0 is still that verdict, since a report garita can read is not
+    `check-unreadable`. `allow` after exit 1, or a report garita cannot read after exit 1, is
+    `check-unreadable` at `error`, and `refuse` (§5). After exit 0, a report garita cannot read is
     `check-unreadable` at `warning`.
   - **Exit 2, `not-run`,** is `check-not-run`, a check that cannot run (§5).
 - **Fast linters are opt-in,** and only when their adapter takes content as input. Tests and builds
