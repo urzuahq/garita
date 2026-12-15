@@ -20,6 +20,7 @@ fn exited(code: i32, stdout: &str) -> Raw {
     Raw::Exited {
         code,
         stdout: stdout.to_string(),
+        version: None,
     }
 }
 
@@ -425,4 +426,115 @@ fn rfc_13_s1_paths_rows_1_to_3_refuse_are_given_to_no_check() {
     let routes = route(&[check], &[refused, protected, policy("docs/c.md")]);
     assert_eq!(routes, [vec!["docs/b.md".to_string(), "docs/c.md".into()]]);
     let _ = PathSource::NoPolicy;
+}
+
+/// urzua's documented `status.decider-group-needed` example (urzua docs/reference/check.md).
+fn decider_group(detail: &str) -> String {
+    format!(
+        r#"{{"rule":"status.decider-group-needed","severity":"info","file":"docs/adr/ADR-0007-use-queue.md","line":null,"message":"docs/adr/ADR-0007-use-queue.md: Status moved from 'Proposed' to 'Accepted'","detail":{{{detail}}}}}"#
+    )
+}
+
+const GROUP_DETAIL: &str = r#""record":"ADR-7","field":"Status","from":"Proposed","to":"Accepted","gate":"type adr to Accepted, Rejected","group":"maintainers","logins":["alice","bob"],"authority_rev":"3f1c0d2e9b7a4c5d6e8f0a1b2c3d4e5f60718293""#;
+
+fn group_causes(detail: &str) -> Vec<Cause> {
+    let c = config(
+        "  records:\n    native: urzua\n    globs: [\"docs/**\"]\n    min_severity: error\n",
+    );
+    let check = session_checks(&c).remove(0);
+    let path = "docs/adr/ADR-0007-use-queue.md";
+    let read = read_run(&check, 1, exited(0, &report(&decider_group(detail), 1)));
+    assert!(clean(&read), "{read:?}");
+    causes_of(&check, path, &read, &[path])
+}
+
+#[test]
+fn mile_14_urzuas_decider_group_finding_is_refused_naming_its_group_and_logins() {
+    let causes = group_causes(GROUP_DETAIL);
+    assert_eq!(causes.len(), 1, "{causes:?}");
+    assert_eq!(causes[0].rule, "urzua/status.decider-group-needed");
+    assert_eq!(
+        causes[0].path.as_deref(),
+        Some("docs/adr/ADR-0007-use-queue.md")
+    );
+    assert!(
+        causes[0].message.contains("`maintainers` (alice, bob)"),
+        "{}",
+        causes[0].message
+    );
+    let new_record = GROUP_DETAIL.replace(r#""from":"Proposed","#, "");
+    assert_eq!(group_causes(&new_record).len(), 1);
+}
+
+#[test]
+fn mile_14_a_decider_group_finding_with_no_one_or_no_group_is_still_refused() {
+    for (detail, says) in [
+        (
+            GROUP_DETAIL.replace(r#""logins":["alice","bob"],"#, ""),
+            "`maintainers`, which lists no one, so there is no one to ask",
+        ),
+        (
+            GROUP_DETAIL.replace(r#"["alice","bob"]"#, "[]"),
+            "`maintainers`, which lists no one, so there is no one to ask",
+        ),
+        (
+            GROUP_DETAIL.replace(r#""group":"maintainers","#, ""),
+            "a decider group garita could not read, so there is no one to ask",
+        ),
+        (String::new(), "a decider group garita could not read"),
+    ] {
+        let causes = group_causes(&detail);
+        assert_eq!(causes.len(), 1, "{detail}");
+        assert_eq!(causes[0].rule, "urzua/status.decider-group-needed");
+        assert!(causes[0].message.contains(says), "{}", causes[0].message);
+    }
+}
+
+#[test]
+fn mile_14_urzuas_version_is_compared_as_a_semantic_version() {
+    assert_eq!(semver("0.4.28"), Some((0, 4, 28)));
+    assert!(reports_decider_group(Some("0.4.28")));
+    assert!(reports_decider_group(Some("0.4.100")));
+    assert!(reports_decider_group(Some("0.5.0")));
+    assert!(reports_decider_group(Some("1.0.0")));
+    for below in [
+        "0.4.27",
+        "0.4.3",
+        "0.3.99",
+        "0.4.28-rc.1",
+        "v0.4.28",
+        "0.4",
+        "0.4.28.1",
+        "0.4.x",
+        "",
+        " 0.4.28",
+        "0.4.+28",
+    ] {
+        assert!(!reports_decider_group(Some(below)), "{below}");
+    }
+    assert!(!reports_decider_group(None));
+}
+
+#[test]
+fn mile_14_only_an_urzua_at_the_decider_finding_version_judges_records() {
+    let run = |check: &SessionCheck, version: Option<&str>| {
+        let raw = Raw::Exited {
+            code: 0,
+            stdout: report("", 1),
+            version: version.map(String::from),
+        };
+        read_run(check, 1, raw).unwrap().judges_records
+    };
+    let check = urzua("[\"docs/**\"]");
+    assert!(run(&check, Some("0.4.28")));
+    assert!(!run(&check, Some("0.4.27")));
+    assert!(!run(&check, Some("garbage")));
+    assert!(!run(&check, None));
+    let other = SessionCheck {
+        form: CheckForm::Native {
+            tool: "other".into(),
+        },
+        ..check
+    };
+    assert!(!run(&other, Some("0.4.28")));
 }

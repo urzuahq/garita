@@ -88,6 +88,7 @@ impl SessionRunner for NativeRunner {
                 (Some(code), _) => Raw::Exited {
                     code,
                     stdout: f.stdout,
+                    version: Some(description.version.clone()),
                 },
                 (None, Some(signal)) => Raw::Killed(format!("was killed by signal {signal}")),
                 (None, None) => Raw::Killed("was killed before it finished".to_string()),

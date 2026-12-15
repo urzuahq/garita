@@ -194,13 +194,9 @@ fn answer(
                 }
                 _ => Vec::new(),
             };
-            for check in checks.iter().filter(|c| c.is_urzua()) {
-                for p in policy.paths.iter().filter(|p| check.owns(&p.path)) {
-                    causes.push(judge::record_cause(check, &p.path));
-                }
-            }
             let ran = run_checks(request, &root, &checks, &policy.paths, runner, deadline)
                 .map_err(policy::not_run)?;
+            causes.extend(record_causes(&ran, &policy.paths));
             let asked: Vec<&str> = request.paths.iter().map(|(p, _)| p.as_str()).collect();
             for (check, given, reads, took) in ran {
                 for (path, read) in &reads {
@@ -255,6 +251,26 @@ fn answer(
     Ok(Box::new(judge::into_report(
         verdict, detail, entries, findings,
     )))
+}
+
+/// `garita/record-in-session` for each path an urzua check owns, unless that urzua reports the
+/// decider group a change needs and its run on the path read whole.
+fn record_causes(ran: &[Ran<'_>], paths: &[PathAnswer]) -> Vec<Cause> {
+    let mut causes = Vec::new();
+    for (check, _, reads, _) in ran.iter().filter(|r| r.0.is_urzua()) {
+        for p in paths.iter().filter(|p| check.owns(&p.path)) {
+            let judged = reads.iter().any(|(path, read)| {
+                *path == p.path
+                    && read
+                        .as_ref()
+                        .is_ok_and(|r| r.judges_records && r.warning.is_none())
+            });
+            if !judged {
+                causes.push(judge::record_cause(check, &p.path));
+            }
+        }
+    }
+    causes
 }
 
 type Ran<'a> = (

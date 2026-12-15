@@ -9,7 +9,7 @@ use garita_core::report::{CheckStatus, ErrorKind, RunStatus, Severity};
 use garita_core::verdict::Kind;
 use garita_io::engine::{self, NativeRunner, SessionRunner};
 
-use crate::judge::{CONFIG, Fixture, about_runs, paths, rules};
+use crate::judge::{CONFIG, Fixture, about_runs, paths, rules, verdict};
 
 const URZUA_CONFIG: &str = "schema_version: 2
 record_types:
@@ -37,6 +37,9 @@ fn describe(contract: &str, stdin_path: bool) -> String {
         "metrics":["files"],"args":[{{"name":"--config","kind":"option","type":"path"}}{stdin}]}}]}}"#
     )
 }
+
+/// urzua's documented `status.decider-group-needed` example, on the path asked.
+const DECIDER: &str = r#"{"rule":"status.decider-group-needed","severity":"info","file":"docs/adr/ADR-1.md","line":null,"message":"docs/adr/ADR-1.md: Status moved from 'Draft' to 'Accepted'","detail":{"record":"ADR-1","field":"Status","from":"Draft","to":"Accepted","gate":"type adr to Accepted","group":"maintainers","logins":["alice","bob"],"authority_rev":"3f1c0d2e9b7a4c5d6e8f0a1b2c3d4e5f60718293"}}"#;
 
 fn clean() -> &'static str {
     r#"{"status":"ok","blocking":false,"findings":[],"examined":{"files":1},"next_action":null,"next_action_reason":null,"next_action_inputs":[]}"#
@@ -66,6 +69,11 @@ impl Fake {
                 ),
         )
         .unwrap();
+        fs::write(
+            fake.dir.join("decider.json"),
+            clean().replace("\"findings\":[]", &format!("\"findings\":[{DECIDER}]")),
+        )
+        .unwrap();
         let here = fake.dir.display();
         let script = format!(
             "#!/bin/sh\n\
@@ -82,6 +90,7 @@ impl Fake {
              garbage) echo oops; exit 0;;\n\
              not-run) echo '{{\"status\":\"not-run\",\"error\":\"cannot\"}}'; exit 2;;\n\
              unknown) cat \"$here/unknown.json\"; exit 1;;\n\
+             decider) cat \"$here/decider.json\"; exit 0;;\n\
              esac\n\
              exit 9\n"
         );
@@ -305,43 +314,108 @@ fn rfc_13_s3_the_real_runner_stops_at_the_calls_ceiling_with_not_run() {
     assert_eq!(report.verdict, None);
 }
 
-/// The installed urzua, when it is one this runner speaks to: contract 1 and `--stdin-path`.
-fn real_urzua() -> bool {
-    let Ok(out) = Command::new("urzua").arg("describe").output() else {
-        return false;
-    };
-    let Ok(d) = garita_core::native::read_describe(&String::from_utf8_lossy(&out.stdout)) else {
-        return false;
-    };
+fn at_version(f: &Fixture, version: &str) -> Fake {
+    let fake = Fake::new(f);
+    fake.describe(&describe("1.0", true).replace("\"0.4.17\"", &format!("\"{version}\"")));
+    fake
+}
+
+#[test]
+fn mile_14_an_urzua_that_reports_decider_groups_judges_a_record_edit() {
+    let f = fixture();
+    let fake = at_version(&f, "0.4.28");
+    let report = f.judge_by(&[("docs/adr/ADR-1.md", b"x")], fake.runner());
+    assert_eq!(rules(&report), []);
+    assert_eq!(verdict(&report).kind, Kind::Allow);
+}
+
+#[test]
+fn mile_14_a_gated_move_is_refused_naming_urzuas_decider_group() {
+    let f = fixture();
+    let fake = at_version(&f, "0.4.28");
+    fake.mode("decider");
+    let report = f.judge_by(&[("docs/adr/ADR-1.md", b"x")], fake.runner());
+    let v = verdict(&report);
+    assert_eq!(v.kind, Kind::Refuse);
+    assert!(v.whom.is_empty() && v.why.is_empty());
+    assert_eq!(
+        rules(&report),
+        [(
+            "urzua/status.decider-group-needed",
+            Some("docs/adr/ADR-1.md")
+        )]
+    );
+    assert!(
+        v.reasons[0].message.contains("`maintainers` (alice, bob)"),
+        "{}",
+        v.reasons[0].message
+    );
+    assert_eq!(report.checks[0].status, CheckStatus::Fail);
+}
+
+#[test]
+fn mile_14_an_older_or_unreadable_urzua_version_keeps_records_refused_in_session() {
+    for version in ["0.4.27", "0.4.28-rc.1", "latest"] {
+        let f = fixture();
+        let fake = at_version(&f, version);
+        let report = f.judge_by(&[("docs/adr/ADR-1.md", b"x")], fake.runner());
+        assert_eq!(
+            rules(&report),
+            [("garita/record-in-session", Some("docs/adr/ADR-1.md"))],
+            "{version}"
+        );
+        fake.mode("decider");
+        let report = f.judge_by(&[("docs/adr/ADR-1.md", b"x")], fake.runner());
+        assert_eq!(
+            rules(&report),
+            [
+                ("garita/record-in-session", Some("docs/adr/ADR-1.md")),
+                (
+                    "urzua/status.decider-group-needed",
+                    Some("docs/adr/ADR-1.md")
+                )
+            ],
+            "{version}"
+        );
+    }
+}
+
+/// The installed urzua's version, when it is one this runner speaks to: contract 1 and
+/// `--stdin-path`.
+fn real_urzua() -> Option<String> {
+    let out = Command::new("urzua").arg("describe").output().ok()?;
+    let d = garita_core::native::read_describe(&String::from_utf8_lossy(&out.stdout)).ok()?;
     let version: Vec<u64> = d
         .version
         .split('.')
         .map(|p| p.parse().unwrap_or(0))
         .collect();
-    d.contract_version.starts_with("1.")
+    let speaks = d.contract_version.starts_with("1.")
         && version >= vec![0, 4, 17]
         && d.gate()
-            .is_ok_and(|g| g.takes(garita_core::native::STDIN_PATH))
+            .is_ok_and(|g| g.takes(garita_core::native::STDIN_PATH));
+    speaks.then_some(d.version)
 }
 
 #[test]
 fn rfc_13_phase_1_the_installed_urzua_judges_the_proposed_bytes() {
-    if !real_urzua() {
+    let Some(version) = real_urzua() else {
         eprintln!("skipped: no urzua >= 0.4.17 speaking contract 1 on PATH");
         return;
-    }
+    };
+    let expected: &[(&str, Option<&str>)] =
+        if garita_core::judge::reports_decider_group(Some(&version)) {
+            &[]
+        } else {
+            &[("garita/record-in-session", Some("docs/adr/ADR-1.md"))]
+        };
     let f = fixture();
     let proposed = b"---\nStatus: Bogus\n---\n# ADR-1 x\n";
     let report = f.judge_by(
         &[("docs/adr/ADR-1.md", proposed)],
         Arc::new(NativeRunner::new()),
     );
-    assert_eq!(
-        rules(&report),
-        [("garita/record-in-session", Some("docs/adr/ADR-1.md"))],
-        "{:#?}",
-        report.findings
-    );
+    assert_eq!(rules(&report), expected, "{:#?}", report.findings);
     assert_ne!(report.checks[0].status, CheckStatus::NotRun);
     assert!(
         report
