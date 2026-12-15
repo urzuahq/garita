@@ -52,7 +52,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: urzuahq/platform/ci/actions/install-knope@9682b81b3a90e091ddb859b2906a5dd88a8d2aa7 # v0.11.1
+      - uses: urzuahq/platform/ci/actions/install-knope@2e4d95fb8c9f1ffd8d26c260365709c319fd2331 # v0.11.2
       # knope.toml's prepare-release runs `cargo check` to refresh Cargo.lock after the bump.
       - name: install the pinned toolchain (rustup auto-detects rust-toolchain.toml)
         run: rustup show
