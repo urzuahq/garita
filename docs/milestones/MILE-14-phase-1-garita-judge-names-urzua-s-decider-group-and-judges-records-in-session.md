@@ -20,7 +20,7 @@ Decision 3885, from the maintainer on 2026-12-15, accepts urzua's ADR-109: the h
 ## Done means
 
 - A `diff.decider-required` finding in the shape urzua documents for its MILE-391 is `refuse` (RFC-13 Phase 1) with a cause in `reasons` that names the group, under a test built on urzua's documented example. `whom` stays empty, since RFC-13 §6 fills it only for `ask`, which is Phase 2. A finding with no `logins` is `refuse` as well.
-- The refusal lifts only for an urzua at or above the first release that ships MILE-391's finding. That version is named here when urzua releases it, and garita compares it as a semantic version against the version it already reads from the tool's description. An unreadable or unparseable version keeps the refusal (next item). With such an urzua, a path inside the urzua check's `globs` is judged by urzua's report instead of `garita/record-in-session`. A test shows a record edit with no gated move is `allow`, and a gated move is `refuse` naming its group.
+- The refusal lifts only for an urzua at or above the first release that ships MILE-391's finding. That version is named here when urzua releases it, and garita compares it as a semantic version against the version it already reads from the tool's description. An unreadable or unparseable version keeps the refusal (next item). With such an urzua, a path inside the urzua check's `globs` is judged by urzua's report instead of `garita/record-in-session`. A test shows a record edit with no gated move is `allow`, and a gated move is `refuse` with its group named in the cause.
 - With an urzua below that version, or one whose version cannot be read, `garita/record-in-session` still refuses the path, under a test.
 
 > **Revision log**
