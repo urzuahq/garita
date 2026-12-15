@@ -34,7 +34,7 @@ pub const SOURCE: &str = "garita";
 pub const DECIDER_RULE: &str = "diff.decider-required";
 /// urzua's finding for a gated status move, naming its decider group in `detail` (urzua MILE-391).
 pub const DECIDER_GROUP_RULE: &str = "status.decider-group-needed";
-// The first urzua release expected to ship MILE-391; confirm against urzua's release before MILE-14 is Done.
+// urzua 0.4.28 is the first release that ships MILE-391's finding.
 pub const URZUA_DECIDER_FINDING_SINCE: (u64, u64, u64) = (0, 4, 28);
 
 /// A plain `major.minor.patch`; anything else, a pre-release included, is unreadable.
