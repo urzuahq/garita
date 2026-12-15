@@ -20,11 +20,11 @@ Decision 3885, from the maintainer on 2026-12-15, accepts urzua's ADR-109: the h
 ## Done means
 
 - A `diff.decider-required` finding in the shape urzua documents for its MILE-391 puts `{group, source: urzua}` in the verdict's `whom` and names the group in its cause, and the path stays `refuse` (RFC-13 Phase 1), under a test built on urzua's documented example. A finding with no `logins` is `refuse` as well.
-- With an urzua that reports the finding, a path inside the urzua check's `globs` is judged by urzua's report instead of `garita/record-in-session`. A test shows a record edit with no gated move is `allow`, and a gated move is `refuse` naming its group.
-- With an older urzua, or one whose version cannot be read, `garita/record-in-session` still refuses the path, under a test.
+- The refusal lifts only for an urzua at or above the first release that ships MILE-391's finding. That version is named here when urzua releases it, and it is checked against the version garita already reads from the tool's description. With such an urzua, a path inside the urzua check's `globs` is judged by urzua's report instead of `garita/record-in-session`. A test shows a record edit with no gated move is `allow`, and a gated move is `refuse` naming its group.
+- With an urzua below that version, or one whose version cannot be read, `garita/record-in-session` still refuses the path, under a test.
 
 > **Revision log**
 >
 > | Date | Change | Class |
 > |---|---|---|
-> | 2026-12-15 | Filed, `Status: Planned`. **Why:** decision 3885 (ADR-109 accepted); the orchestrator asked for this adapter as P0 behind MILE-13. | structural |
+> | 2026-12-15 | Filed, `Status: Planned`. **Why:** decision 3885 (ADR-109 accepted); the orchestrator asked for this adapter as P0, ranked after MILE-13. That is priority, not a dependency: neither needs the other built. | structural |
