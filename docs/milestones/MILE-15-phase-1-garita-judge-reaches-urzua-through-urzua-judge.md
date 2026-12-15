@@ -1,0 +1,32 @@
+---
+Stable-Id: 01M9XHFK0SF06W1WDX6WSGWV0P
+Status: Planned
+Phase: 1
+Track: rfc-13
+Blocked-on: urzua 0.4.28 (urzua judge, its MILE-431), and the RFC-13 amendment that defines the switch
+Implements: RFC-13
+Depends-on: MILE-14
+---
+# 15 — Phase 1: garita judge reaches urzua through urzua judge
+
+## What
+
+Build RFC-13 §2's switch: with urzua 0.4.28 or later whose `describe` lists `judge`, the native urzua session check sends one RFC-7 judge query to `urzua judge` and takes urzua's verdict into garita's own. Older urzua keeps `urzua check --stdin-path`.
+
+## Why
+
+Decision 3885, from the maintainer on 2026-12-15, accepts urzua's ADR-109: the agent harness moves out of urzua and calls `garita judge` for one verdict. For that verdict to cover what urzua's editor hook refuses, its guardrails included and not only its check findings, garita has to take urzua's own verdict. urzua's harness extraction plan names this step 1g, 2026-12-18 to 12-22. urzua 0.4.28 ships `urzua judge` (urzua's MILE-431).
+
+## Done means
+
+- With an urzua at 0.4.28 or later whose `describe` lists `judge`, the native urzua check runs `urzua judge` once with every path that is the check's. The query is an RFC-7 judge query with `base` and `person` null and each path's bytes in standard base64. A test with a stand-in urzua shows the query it received.
+- urzua's `verdict.kind` decides those paths: `allow` allows, and `refuse` refuses with each of urzua's `reasons` as a cause under `urzua/<rule>`. urzua's `ask` is `refuse` in Phase 1. garita's `whom` and `why` are not taken from urzua's verdict. Each case has a test.
+- urzua's exit 2 (`not-run`) and an unreadable report are a check that cannot run (RFC-13 §5), and a record path stays refused, under a test.
+- With an urzua below 0.4.28, or one whose `describe` lists no `judge`, garita runs `urzua check --stdin-path` as before, under a test.
+- A test against a real urzua 0.4.28 refuses a gated status move with `urzua/status.decider-group-needed` and allows a prose edit to the same record.
+
+> **Revision log**
+>
+> | Date | Change | Class |
+> |---|---|---|
+> | 2026-12-15 | Filed, `Status: Planned`. **Why:** decision 3885 (ADR-109 accepted); the orchestrator asked for step 1g of urzua's harness extraction plan as its own milestone after MILE-14. | structural |
