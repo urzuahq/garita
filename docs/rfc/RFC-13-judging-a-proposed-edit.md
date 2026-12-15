@@ -18,8 +18,9 @@ Author: beauwilliams
 > Amended 2026-12-15 for urzua's ADR-109, which decision 3885 accepted: the agent harness moves out
 > of urzua and calls `garita judge` for one verdict. With urzua 0.4.28 or later, garita reaches urzua
 > through `urzua judge` and takes urzua's verdict into its own (§2). urzua's decider finding is
-> `status.decider-group-needed`, as urzua shipped it (§4). urzua's context stays in the work tree, as
-> decision 1977 holds it.
+> `status.decider-group-needed`, as urzua shipped it (§4). Under `urzua judge`, urzua reads its
+> configuration and authority table at the target ref's commit, not in the work tree (decision
+> 3958).
 
 ## Summary
 
@@ -197,12 +198,13 @@ checks:
   else.
 - **How urzua runs.** With urzua 0.4.28 or later whose `describe` lists `judge`, garita runs
   `urzua judge` once, with every path that is the check's, and sends an agent-cli-kit RFC-7 judge
-  query on stdin. In that query, `base` and `person` are null in Phase 1 (`person` is `--person` from
-  Phase 2), and each path carries its proposed bytes in standard base64. urzua judges each path as
-  its editor hook does, adds the findings `check --stdin-path` gives, prints an RFC-7 judge report
-  and writes nothing. `base: null` keeps urzua's context in the work tree (Decided so far, e). A
-  commit there would read urzua's configuration and authority table at that commit, which is the
-  hardened profile's concern. With an older urzua, or one whose `describe` lists no `judge`, garita
+  query on stdin. In that query, `base` is the full commit id of the fetched target ref, the commit
+  RFC-12 reads the policy at. `person` is null in Phase 1 (`--person` from Phase 2), and each path
+  carries its proposed bytes in standard base64. urzua judges each path as its editor hook does,
+  adds the findings `check --stdin-path` gives, prints an RFC-7 judge report and writes nothing.
+  With that `base`, urzua reads its configuration, its authority table and each record's committed
+  state at the target ref, so a gate an agent removes in the work tree still applies. It still
+  finds the file a write reaches in the work tree (decision 3958). With an older urzua, or one whose `describe` lists no `judge`, garita
   runs `urzua check --stdin-path <path>` (urzua 0.4.17 or later) with the proposed bytes on stdin,
   one run per path, in parallel. Either way, urzua reports nothing for a path outside its record
   directories, so garita skips it for any path
@@ -247,7 +249,8 @@ says how.
 
 - **Context from the work tree.** A check that needs other files to judge one (urzua's
   configuration and decider groups, the previous version of a path, the records it links to) runs
-  once against the work tree with the proposed paths in place (Decided so far, e).
+  once against the work tree with the proposed paths in place (Decided so far, e). `urzua judge` is
+  the exception: it reads that context at the target ref's commit (decision 3958).
 - **Reading at a commit** (the tool's configuration and the context at the target ref, with
   work-tree discovery off) resists a session that edits them to change its own verdict. That is
   the optional hardened profile's concern (RFC-1 §1), not this record's.
@@ -399,6 +402,16 @@ path is reported with a next_action, not session-ending" (decision 1977):
   infrastructure; so is a call that runs past its 10 s ceiling (§1, §3).
 - **A write judged after it lands is reported with a `next_action`** (§1), and the session goes
   on.
+
+Decided by the maintainer on 2026-12-15 on the status page, in answer to "garita judge: send urzua
+the work tree (null) or the target ref's commit as base?": "sha: send the target ref's commit"
+(decision 3958):
+
+- **urzua at the target ref under `urzua judge`** (§2). garita sends the full commit id of the
+  fetched target ref as `base`. urzua reads its configuration, its authority table and each record's
+  committed state at that commit, so editing them in the work tree does not change urzua's verdict.
+  This restates (e) for `urzua judge` only. A check run through `check --stdin-path` still finds its
+  context in the work tree. The verdict stays steering, as decision 1977 holds it.
 
 ## Open questions
 
