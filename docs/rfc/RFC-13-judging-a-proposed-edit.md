@@ -210,13 +210,21 @@ checks:
   a non-record file does not pay urzua's cost. The check's `globs` name exactly those
   directories; with none, urzua runs on every path, and its silence outside its record
   directories is a pass, not a `no-op`.
-- **urzua's verdict.** Under `urzua judge`, the report's `verdict.kind` is the check's word for its
-  paths. Each of its `reasons` passes through as a cause under `urzua/<rule>`, with its path and
-  message. In Phase 1, urzua's `ask` is `refuse`, since garita builds no `ask` before Phase 2.
-  garita's own `whom` and `why` stand: urzua's are not copied, so a verdict names only the groups
-  garita resolved from the decider findings (§4). Exit 0 is `allow`, and exit 1 is `ask` or
-  `refuse`. Exit 2, `not-run`, is a check that cannot run (§5). The report's `findings` are read as
-  any gate report's are, so a decider finding still decides as §4 says.
+- **urzua's verdict.** Under `urzua judge`, the report's `verdict.kind` is urzua's word for the
+  check's paths, and garita reads it with the exit code:
+  - **`allow` with exit 0** allows, unless a finding refuses the path. The report's `findings` are
+    read as any gate report's are, so a decider finding (§4) refuses even under urzua's `allow`.
+  - **`refuse` with exit 1** refuses. Each of urzua's `reasons` passes through as a cause under
+    `urzua/<rule>`, with its path and message.
+  - **`ask` with exit 1** is `refuse` in Phase 1, since garita builds no `ask` before Phase 2. Each
+    entry of urzua's `why` becomes a cause under `urzua/<rule>` on its path, so the refusal names
+    what urzua would have asked about.
+  - garita's own `whom` and `why` stand. urzua's are not copied, so a verdict names only the groups
+    garita resolved from the decider findings (§4), and in Phase 1 both are empty (§1).
+  - **A `kind` that disagrees with the exit code**, or a report garita cannot read after exit 1, is
+    `check-unreadable` at `error`, and `refuse` (§5). After exit 0, an unreadable report is
+    `check-unreadable` at `warning`.
+  - **Exit 2, `not-run`,** is `check-not-run`, a check that cannot run (§5).
 - **Fast linters are opt-in,** and only when their adapter takes content as input. Tests and builds
   never run in session: they need the whole tree, take longer than the budget, and run code the
   change wrote.
@@ -335,7 +343,9 @@ contract (RFC-1 §5).
   3 s. Needs RFC-12 Phase 1. Below urzua 0.4.28, a change to a field a decider gate covers produces
   no finding, so every path inside the urzua check's `globs` is `refuse` in session
   (`garita/record-in-session`). From urzua 0.4.28, which ships `status.decider-group-needed`,
-  urzua's report judges those paths (MILE-14), and garita reaches urzua through `urzua judge` (§2).
+  urzua's report judges those paths, and garita reaches urzua through `urzua judge` (§2). MILE-14
+  builds §4's finding and the version gate, and MILE-15 builds the switch to `urzua judge`. Until
+  they ship, garita 0.6.1 matches only `diff.decider-required` and runs `check --stdin-path`.
 - **Phase 2:** `--person` and `ask` for decider findings, after RFC-12 Phase 3 builds the session
   answer. urzua's timeout drops to 1.5 s when its corpus cache ships.
 - **Phase 3:** the `input` part for the built-in adapters whose tools take content without a file,
