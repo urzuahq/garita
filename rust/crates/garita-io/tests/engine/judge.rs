@@ -45,6 +45,7 @@ fn passes() -> Raw {
     Raw::Exited {
         code: 0,
         stdout: clean(1),
+        version: None,
     }
 }
 
@@ -526,6 +527,7 @@ fn rfc_13_s2_nothing_is_quiet_in_session_and_quiet_is_a_warning() {
     let quiet = Stub::new(|_| Raw::Exited {
         code: 0,
         stdout: clean(0),
+        version: None,
     });
     let report = f.judge(&[("docs/adr/ADR-1.md", b"x")], quiet);
     assert_eq!(
@@ -548,7 +550,11 @@ fn rfc_13_s5_a_quiet_or_unknown_run_at_exit_0_still_refuses_on_the_errors_it_rep
             clean(examined).replace("\"findings\":[]", &format!("\"findings\":[{findings}]"));
         let report = f.judge(
             &[("docs/adr/ADR-1.md", b"x")],
-            once(Raw::Exited { code: 0, stdout }),
+            once(Raw::Exited {
+                code: 0,
+                stdout,
+                version: None,
+            }),
         );
         assert_eq!(
             rules(&report),
@@ -589,6 +595,7 @@ fn rfc_13_s5_a_check_that_cannot_run_allows_with_a_warning() {
             Raw::Exited {
                 code: 0,
                 stdout: "oops".into(),
+                version: None,
             },
         ),
         (
@@ -596,6 +603,7 @@ fn rfc_13_s5_a_check_that_cannot_run_allows_with_a_warning() {
             Raw::Exited {
                 code: 2,
                 stdout: clean(1),
+                version: None,
             },
         ),
         (
@@ -603,6 +611,7 @@ fn rfc_13_s5_a_check_that_cannot_run_allows_with_a_warning() {
             Raw::Exited {
                 code: 0,
                 stdout: unknown,
+                version: None,
             },
         ),
     ];
@@ -637,6 +646,7 @@ fn rfc_1_s1_a_non_zero_exit_garita_cannot_read_still_refuses() {
             Raw::Exited {
                 code: 1,
                 stdout: "oops".into(),
+                version: None,
             },
         ),
         (
@@ -644,6 +654,7 @@ fn rfc_1_s1_a_non_zero_exit_garita_cannot_read_still_refuses() {
             Raw::Exited {
                 code: 1,
                 stdout: blocks_quietly,
+                version: None,
             },
         ),
         (
@@ -651,6 +662,7 @@ fn rfc_1_s1_a_non_zero_exit_garita_cannot_read_still_refuses() {
             Raw::Exited {
                 code: 1,
                 stdout: unknown,
+                version: None,
             },
         ),
         (
@@ -658,6 +670,7 @@ fn rfc_1_s1_a_non_zero_exit_garita_cannot_read_still_refuses() {
             Raw::Exited {
                 code: 139,
                 stdout: clean(1),
+                version: None,
             },
         ),
     ];
@@ -739,6 +752,7 @@ fn rfc_13_s4_a_decider_finding_is_refused() {
                 r#""findings":[{{"rule":"diff.decider-required","severity":"warning","file":"docs/adr/ADR-1.md","message":"ADR-1 Status Draft to Accepted needs deciders","needs":{{"group":"deciders","logins":["alice"],"resolved_at":"{base}"}}}}]"#
             ),
         ),
+        version: None,
     }
     });
     let report = f.judge(&[("docs/adr/ADR-1.md", b"x")], stub);

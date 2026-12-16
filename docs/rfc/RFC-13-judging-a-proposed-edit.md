@@ -15,6 +15,13 @@ Author: beauwilliams
 > boundary at the forge's required review on protected paths. See Decided so far. This record
 > stays a Draft.
 
+> Amended 2026-12-15 for urzua's ADR-109, which decision 3885 accepted: the agent harness moves out
+> of urzua and calls `garita judge` for one verdict. With urzua 0.4.28 or later, garita reaches urzua
+> through `urzua judge` and takes urzua's verdict into its own (§2). urzua's decider finding is
+> `status.decider-group-needed`, as urzua shipped it (§4). Under `urzua judge`, urzua reads its
+> configuration and authority table at the target ref's commit, not in the work tree (decision
+> 3958).
+
 ## Summary
 
 RFC-12 lets the agent harness ask, before a write, whether a path needs a person. It cannot ask
@@ -127,17 +134,18 @@ a file outside the call, counts against every path.
     "verdict": "ask",
     "whom": [ { "group": "deciders", "source": "urzua" } ],
     "why": [ { "path": "docs/adr/ADR-4-x.md", "check": "records",
-               "rule": "diff.decider-required" } ],
+               "rule": "status.decider-group-needed" } ],
     "reasons": [],
     "bound": [ { "path": "docs/adr/ADR-4-x.md", "sha256": "<hex>" } ],
     "paths": [ { "path": "docs/adr/ADR-4-x.md", "sha256": "<hex>", "kind": "allow",
                  "reason": "no-person-needed", "verdict": "ask" } ],
     "checks": [ { "name": "records", "status": "pass", "duration_ms": 1900,
-                  "findings": [ { "rule": "diff.decider-required", "severity": "error",
+                  "findings": [ { "rule": "status.decider-group-needed", "severity": "info",
                                   "file": "docs/adr/ADR-4-x.md", "message": "…",
-                                  "record": "ADR-4", "field": "Status",
-                                  "from": "Draft", "to": "Accepted", "gate": "…",
-                                  "group": "deciders", "logins": ["…"] } ] } ]
+                                  "detail": { "record": "ADR-4", "field": "Status",
+                                              "from": "Draft", "to": "Accepted", "gate": "…",
+                                              "group": "deciders", "logins": ["…"],
+                                              "authority_rev": "<commit>" } } ] } ]
   }
 }
 ```
@@ -188,13 +196,39 @@ checks:
 
 - **The default is urzua alone.** A repository with no check marked runs RFC-12's query and nothing
   else.
-- **How urzua runs.** `urzua check --stdin-path <path>`, from urzua 0.4.17, with the proposed bytes
-  on stdin: one run per path, in parallel. It prints its JSON report and writes nothing. urzua
-  reports nothing for a path outside its record directories, so garita skips it for any path
+- **How urzua runs.** With urzua 0.4.28 or later whose `describe` lists `judge`, garita runs
+  `urzua judge` once, with every path that is the check's, and sends an agent-cli-kit RFC-7 judge
+  query on stdin. In that query, `base` is the full commit id of the fetched target ref, the commit
+  RFC-12 reads the policy at. `person` is null in Phase 1 (`--person` from Phase 2), and each path
+  carries its proposed bytes in standard base64. urzua judges each path as its editor hook does,
+  adds the findings `check --stdin-path` gives, prints an RFC-7 judge report and writes nothing.
+  With that `base`, urzua reads its configuration, its authority table and each record's committed
+  state at the target ref, so a gate an agent removes in the work tree still applies. It still
+  finds the file a write reaches in the work tree (decision 3958). With an older urzua, or one whose `describe` lists no `judge`, garita
+  runs `urzua check --stdin-path <path>` (urzua 0.4.17 or later) with the proposed bytes on stdin,
+  one run per path, in parallel. Either way, urzua reports nothing for a path outside its record
+  directories, so garita skips it for any path
   outside the check's `globs`, read at the target ref and matched folded (below), and an edit to
   a non-record file does not pay urzua's cost. The check's `globs` name exactly those
   directories; with none, urzua runs on every path, and its silence outside its record
   directories is a pass, not a `no-op`.
+- **urzua's verdict.** Under `urzua judge`, the report's `verdict.kind` is urzua's word for the
+  check's paths, and garita reads it with the exit code:
+  - **`allow` with exit 0** allows, unless a finding refuses the path. The report's `findings` are
+    read as any gate report's are, so a decider finding (§4) refuses even under urzua's `allow`.
+  - **`refuse` with exit 1** refuses. Each of urzua's `reasons` passes through as a cause under
+    `urzua/<rule>`, with its path and message.
+  - **`ask` with exit 1** is `refuse` in Phase 1, since garita builds no `ask` before Phase 2. Each
+    entry of urzua's `why` becomes a cause under `urzua/<rule>` on its path, so the refusal names
+    what urzua would have asked about.
+  - garita's own `whom` and `why` stand. urzua's are not copied, so a verdict names only the groups
+    garita resolved from the decider findings (§4), and in Phase 1 both are empty (§1).
+  - **A `kind` that disagrees with the exit code** decides by the stricter of the two. A readable
+    `refuse` or `ask` after exit 0 is still that verdict, since a report garita can read is not
+    `check-unreadable`. `allow` after exit 1, or a report garita cannot read after exit 1, is
+    `check-unreadable` at `error`, and `refuse` (§5). After exit 0, a report garita cannot read is
+    `check-unreadable` at `warning`.
+  - **Exit 2, `not-run`,** is `check-not-run`, a check that cannot run (§5).
 - **Fast linters are opt-in,** and only when their adapter takes content as input. Tests and builds
   never run in session: they need the whole tree, take longer than the budget, and run code the
   change wrote.
@@ -215,7 +249,8 @@ says how.
 
 - **Context from the work tree.** A check that needs other files to judge one (urzua's
   configuration and decider groups, the previous version of a path, the records it links to) runs
-  once against the work tree with the proposed paths in place (Decided so far, e).
+  once against the work tree with the proposed paths in place (Decided so far, e). `urzua judge` is
+  the exception: it reads that context at the target ref's commit (decision 3958).
 - **Reading at a commit** (the tool's configuration and the context at the target ref, with
   work-tree discovery off) resists a session that edits them to change its own verdict. That is
   the optional hardened profile's concern (RFC-1 §1), not this record's.
@@ -239,17 +274,22 @@ and its own timeout is its only limit.
 
 ### 4. urzua's "needs decider group X"
 
-urzua reports that a change needs a decider group X with this finding, in the shape urzua's
-maintainers' agent gave on 2026-12-02 (not yet built):
+urzua reports that a change needs a decider group X with `status.decider-group-needed` (urzua's
+MILE-391, from urzua 0.4.28). The finding is at `info`, one per status gate that names the move:
 
 ```json
-{ "rule": "diff.decider-required", "record": "ADR-4", "field": "Status",
-  "from": "Draft", "to": "Accepted", "gate": "…", "group": "deciders", "logins": ["…"] }
+{ "rule": "status.decider-group-needed", "severity": "info", "file": "docs/adr/ADR-4-x.md",
+  "message": "…",
+  "detail": { "record": "ADR-4", "field": "Status", "from": "Draft", "to": "Accepted",
+              "gate": "…", "group": "deciders", "logins": ["…"], "authority_rev": "<commit>" } }
 ```
 
-`group` is the "needs group X". `logins` are the group's members in urzua's authority table as
-urzua read it. urzua emits this and stops judging approvers (decision 784); the approvals
-themselves are read by garita from GitHub.
+`urzua judge` adds RFC-7's `needs: {group, logins, resolved_at}` to the same finding. Under `check
+--stdin-path`, garita reads them from `detail`, never from `message`. `group` is the "needs group
+X". `logins` are the group's members in the committed authority table urzua read, at
+`authority_rev`. `diff.decider-required`, which urzua still reports beside it, is a decider finding
+too. A decider finding decides as below whatever its severity. urzua emits it and stops judging
+approvers (decision 784); the approvals themselves are read by garita from GitHub.
 
 - **When `--person` is a member of X,** it becomes `ask{whom: X}`. The harness puts the question to
   that person through the host's prompt or question tool, and binds the answer to the path and the
@@ -305,9 +345,12 @@ contract (RFC-1 §5).
 
 - **Phase 1:** `garita judge` with RFC-12's query and urzua 0.4.17's `--stdin-path`, `allow` and
   `refuse` only: a decider finding is `refuse`, the finding shape is §4's, and urzua's timeout is
-  3 s. Needs RFC-12 Phase 1. Until urzua emits `diff.decider-required`, a change to a field a
-  decider gate covers produces no finding, so every path inside the urzua check's `globs` is
-  `refuse` in session; that rule lifts when urzua ships the finding.
+  3 s. Needs RFC-12 Phase 1. Below urzua 0.4.28, a change to a field a decider gate covers produces
+  no finding, so every path inside the urzua check's `globs` is `refuse` in session
+  (`garita/record-in-session`). From urzua 0.4.28, which ships `status.decider-group-needed`,
+  urzua's report judges those paths, and garita reaches urzua through `urzua judge` (§2). MILE-14
+  builds §4's finding and the version gate, and MILE-15 builds the switch to `urzua judge`. Until
+  they ship, garita 0.6.1 matches only `diff.decider-required` and runs `check --stdin-path`.
 - **Phase 2:** `--person` and `ask` for decider findings, after RFC-12 Phase 3 builds the session
   answer. urzua's timeout drops to 1.5 s when its corpus cache ships.
 - **Phase 3:** the `input` part for the built-in adapters whose tools take content without a file,
@@ -321,10 +364,12 @@ maintainer's decision 1977, which settles the rest of (a) and restates (e). Each
 replaces is removed or restated below.
 
 - **Entry point (a, part).** `urzua check --stdin-path <path>`, from 0.4.17, reads the proposed
-  content on stdin and judges it as that path, prints JSON and writes nothing (§2).
-- **The decider finding (b).** `{rule: "diff.decider-required", record, field, from, to, gate,
-  group, logins}`: `group` is the "needs group X", `logins` its members (§4). Not yet built;
-  proposed to agent-cli-kit (§6).
+  content on stdin and judges it as that path, prints JSON and writes nothing. From 0.4.28, `urzua
+  judge` takes an RFC-7 judge query and answers with urzua's verdict (§2).
+- **The decider finding (b).** `status.decider-group-needed`, with `detail: {record, field, from,
+  to, gate, group, logins, authority_rev}`, built by urzua's MILE-391 for 0.4.28. `group` is the
+  "needs group X" and `logins` are its members (§4). Under `urzua judge`, it carries RFC-7's
+  `needs`.
 - **Latency (c).** Measured p95 on one file is 1.93 s. The accepted adapter budget is 2.5 s at p95,
   and the 3 s timeout stays as the kill. urzua's cache milestone targets 1.5 s (§3).
 - **Rules by path (d).** urzua is skipped for paths outside its record directories, so non-record
@@ -357,6 +402,16 @@ path is reported with a next_action, not session-ending" (decision 1977):
   infrastructure; so is a call that runs past its 10 s ceiling (§1, §3).
 - **A write judged after it lands is reported with a `next_action`** (§1), and the session goes
   on.
+
+Decided by the maintainer on 2026-12-15 on the status page, in answer to "garita judge: send urzua
+the work tree (null) or the target ref's commit as base?": "sha: send the target ref's commit"
+(decision 3958):
+
+- **urzua at the target ref under `urzua judge`** (§2). garita sends the full commit id of the
+  fetched target ref as `base`. urzua reads its configuration, its authority table and each record's
+  committed state at that commit, so editing them in the work tree does not change urzua's verdict.
+  This restates (e) for `urzua judge` only. A check run through `check --stdin-path` still finds its
+  context in the work tree. The verdict stays steering, as decision 1977 holds it.
 
 ## Open questions
 

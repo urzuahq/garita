@@ -9,7 +9,9 @@ Author: beauwilliams
 
 > **Accepted, 2026-11-29.** The maintainer accepted this record, in answer to "Mark garita's
 > RFCs 6-10 Accepted?": "accept all five now" (decision 388). Amended 2026-12-10: §4 states
-> garita's own protected list as it now stands.
+> garita's own protected list as it now stands. Amendment proposed 2026-12-16, for the maintainer
+> to decide (decision 4104): §2a lets a repository release `.github/workflows/**` from the built-in
+> set, and §4 states the list after decisions 3030 and 4104.
 
 ## Summary
 
@@ -170,6 +172,47 @@ pub const BUILTIN_PROTECTED: [&str; 4] = [
 - **It is a change in behaviour,** since a repository with such a file gets a higher class on
   upgrade. It goes in a minor release with a changeset that says so.
 
+### 2a. Releasing the workflows pattern
+
+Decision 4104 (2026-12-16) lets agents merge a change to garita's workflows once every required
+check is green on its head and an independent agent review of that exact head is clean. garita's
+own gates cannot carry that out today: `.github/workflows/**` is built-in protected, so a workflow
+change takes the highest class, whose `approvals: 1` makes `needs_person` true (RFC-11 §2), and
+`garita/needs-person` fails once the needs-person App posts it. Dropping the pattern from
+`.garita/config.yaml` changes nothing, since `risk.protected` only adds to the built-in set.
+
+A repository may release that one pattern:
+
+```yaml
+risk:
+  release_builtin: [".github/workflows/**"]
+```
+
+- **One pattern only.** `.github/workflows/**` is the only built-in pattern that can be released.
+  `.garita/**` is the gate's own policy, and a `.tla` or `.qnt` file is a spec, so naming either,
+  or any other string, is a configuration error, as an unknown key is.
+- **A released path takes the class the policy gives it.** It goes through `match` and `default`
+  like any other path; a repository that names it in `risk.protected` keeps it protected.
+- **It is visible.** The run report lists the released patterns under `risk`, and `garita doctor`
+  reports `doctor/builtin-released` (info), so a reader can see the floor was lowered and by
+  which file.
+- **Releasing needs a person once.** The key lives in `.garita/config.yaml`, which stays built-in
+  protected, and the policy is read from the merge base (RFC-3 §3) and, for `needs_person`, the
+  stricter of the merge base and target tip (RFC-11 §2). So the change that adds the key is judged
+  without it and needs a person, and no change can release the pattern for itself.
+- **What still guards workflows** is the repository's choice. In garita it is the required checks
+  on the head and the independent review decision 4104 names, and a ruleset that requires them.
+- **`.github/scripts/**` needs no release.** It is not built-in protected, so leaving garita's
+  `risk.protected` (§4) unprotects it. The workflows run those scripts, so a script change can
+  change what a required check does, the same risk as a workflow change. Decision 4104 therefore
+  covers it as a workflow (2026-12-16): a change to it merges under the same green required checks
+  and the same independent review of its head.
+
+The alternative is to drop `.github/workflows/**` from `BUILTIN_PROTECTED` for every repository.
+garita's recommendation is **not** to: the built-in set is the floor a repository gets without
+writing a policy, and the workflows are where a change can turn its own checks off. An explicit,
+reported release keeps that floor for everyone else.
+
 ### 3. What is left to each repository
 
 - **Test files.** Protecting every test file would make every new test need a person. RFC-7 routes
@@ -191,17 +234,19 @@ pub const BUILTIN_PROTECTED: [&str; 4] = [
 
 In Phase 2, garita's own `.garita/config.yaml` adopted the template's protected patterns that match
 files this repository has, and added the generated files RFC-8 §5 cannot regenerate from the tree.
-Amended 2026-12-10, this section states the configuration as it now stands. Since Phase 2,
+Amended 2026-12-10 and 2026-12-16, this section states the configuration as #203 (Apply 4118)
+leaves it; the 2026-12-16 amendment merges after #203. Since Phase 2,
 `protected` became a class that needs a person and `guarded` stopped needing one (decision 1064,
 #107), and #127, #148 and #152 reshaped the list. #152 (decision 2607) moved gate and
-supply-chain configuration that does not run in a release build to `guarded`.
+supply-chain configuration that does not run in a release build to `guarded`. Decision 3030
+(#186) took `rust/Cargo.toml` and `rust/Cargo.lock` out, since a release writes them. Decision
+4104 (Apply 4118) takes `.github/workflows/**` and `.github/scripts/**` out. `.github/workflows/**`
+stays protected by the built-in set until Phase 3 ships §2a and garita's configuration releases it.
 
-garita's `risk.protected` holds 21 patterns, in three groups:
+garita's `risk.protected` holds 17 patterns, in three groups:
 
-- **CI and release machinery:** `.github/workflows/**`, `.github/scripts/**`,
-  `.github/release-paths`, `.github/CODEOWNERS` and `knope.toml`.
-- **Build and supply chain:** `rust/Cargo.toml`, `rust/crates/*/Cargo.toml`, `rust/Cargo.lock`,
-  `rust/rust-toolchain.toml`, `rust/rust-toolchain`, `rust/deny.toml`, `**/build.rs`, `.cargo/**`,
+- **CI and release machinery:** `.github/release-paths`, `.github/CODEOWNERS` and `knope.toml`.
+- **Build and supply chain:** `rust/crates/*/Cargo.toml`, `rust/rust-toolchain.toml`, `rust/rust-toolchain`, `rust/deny.toml`, `**/build.rs`, `.cargo/**`,
   `rust/.cargo/**`, `Makefile`, `GNUmakefile` and `makefile`.
 - **Scripts that install or check the contract:** `scripts/install.sh`, `scripts/install-test.sh`,
   `scripts/contract-check.sh` and `scripts/conform-fixture.sh`.
@@ -212,8 +257,10 @@ garita's `risk.protected` holds 21 patterns, in three groups:
 not ask for a person on these paths. The decision logic in `garita-core` and `garita-io` is
 `guarded` the same way.
 
-`CHANGELOG.md` is on neither list: Phase 2 protected it, and #148 took it out. A release pull
-request still needs a person, because it edits `rust/Cargo.toml` and `rust/Cargo.lock`.
+`CHANGELOG.md` is on neither list: Phase 2 protected it, and #148 took it out. No pattern makes a release pull
+request need a person any more: it writes `CHANGELOG.md`, `rust/Cargo.toml`, `rust/Cargo.lock` and
+`.changeset/**`, none of them protected. Releases stay the maintainer's by decision 4104, as a rule
+of who merges them, outside garita's classes.
 
 The contract's `examples/` are not protected: they are garita's own expected output, and RFC-7's
 `expected` list escalates their removed lines.
@@ -225,6 +272,9 @@ The contract's `examples/` are not protected: they are garita's own expected out
   `regenerated` checks once builtins run.
 - **With Phase 1, on the maintainer's answer to question 3 (decision 344):** the two built-in
   patterns, with a run report example showing a `.tla` path matched by its built-in pattern.
+- **Phase 3, on the maintainer's answer to question 4:** `risk.release_builtin` (§2a), its
+  configuration error, its report field and `doctor/builtin-released`, in a milestone. garita's
+  own `.garita/config.yaml` then sets it, as a protected change that needs the maintainer once.
 
 ## Open questions, as the maintainer's decision
 
@@ -243,6 +293,14 @@ Decided by the maintainer on 2026-11-29, who approved building this record (deci
    `**/*.qnt` only**, the two patterns that cannot misfire; everything else stays in the template.
    The maintainer's answer of 2026-11-29 (decision 344): "yes, protect them". **The built-in set
    grows by `**/*.[tT][lL][aA]` and `**/*.[qQ][nN][tT]`, matching the extensions in any case.**
+
+## Open question for the maintainer (2026-12-16)
+
+4. **Should a repository be able to release `.github/workflows/**` from the built-in set?** It
+   amends §2 and RFC-3's recorded decision on the built-in set. garita's recommendation is **yes,
+   by an explicit `risk.release_builtin` key for that one pattern (§2a)**, not by dropping the
+   pattern for every repository. Without one of the two, decision 4104 cannot hold for workflow
+   changes once `garita/needs-person` is required.
 
 ## Open questions
 

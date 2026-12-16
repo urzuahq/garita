@@ -1,5 +1,3 @@
-/.github/workflows/                                                          @beauwilliams
-/.github/scripts/                                                            @beauwilliams
 /.github/release-paths                                                       @beauwilliams
 /.github/CODEOWNERS                                                          @beauwilliams
 /knope.toml                                                                  @beauwilliams
