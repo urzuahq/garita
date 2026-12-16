@@ -68,10 +68,14 @@ the vendored contract.
 
 ### 2. Every released platform is tested
 
-The test job runs on Linux on pull requests and in the merge queue, and on Linux and macOS on
-pushes to `main`, nightly, and before every release (`publish-release`'s verify job). Amended 2026-12-08, in answer to "garita CI: take macOS off the PR
-gate?": "b) Run the macOS jobs on pushes to main and nightly, not on PRs; Linux gates PRs"
-(decision 1838). A platform is added to the release build only together with a test job for it.
+The test job runs on Linux on pull requests, in the merge queue and on pushes to `main`, and on
+Linux and macOS nightly and before every release (`publish-release`'s verify job). Amended
+2026-12-08, in answer to "garita CI: take macOS off the PR gate?": "b) Run the macOS jobs on
+pushes to main and nightly, not on PRs; Linux gates PRs" (decision 1838). Amended 2026-12-16
+(central's reply to report 4146, #205): macOS runners were repeatedly not assigned on pushes to
+`main`, so the macOS Rust test job left the push run too; a macOS failure still blocks a
+release. The install-script test, which takes about a minute, still runs on macOS on every push. A
+platform is added to the release build only together with a test job for it.
 
 Tests run under a guard that fails when a test leaves anything behind in the temporary directory.
 The suite is not split across jobs while it runs in seconds; it is split when one run takes longer
