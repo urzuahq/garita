@@ -234,8 +234,9 @@ Amended 2026-12-10, this section states the configuration as it now stands. Sinc
 #107), and #127, #148 and #152 reshaped the list. #152 (decision 2607) moved gate and
 supply-chain configuration that does not run in a release build to `guarded`. Decision 3030
 (#186) took `rust/Cargo.toml` and `rust/Cargo.lock` out, since a release writes them. Decision
-4104 (Apply 4118) takes `.github/workflows/**` and `.github/scripts/**` out, and §2a releases the
-built-in workflows pattern.
+4104 (Apply 4118) takes `.github/workflows/**` and `.github/scripts/**` out. The list below is the
+state once Apply 4118 lands; `.github/workflows/**` stays protected by the built-in set until Phase 3
+ships §2a and garita's configuration releases it.
 
 garita's `risk.protected` holds 17 patterns, in three groups:
 
@@ -251,8 +252,10 @@ garita's `risk.protected` holds 17 patterns, in three groups:
 not ask for a person on these paths. The decision logic in `garita-core` and `garita-io` is
 `guarded` the same way.
 
-`CHANGELOG.md` is on neither list: Phase 2 protected it, and #148 took it out. Releases stay the
-maintainer's by decision 4104, whatever class a release pull request takes.
+`CHANGELOG.md` is on neither list: Phase 2 protected it, and #148 took it out. No pattern makes a release pull
+request need a person any more: it writes `CHANGELOG.md`, `rust/Cargo.toml`, `rust/Cargo.lock` and
+`.changeset/**`, none of them protected. Releases stay the maintainer's by decision 4104, as a rule
+of who merges them, outside garita's classes.
 
 The contract's `examples/` are not protected: they are garita's own expected output, and RFC-7's
 `expected` list escalates their removed lines.
