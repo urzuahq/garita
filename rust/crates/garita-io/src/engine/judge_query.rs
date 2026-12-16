@@ -207,7 +207,12 @@ fn answer(
             let asked: Vec<&str> = request.paths.iter().map(|(p, _)| p.as_str()).collect();
             for (check, given, reads, took) in ran {
                 for (path, read) in &reads {
-                    causes.extend(judge::causes_of(check, path, read, &asked));
+                    // A together-run's one read stands for each path, so its causes repeat.
+                    for c in judge::causes_of(check, path, read, &asked) {
+                        if !causes.contains(&c) {
+                            causes.push(c);
+                        }
+                    }
                     let failed = match read {
                         Ok(read) => {
                             for f in &read.findings {

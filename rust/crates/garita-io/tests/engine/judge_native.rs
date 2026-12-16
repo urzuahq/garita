@@ -852,3 +852,37 @@ fn mile_15_the_installed_urzua_judge_keeps_a_gate_removed_in_the_work_tree() {
     );
     assert_eq!(verdict(&report).kind, Kind::Refuse);
 }
+
+#[test]
+fn mile_15_a_together_run_gives_each_cause_once() {
+    let f = fixture();
+    let fake = Fake::judging(&f);
+    let reasons = format!(
+        r#"{ACCEPTANCE},{{"rule":"harness.acceptance","path":"docs/adr/ADR-2.md","message":"refused too"}}"#
+    );
+    fake.answer(&judge_report("refuse", &reasons, "", DECIDER), 1);
+    let report = f.judge_by(TWO, fake.runner());
+    let decider = (
+        "urzua/status.decider-group-needed",
+        Some("docs/adr/ADR-1.md"),
+    );
+    assert_eq!(
+        rules(&report),
+        [
+            decider,
+            ("urzua/harness.acceptance", Some("docs/adr/ADR-1.md")),
+            ("urzua/harness.acceptance", Some("docs/adr/ADR-2.md")),
+        ]
+    );
+    fake.answer("oops", 1);
+    let report = f.judge_by(TWO, fake.runner());
+    assert_eq!(
+        rules(&report),
+        [
+            ("garita/record-in-session", Some("docs/adr/ADR-1.md")),
+            ("garita/record-in-session", Some("docs/adr/ADR-2.md")),
+            ("garita/check-unreadable", Some("docs/adr/ADR-1.md")),
+            ("garita/check-unreadable", Some("docs/adr/ADR-2.md")),
+        ]
+    );
+}
