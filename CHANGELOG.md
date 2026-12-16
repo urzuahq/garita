@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.3 (2026-12-16)
+
+### Features
+
+- `garita judge` reads urzua's `status.decider-group-needed` finding (MILE-14). Whatever its severity or the check's `min_severity`, the path is `refuse`, with a cause `urzua/status.decider-group-needed` whose message names the decider group and its logins from the finding's `detail`; `whom` stays empty. A finding whose `detail` names no group, or a group with no logins, is still `refuse` and says there is no one to ask. With an urzua at 0.4.28 or later, as its `describe` reports, a path inside the urzua check's `globs` is judged by urzua's report and no longer gets `garita/record-in-session`: a record edit with no gated status move is `allow`. An older urzua, or one whose version is not a plain `major.minor.patch`, keeps `garita/record-in-session` as before.
+- `garita judge` reaches urzua through `urzua judge` (MILE-15). With an urzua at 0.4.28 or later whose `describe` lists `judge`, the urzua session check runs once with every path that is its own, sending an RFC-7 judge query whose `base` is the full commit of the fetched target ref, so urzua reads its configuration and authority table there and a gate removed in the work tree still applies. urzua's `verdict.kind` is read with its exit code: `allow` at exit 0 allows unless a finding refuses (a decider finding still refuses); `refuse` passes each of urzua's `reasons` through as a cause `urzua/<rule>`; `ask` is `refuse` in this version, with each `why` entry as a cause. A readable `refuse` or `ask` after exit 0 still refuses; `allow` or an unreadable report after exit 1 is `check-unreadable` and refuses. Exit 2, or an unreadable, unknown-kind or unknown-contract report after exit 0, is a warning that decides nothing and keeps `garita/record-in-session`. An older urzua, or one that lists no `judge`, runs `urzua check --stdin-path` per path as before.
+
 ## 0.6.2 (2026-12-16)
 
 ### Fixes
