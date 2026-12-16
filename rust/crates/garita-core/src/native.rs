@@ -9,6 +9,8 @@ use crate::report::{CheckKind, ErrorKind, Examined, RunError, Severity};
 
 /// The gate command run when a tool describes one by this name.
 pub const GATE_COMMAND: &str = "check";
+/// The gate command that answers an agent-cli-kit RFC-7 judge query on stdin.
+pub const JUDGE_COMMAND: &str = "judge";
 pub const SCOPE_PATHS: &str = "paths";
 pub const SCOPE_BASE_REF: &str = "base-ref";
 /// The option a gate command declares when it judges one path's proposed content on stdin.
@@ -150,6 +152,13 @@ impl Description {
                 self.name, self.version
             )),
         }
+    }
+
+    /// The gate command named `judge`, when the tool describes one.
+    pub fn judge(&self) -> Option<&DescribedCommand> {
+        self.commands
+            .iter()
+            .find(|c| c.profile == "gate" && c.name == JUDGE_COMMAND)
     }
 
     /// The gate command a native check runs: the one named `check`, else the only one.
