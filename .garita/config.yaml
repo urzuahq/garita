@@ -7,6 +7,9 @@ risk:
     - { name: protected, approvals: 1 }
   default: standard
   protected:
+    - ".github/workflows/prepare-release.yml"
+    - ".github/workflows/publish-release.yml"
+    - ".github/scripts/protected-match.sh"
     - ".github/release-paths"
     - ".github/CODEOWNERS"
     - "knope.toml"
