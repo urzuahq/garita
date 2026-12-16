@@ -1,9 +1,8 @@
 ---
 Stable-Id: 01M9X2WHYM841322HJAXNY87P6
-Status: Planned
+Status: InProgress
 Phase: 1
 Track: rfc-13
-Blocked-on: urzua MILE-391 (the decider finding with group and logins), and the first urzua release that ships it, whose version is the threshold below
 Implements: RFC-13
 Depends-on: MILE-10
 ---
@@ -19,8 +18,8 @@ Decision 3885, from the maintainer on 2026-12-15, accepts urzua's ADR-109: the h
 
 ## Done means
 
-- A `diff.decider-required` finding in the shape urzua documents for its MILE-391 is `refuse` (RFC-13 Phase 1) with a cause in `reasons` that names the group, under a test built on urzua's documented example. `whom` stays empty, since RFC-13 §6 fills it only for `ask`, which is Phase 2. A finding with no `logins` is `refuse` as well.
-- The refusal lifts only for an urzua at or above the first release that ships MILE-391's finding. That version is named here when urzua releases it, and garita compares it as a semantic version against the version it already reads from the tool's description. An unreadable or unparseable version keeps the refusal (next item). With such an urzua, a path inside the urzua check's `globs` is judged by urzua's report instead of `garita/record-in-session`. A test shows a record edit with no gated move is `allow`, and a gated move is `refuse` with its group named in the cause.
+- urzua's `status.decider-group-needed` finding, whose `detail` carries `record`, `field`, `from` (omitted for a new record), `to`, `gate`, `group`, `logins` and `authority_rev`, is `refuse` (RFC-13 Phase 1) with a cause in `reasons` that names the group, under a test built on urzua's documented example. `whom` stays empty, since RFC-13 §6 fills it only for `ask`, which is Phase 2. A finding with no `logins` is `refuse` as well.
+- The refusal lifts only for an urzua at or above the first release that ships MILE-391's finding. That release is urzua 0.4.28, and garita compares it as a semantic version against the version it already reads from the tool's description. An unreadable or unparseable version keeps the refusal (next item). With such an urzua, a path inside the urzua check's `globs` is judged by urzua's report instead of `garita/record-in-session`. A test shows a record edit with no gated move is `allow`, and a gated move is `refuse` with its group named in the cause.
 - With an urzua below that version, or one whose version cannot be read, `garita/record-in-session` still refuses the path, under a test.
 
 > **Revision log**
@@ -28,3 +27,5 @@ Decision 3885, from the maintainer on 2026-12-15, accepts urzua's ADR-109: the h
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-15 | Filed, `Status: Planned`. **Why:** decision 3885 (ADR-109 accepted); the orchestrator asked for this adapter as P0, ranked after MILE-13. That is priority, not a dependency: neither needs the other built. | structural |
+> | 2026-12-15 | `Status: InProgress`; the first item names urzua's rule `status.decider-group-needed` and its `detail` keys in place of a `diff.decider-required` finding. **Why:** urzua published MILE-391's finding shape (urzua docs/reference/check.md at f0c29428). | structural |
+> | 2026-12-15 | The threshold is urzua 0.4.28, and `Blocked-on` is removed. **Why:** urzua released v0.4.28 with MILE-391 (its #867, 95f6488) in the tag. | structural |
