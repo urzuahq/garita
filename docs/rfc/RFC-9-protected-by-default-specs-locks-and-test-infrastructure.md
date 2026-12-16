@@ -202,6 +202,11 @@ risk:
   without it and needs a person, and no change can release the pattern for itself.
 - **What still guards workflows** is the repository's choice. In garita it is the required checks
   on the head and the independent review decision 4104 names, and a ruleset that requires them.
+- **`.github/scripts/**` needs no release.** It is not built-in protected, so leaving garita's
+  `risk.protected` (§4) unprotects it. The workflows run those scripts, so a script change can
+  change what a required check does, the same risk as a workflow change. Decision 4104 therefore
+  covers it as a workflow (2026-12-16): a change to it merges under the same green required checks
+  and the same independent review of its head.
 
 The alternative is to drop `.github/workflows/**` from `BUILTIN_PROTECTED` for every repository.
 garita's recommendation is **not** to: the built-in set is the floor a repository gets without
@@ -229,14 +234,14 @@ reported release keeps that floor for everyone else.
 
 In Phase 2, garita's own `.garita/config.yaml` adopted the template's protected patterns that match
 files this repository has, and added the generated files RFC-8 §5 cannot regenerate from the tree.
-Amended 2026-12-10, this section states the configuration as it now stands. Since Phase 2,
+Amended 2026-12-10 and 2026-12-16, this section states the configuration as #203 (Apply 4118)
+leaves it; the 2026-12-16 amendment merges after #203. Since Phase 2,
 `protected` became a class that needs a person and `guarded` stopped needing one (decision 1064,
 #107), and #127, #148 and #152 reshaped the list. #152 (decision 2607) moved gate and
 supply-chain configuration that does not run in a release build to `guarded`. Decision 3030
 (#186) took `rust/Cargo.toml` and `rust/Cargo.lock` out, since a release writes them. Decision
-4104 (Apply 4118) takes `.github/workflows/**` and `.github/scripts/**` out. The list below is the
-state once Apply 4118 lands; `.github/workflows/**` stays protected by the built-in set until Phase 3
-ships §2a and garita's configuration releases it.
+4104 (Apply 4118) takes `.github/workflows/**` and `.github/scripts/**` out. `.github/workflows/**`
+stays protected by the built-in set until Phase 3 ships §2a and garita's configuration releases it.
 
 garita's `risk.protected` holds 17 patterns, in three groups:
 
