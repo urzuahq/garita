@@ -32,6 +32,58 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 pub const SOURCE: &str = "garita";
 /// urzua's rule for a change a decider group must make (RFC-13 §4).
 pub const DECIDER_RULE: &str = "diff.decider-required";
+/// urzua's finding for a gated status move, naming its decider group in `detail` (urzua MILE-391).
+pub const DECIDER_GROUP_RULE: &str = "status.decider-group-needed";
+// urzua 0.4.28 is the first release that ships MILE-391's finding.
+pub const URZUA_DECIDER_FINDING_SINCE: (u64, u64, u64) = (0, 4, 28);
+
+/// A plain `major.minor.patch`; anything else, a pre-release included, is unreadable.
+pub fn semver(version: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = version.split('.').map(|p| {
+        (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| p.parse().ok())
+            .flatten()
+    });
+    let triple = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(triple)
+}
+
+/// Whether an urzua at `version` reports the decider group a change needs, so its report, not
+/// `garita/record-in-session`, judges a record in session.
+pub fn reports_decider_group(version: Option<&str>) -> bool {
+    version
+        .and_then(semver)
+        .is_some_and(|v| v >= URZUA_DECIDER_FINDING_SINCE)
+}
+
+// urzua 0.4.28 is the first release that ships `urzua judge` (urzua MILE-431).
+pub const URZUA_JUDGE_SINCE: (u64, u64, u64) = (0, 4, 28);
+
+/// Whether a native urzua check runs `urzua judge` once for all its paths (RFC-13 §2): from
+/// 0.4.28, when `describe` lists `judge`. Otherwise it runs `check --stdin-path` per path.
+pub fn runs_urzua_judge(description: &crate::native::Description) -> bool {
+    semver(&description.version).is_some_and(|v| v >= URZUA_JUDGE_SINCE)
+        && description.judge().is_some()
+}
+
+/// The agent-cli-kit RFC-7 judge query garita sends `urzua judge`: `base` is the full commit
+/// the policy was read at (decision 3958), and Phase 1 names no person.
+pub fn judge_query(base: &str, paths: &[(&str, &[u8])]) -> String {
+    let paths: Vec<Value> = paths
+        .iter()
+        .map(|(path, content)| {
+            serde_json::json!({"path": path, "content": crate::query::encode_base64(content)})
+        })
+        .collect();
+    serde_json::json!({
+        "schema": 1,
+        "query": "judge",
+        "base": base,
+        "person": null,
+        "paths": paths,
+    })
+    .to_string()
+}
 
 /// A check that runs in session, as the policy at the target ref defines it (RFC-13 §2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,6 +230,14 @@ pub enum Raw {
     Exited {
         code: i32,
         stdout: String,
+        /// The tool's version, as its `describe` gave it.
+        version: Option<String>,
+    },
+    /// `urzua judge` answered for every path the check was given, with its RFC-7 judge report.
+    Judged {
+        code: i32,
+        stdout: String,
+        version: Option<String>,
     },
 }
 
@@ -217,6 +277,10 @@ pub struct Read {
     /// Why the findings read are not the whole answer, though the run did not refuse: a finding
     /// garita does not know, or paths left unexamined, at exit 0.
     pub warning: Option<Failed>,
+    /// The run is urzua's, at a version that reports the decider group a change needs.
+    pub judges_records: bool,
+    /// The causes of an `urzua judge` verdict that is not `allow`, each under `urzua/<rule>`.
+    pub reasons: Vec<Cause>,
 }
 
 impl Read {
@@ -251,13 +315,13 @@ impl Failed {
 pub type RunRead = Result<Read, Failed>;
 
 /// Whether a finding names a group a person must come from: it carries `needs`, or it is urzua's
-/// decider rule printed without one.
+/// decider rules printed without one.
 pub fn is_decider(finding: &Finding) -> bool {
     finding.needs.is_some()
         || finding
             .rule
             .rsplit_once('/')
-            .is_some_and(|(_, rule)| rule == DECIDER_RULE)
+            .is_some_and(|(_, rule)| rule == DECIDER_RULE || rule == DECIDER_GROUP_RULE)
 }
 
 /// Reads one run of `check` given `given` paths, as agent-cli-kit RFC-1's gate report from a
@@ -271,7 +335,7 @@ pub fn read_run(check: &SessionCheck, given: u64, raw: Raw) -> RunRead {
             severity: Severity::Warning,
         })
     };
-    let (code, stdout) = match raw {
+    let (code, stdout, version, judged) = match raw {
         Raw::Missing(why) => {
             return fail(Failure::Missing, format!("{label} could not start: {why}"));
         }
@@ -285,7 +349,16 @@ pub fn read_run(check: &SessionCheck, given: u64, raw: Raw) -> RunRead {
         }
         Raw::Unavailable(why) => return fail(Failure::NotRun, format!("{label}: {why}")),
         Raw::Failed(failure, why) => return fail(failure, format!("{label}: {why}")),
-        Raw::Exited { code, stdout } => (code, stdout),
+        Raw::Exited {
+            code,
+            stdout,
+            version,
+        } => (code, stdout, version, false),
+        Raw::Judged {
+            code,
+            stdout,
+            version,
+        } => (code, stdout, version, true),
     };
     if code == 2 {
         return fail(
@@ -302,13 +375,18 @@ pub fn read_run(check: &SessionCheck, given: u64, raw: Raw) -> RunRead {
             severity: Severity::Error,
         });
     }
-    read_report(check, given, code, &stdout)
+    let mut read = if judged {
+        read_judged(check, given, code, &stdout)?
+    } else {
+        read_report(check, given, code, &stdout)?
+    };
+    read.judges_records = check.is_urzua() && reports_decider_group(version.as_deref());
+    Ok(read)
 }
 
 /// Reads the gate report a native tool printed and exited `code` (0 or 1) with. A failure is at
 /// `error` when the tool exited non-zero or the report says it blocks, and at `warning` otherwise.
 fn read_report(check: &SessionCheck, given: u64, code: i32, stdout: &str) -> RunRead {
-    let label = &check.name;
     let parsed = serde_json::from_str::<Value>(stdout.trim());
     let says_blocks =
         matches!(&parsed, Ok(Value::Object(r)) if r.get("blocking") == Some(&Value::Bool(true)));
@@ -317,6 +395,103 @@ fn read_report(check: &SessionCheck, given: u64, code: i32, stdout: &str) -> Run
     } else {
         Severity::Warning
     };
+    read_gate(check, given, Some(code), stdout, severity)
+}
+
+/// Reads an `urzua judge` report (RFC-13 §2): its `verdict.kind` read with the exit code, the
+/// stricter of the two deciding, and its findings read as any gate report's.
+fn read_judged(check: &SessionCheck, given: u64, code: i32, stdout: &str) -> RunRead {
+    let label = &check.name;
+    let severity = if code == 0 {
+        Severity::Warning
+    } else {
+        Severity::Error
+    };
+    let failed = |failure: Failure, message: String, severity: Severity| {
+        Err(Failed {
+            failure,
+            message,
+            severity,
+        })
+    };
+    let unreadable = |why: &str, severity: Severity| {
+        failed(
+            Failure::Unreadable,
+            format!("{label} printed no judge report garita can read: {why}"),
+            severity,
+        )
+    };
+    let Ok(Value::Object(report)) = serde_json::from_str::<Value>(stdout.trim()) else {
+        return unreadable("stdout is not one JSON object", severity);
+    };
+    if let Some(why) = unspoken(label, &report) {
+        return failed(Failure::Unknown, why, severity);
+    }
+    let Some(verdict) = report.get("verdict").and_then(Value::as_object) else {
+        return unreadable("it has no verdict", severity);
+    };
+    let Some(kind) = verdict.get("kind").and_then(Value::as_str) else {
+        return unreadable("its verdict has no kind", severity);
+    };
+    let entries = match kind {
+        "allow" if code == 0 => return read_gate(check, given, None, stdout, Severity::Warning),
+        "allow" => return unreadable("it allows and exited 1", Severity::Error),
+        "refuse" => "reasons",
+        // Phase 1 builds no `ask`, so urzua's refuses, naming what urzua would have asked.
+        "ask" => "why",
+        _ => {
+            let why = format!("{label} answered `{kind}`, a verdict garita does not know");
+            return failed(Failure::Unknown, why, severity);
+        }
+    };
+    let reasons = verdict
+        .get(entries)
+        .and_then(Value::as_array)
+        .and_then(|items| {
+            items
+                .iter()
+                .map(|item| reason(check, kind, item))
+                .collect::<Option<Vec<_>>>()
+        })
+        .filter(|reasons| !reasons.is_empty());
+    let Some(reasons) = reasons else {
+        let why = format!("it answered `{kind}` and gave no `{entries}` garita can read");
+        return unreadable(&why, Severity::Error);
+    };
+    let mut read = read_gate(check, given, None, stdout, Severity::Error)?;
+    read.reasons = reasons;
+    Ok(read)
+}
+
+/// One entry of an `urzua judge` verdict's `reasons` or `why`, as a cause under `urzua/<rule>`.
+fn reason(check: &SessionCheck, kind: &str, item: &Value) -> Option<Cause> {
+    let rule = item.get("rule")?.as_str().filter(|r| !r.is_empty())?;
+    let path = match item.get("path") {
+        None | Some(Value::Null) => None,
+        Some(p) => Some(p.as_str()?),
+    };
+    let message = match item.get("message").and_then(Value::as_str) {
+        Some(m) => m.to_string(),
+        None => format!(
+            "{} answered `{kind}` ({rule}), and in this version that is refused",
+            check.source()
+        ),
+    };
+    Some(cause(&format!("{}/{rule}", check.source()), path, message))
+}
+
+/// Reads a gate report's findings and examined counts. Given `code`, the exit code and
+/// `blocking` must agree and a report that blocks must carry an error; for `urzua judge`, its
+/// verdict read with the exit code takes their place.
+fn read_gate(
+    check: &SessionCheck,
+    given: u64,
+    code: Option<i32>,
+    stdout: &str,
+    severity: Severity,
+) -> RunRead {
+    let label = &check.name;
+    let parsed = serde_json::from_str::<Value>(stdout.trim());
     let failed = |failure: Failure, message: String| Failed {
         failure,
         message,
@@ -388,11 +563,13 @@ fn read_report(check: &SessionCheck, given: u64, code: i32, stdout: &str) -> Run
         }
     }
     let errors = read.findings.iter().any(|f| f.severity == Severity::Error);
-    if (code == 1) != blocking {
-        return unreadable("its exit code and blocking disagree");
-    }
-    if blocking && !errors {
-        return unreadable("it blocks and reported no error");
+    if let Some(code) = code {
+        if (code == 1) != blocking {
+            return unreadable("its exit code and blocking disagree");
+        }
+        if blocking && !errors {
+            return unreadable("it blocks and reported no error");
+        }
     }
     if total < given {
         let why = format!(
@@ -444,6 +621,7 @@ fn tool_finding(check: &SessionCheck, value: &Value) -> Result<Finding, Failure>
         Some(_) => return Err(Failure::Unreadable),
     };
     let needs = match object.get("needs") {
+        None if rule == DECIDER_GROUP_RULE => object.get("detail").and_then(detail).map(Box::new),
         None => None,
         Some(v) => Some(Box::new(needs(v).ok_or(Failure::Unknown)?)),
     };
@@ -473,6 +651,25 @@ fn needs(value: &Value) -> Option<Needs> {
         .map(|l| l.as_str().filter(|l| !l.is_empty()).map(String::from))
         .collect::<Option<Vec<_>>>()?;
     let resolved_at: ObjectId = value.get("resolved_at")?.as_str()?.parse().ok()?;
+    Some(Needs {
+        group: group.to_string(),
+        logins,
+        resolved_at: resolved_at.as_str().to_string(),
+    })
+}
+
+/// The group urzua's decider-group finding names in `detail`; missing `logins` lists no one.
+fn detail(value: &Value) -> Option<Needs> {
+    let group = value.get("group")?.as_str().filter(|g| !g.is_empty())?;
+    let logins = match value.get("logins") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => v
+            .as_array()?
+            .iter()
+            .filter_map(|l| l.as_str().filter(|l| !l.is_empty()).map(String::from))
+            .collect(),
+    };
+    let resolved_at: ObjectId = value.get("authority_rev")?.as_str()?.parse().ok()?;
     Some(Needs {
         group: group.to_string(),
         logins,
@@ -512,31 +709,55 @@ pub fn causes_of(check: &SessionCheck, path: &str, read: &RunRead, asked: &[&str
             failed.message.clone(),
         )],
         Err(_) => Vec::new(),
-        Ok(read) => read
-            .findings
+        Ok(read) => {
+            let mut causes = finding_causes(check, read, asked);
+            for reason in &read.reasons {
+                let path = reason.path.as_deref().filter(|p| asked.contains(p));
+                let same = |c: &Cause| c.rule == reason.rule && c.path.as_deref() == path;
+                // A finding's cause already names the move; urzua's reason for it adds nothing.
+                if !causes.iter().any(same) {
+                    causes.push(cause(&reason.rule, path, reason.message.clone()));
+                }
+            }
+            causes
+        }
+    }
+}
+
+fn finding_causes(check: &SessionCheck, read: &Read, asked: &[&str]) -> Vec<Cause> {
+    read.findings
             .iter()
             .filter_map(|f| {
                 let at = f.file.as_deref().filter(|file| asked.contains(file));
                 if let Some(needs) = f.needs.as_ref().filter(|_| is_decider(f)) {
-                    let message = format!(
-                        "{}; it needs a person in {}'s group `{}`, and in this version that is refused",
-                        f.message,
-                        check.source(),
-                        needs.group
-                    );
+                    let message = if needs.logins.is_empty() {
+                        format!(
+                            "{}; it needs a person in {}'s group `{}`, which lists no one, so there is no one to ask and it is refused",
+                            f.message,
+                            check.source(),
+                            needs.group
+                        )
+                    } else {
+                        format!(
+                            "{}; it needs a person in {}'s group `{}` ({}), and in this version that is refused",
+                            f.message,
+                            check.source(),
+                            needs.group,
+                            needs.logins.join(", ")
+                        )
+                    };
                     return Some(cause(&f.rule, at, message));
                 }
                 if is_decider(f) {
                     let message = format!(
-                        "{}; it needs a decider group and names no one in it, so there is no one to ask and it is refused",
+                        "{}; it needs a decider group garita could not read, so there is no one to ask and it is refused",
                         f.message
                     );
                     return Some(cause(&f.rule, at, message));
                 }
                 (f.severity == Severity::Error).then(|| cause(&f.rule, at, f.message.clone()))
             })
-            .collect(),
-    }
+            .collect()
 }
 
 /// The cause RFC-12's mode gives a path it does not allow.
@@ -557,7 +778,8 @@ pub fn policy_cause(path: &PathAnswer) -> Option<Cause> {
     })
 }
 
-/// Phase 1: urzua cannot yet say which decider a change needs, so a path it owns is refused.
+/// Phase 1: a path an urzua check owns is refused while that urzua cannot report the decider a
+/// change needs.
 pub fn record_cause(check: &SessionCheck, path: &str) -> Cause {
     cause(
         &garita("record-in-session"),
