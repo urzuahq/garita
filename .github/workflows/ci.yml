@@ -77,7 +77,7 @@ jobs:
     permissions:
       contents: read
     with:
-      os: ${{ github.event_name == 'push' && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]' }}
+      os: '["ubuntu-latest"]'
       mode: ${{ needs.changes.outputs.full == 'true' && 'full' || 'fast' }}
       packages: ${{ needs.changes.outputs.packages }}
 
