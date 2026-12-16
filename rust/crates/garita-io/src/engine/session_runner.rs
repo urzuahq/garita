@@ -1,6 +1,7 @@
 //! The session runner (RFC-13 §2): a native tool's gate command on one path's proposed bytes,
 //! given on stdin with `--stdin-path`, at the work tree's root, where the tool finds its own
-//! configuration.
+//! configuration; or, from urzua 0.4.28, `urzua judge` once on every path, given as an
+//! agent-cli-kit RFC-7 judge query on stdin.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -8,8 +9,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use garita_core::config::CheckForm;
-use garita_core::judge::{Failure, Raw};
-use garita_core::native::{self, STDIN_PATH};
+use garita_core::judge::{self, Failure, Raw};
+use garita_core::native::{self, Description, STDIN_PATH};
 
 use super::exec::NULL_DEVICE;
 use super::judge_query::{SessionJob, SessionRunner};
@@ -35,6 +36,64 @@ impl NativeRunner {
         self.programs.insert(tool.to_string(), program.into());
         self
     }
+
+    fn program(&self, tool: &str) -> String {
+        self.programs
+            .get(tool)
+            .cloned()
+            .unwrap_or_else(|| tool.to_string())
+    }
+
+    /// Runs `argv` at the work tree's root with `stdin`, until `deadline`.
+    fn exec(
+        &self,
+        argv: Vec<String>,
+        stdin: Arc<[u8]>,
+        job: &SessionJob,
+        deadline: Instant,
+        description: &Description,
+        judged: bool,
+    ) -> Raw {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Raw::TimedOut;
+        }
+        let mut invocation = Invocation::new(argv, &job.work_tree, left, Path::new(NULL_DEVICE));
+        invocation.root = Some(job.work_tree.clone());
+        invocation.stdin = Some(stdin);
+        invocation.clear_env = true;
+        invocation.env = std::env::vars_os()
+            .filter(|(name, _)| {
+                let name = name.to_string_lossy();
+                !name.starts_with("GIT_") && !name.starts_with("URZUA_")
+            })
+            .collect();
+        match process::run(&invocation) {
+            Err(e) => Raw::Failed(Failure::NotRun, e.to_string()),
+            Ok(Outcome::CouldNotStart { reason }) => Raw::Failed(Failure::Missing, reason),
+            Ok(Outcome::Ran(f)) if f.timed_out => Raw::TimedOut,
+            Ok(Outcome::Ran(f)) => match (f.exit_code, f.signal) {
+                (Some(code), _) => {
+                    let version = Some(description.version.clone());
+                    if judged {
+                        Raw::Judged {
+                            code,
+                            stdout: f.stdout,
+                            version,
+                        }
+                    } else {
+                        Raw::Exited {
+                            code,
+                            stdout: f.stdout,
+                            version,
+                        }
+                    }
+                }
+                (None, Some(signal)) => Raw::Killed(format!("was killed by signal {signal}")),
+                (None, None) => Raw::Killed("was killed before it finished".to_string()),
+            },
+        }
+    }
 }
 
 impl SessionRunner for NativeRunner {
@@ -43,11 +102,7 @@ impl SessionRunner for NativeRunner {
         let CheckForm::Native { tool } = &job.check.form else {
             return Raw::Unavailable("only a native tool runs in session".to_string());
         };
-        let program = self
-            .programs
-            .get(tool)
-            .cloned()
-            .unwrap_or_else(|| tool.clone());
+        let program = self.program(tool);
         let description = match self.describes.get(&program, &job.work_tree, job.timeout) {
             Ok(description) => description,
             Err(refusal) => return refused(refusal),
@@ -65,35 +120,36 @@ impl SessionRunner for NativeRunner {
                 ),
             );
         }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Raw::TimedOut;
-        }
         let argv = native::stdin_argv(&program, gate, &job.path);
-        let mut invocation = Invocation::new(argv, &job.work_tree, left, Path::new(NULL_DEVICE));
-        invocation.root = Some(job.work_tree.clone());
-        invocation.stdin = Some(Arc::clone(&job.content));
-        invocation.clear_env = true;
-        invocation.env = std::env::vars_os()
-            .filter(|(name, _)| {
-                let name = name.to_string_lossy();
-                !name.starts_with("GIT_") && !name.starts_with("URZUA_")
-            })
-            .collect();
-        match process::run(&invocation) {
-            Err(e) => Raw::Failed(Failure::NotRun, e.to_string()),
-            Ok(Outcome::CouldNotStart { reason }) => Raw::Failed(Failure::Missing, reason),
-            Ok(Outcome::Ran(f)) if f.timed_out => Raw::TimedOut,
-            Ok(Outcome::Ran(f)) => match (f.exit_code, f.signal) {
-                (Some(code), _) => Raw::Exited {
-                    code,
-                    stdout: f.stdout,
-                    version: Some(description.version.clone()),
-                },
-                (None, Some(signal)) => Raw::Killed(format!("was killed by signal {signal}")),
-                (None, None) => Raw::Killed("was killed before it finished".to_string()),
-            },
+        let stdin = Arc::clone(&job.content);
+        self.exec(argv, stdin, job, deadline, &description, false)
+    }
+
+    fn run_together(&self, jobs: &[SessionJob]) -> Option<Raw> {
+        let job = jobs.first()?;
+        let deadline = Instant::now() + job.timeout;
+        if !job.check.is_urzua() {
+            return None;
         }
+        let CheckForm::Native { tool } = &job.check.form else {
+            return None;
+        };
+        let program = self.program(tool);
+        // A describe that fails is answered by each path's own run, from the same cache.
+        let description = self
+            .describes
+            .get(&program, &job.work_tree, job.timeout)
+            .ok()?;
+        let command = description
+            .judge()
+            .filter(|_| judge::runs_urzua_judge(&description))?;
+        let paths: Vec<(&str, &[u8])> = jobs
+            .iter()
+            .map(|j| (j.path.as_str(), &j.content[..]))
+            .collect();
+        let query: Arc<[u8]> = Arc::from(judge::judge_query(&job.base, &paths).into_bytes());
+        let argv = native::argv(&program, command, &native::Input::Default, None);
+        Some(self.exec(argv, query, job, deadline, &description, true))
     }
 }
 

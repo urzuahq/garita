@@ -91,6 +91,7 @@ impl Fake {
              not-run) echo '{{\"status\":\"not-run\",\"error\":\"cannot\"}}'; exit 2;;\n\
              unknown) cat \"$here/unknown.json\"; exit 1;;\n\
              decider) cat \"$here/decider.json\"; exit 0;;\n\
+             judged) cat \"$here/judged.json\"; exit \"$(cat \"$here/judged.code\")\";;\n\
              esac\n\
              exit 9\n"
         );
@@ -462,4 +463,392 @@ fn judge_bench_10_paths_p95_under_2s() {
         times[times.len() - 1]
     );
     assert!(p95 < Duration::from_secs(2), "{p95:?}");
+}
+
+/// urzua 0.4.28's `describe`: `check` with `--stdin-path`, and `judge` in the gate profile
+/// unless `judge` is false.
+fn describe_judge(version: &str, judge: bool) -> String {
+    let with = if judge {
+        r#",{"name":"judge","profile":"gate","kind":"records","safe":true,"scopes":[],
+        "metrics":["paths","records"],"args":[{"name":"--config","kind":"option","type":"path"}],
+        "stdin":{"format":"json"}}]}"#
+    } else {
+        "]}"
+    };
+    let base = describe("1.0", true).replace("\"0.4.17\"", &format!("\"{version}\""));
+    format!("{}{with}", base.trim_end().strip_suffix("]}").unwrap())
+}
+
+/// An `urzua judge` report with this `kind`, `reasons`, `why` and findings.
+fn judge_report(kind: &str, reasons: &str, why: &str, findings: &str) -> String {
+    format!(
+        r#"{{"status":"ok","blocking":{},"findings":[{findings}],"examined":{{"paths":2,"records":2}},"notices":[],
+        "verdict":{{"schema":1,"kind":"{kind}","bound":[],"base":null,"person":null,"whom":[{{"group":"maintainers","source":"urzua"}}],"why":[{why}],"reasons":[{reasons}]}},
+        "harness_verdict":{{"verdict":"allow","path":"p","message":"","findings":[]}},"schema_version":1,
+        "next_action":null,"next_action_argv":null,"next_action_reason":null,"next_action_inputs":[]}}"#,
+        kind != "allow"
+    )
+}
+
+const ACCEPTANCE: &str = r#"{"rule":"harness.acceptance","path":"docs/adr/ADR-1.md","message":"refused: a decider move"}"#;
+
+const TWO: &[(&str, &[u8])] = &[
+    ("docs/adr/ADR-1.md", b"---\nStatus: Accepted\n---\n"),
+    ("docs/adr/ADR-2.md", b"\x00\xffbytes"),
+];
+
+impl Fake {
+    fn judging(f: &Fixture) -> Self {
+        let fake = Self::new(f);
+        fake.describe(&describe_judge("0.4.28", true));
+        fake.answer(&judge_report("allow", "", "", ""), 0);
+        fake
+    }
+
+    /// `urzua judge` prints `stdout` and exits `code`.
+    fn answer(&self, stdout: &str, code: i32) {
+        fs::write(self.dir.join("judged.json"), stdout).unwrap();
+        fs::write(self.dir.join("judged.code"), code.to_string()).unwrap();
+        self.mode("judged");
+    }
+}
+
+fn decode(text: &str) -> Vec<u8> {
+    garita_core::query::decode_base64(text).unwrap()
+}
+
+#[test]
+fn mile_15_urzua_judge_runs_once_with_every_path_the_base_commit_and_no_person() {
+    let f = fixture();
+    let fake = Fake::judging(&f);
+    let report = f.judge_by(TWO, fake.runner());
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let (args, stdin, _) = &calls[0];
+    assert_eq!(
+        args,
+        &[format!("cwd={}", shown(&f.root())), "arg=judge".to_string()]
+    );
+    let query: serde_json::Value = serde_json::from_slice(stdin).unwrap();
+    let keys: Vec<&str> = query
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, ["base", "paths", "person", "query", "schema"]);
+    assert_eq!(query["schema"], 1);
+    assert_eq!(query["query"], "judge");
+    let base = query["base"].as_str().unwrap();
+    assert_eq!(base, f.main());
+    assert!(base.len() == 40 && base.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_eq!(query["person"], serde_json::Value::Null);
+    let sent: Vec<(String, Vec<u8>)> = query["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["path"].as_str().unwrap().to_string(),
+                decode(p["content"].as_str().unwrap()),
+            )
+        })
+        .collect();
+    let asked: Vec<(String, Vec<u8>)> = TWO
+        .iter()
+        .map(|(p, c)| ((*p).to_string(), c.to_vec()))
+        .collect();
+    assert_eq!(sent, asked);
+    assert_eq!(rules(&report), []);
+    assert_eq!(verdict(&report).kind, Kind::Allow);
+    assert_eq!(report.checks[0].status, CheckStatus::Pass);
+}
+
+#[test]
+fn mile_15_the_base_is_the_fetched_target_refs_commit_not_the_ref_asked() {
+    let f = fixture();
+    let fake = Fake::judging(&f);
+    f.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    let mut request = f.request(TWO);
+    request.base = "origin/main".to_string();
+    request.offline = true;
+    let report = engine::judge_with(&request, fake.runner());
+    assert_ne!(report.status, RunStatus::NotRun, "{report:?}");
+    let query: serde_json::Value = serde_json::from_slice(&fake.calls()[0].1).unwrap();
+    assert_eq!(query["base"], f.main());
+}
+
+type Causes = Vec<(&'static str, Option<&'static str>)>;
+
+#[test]
+fn mile_15_urzuas_verdict_read_with_its_exit_code_decides_the_paths() {
+    let decider = DECIDER;
+    let why =
+        r#"{"path":"docs/adr/ADR-2.md","check":"records","rule":"status.decider-group-needed"}"#;
+    let one = |rule: &'static str| vec![(rule, Some("docs/adr/ADR-1.md"))];
+    let cases: Vec<(&str, String, i32, Causes)> = vec![
+        ("allow at 0", judge_report("allow", "", "", ""), 0, vec![]),
+        (
+            "allow at 0 with a decider finding",
+            judge_report("allow", "", "", decider),
+            0,
+            one("urzua/status.decider-group-needed"),
+        ),
+        (
+            "refuse at 1",
+            judge_report("refuse", ACCEPTANCE, "", ""),
+            1,
+            one("urzua/harness.acceptance"),
+        ),
+        (
+            "ask at 1",
+            judge_report("ask", "", why, ""),
+            1,
+            vec![(
+                "urzua/status.decider-group-needed",
+                Some("docs/adr/ADR-2.md"),
+            )],
+        ),
+        (
+            "refuse at 0",
+            judge_report("refuse", ACCEPTANCE, "", ""),
+            0,
+            one("urzua/harness.acceptance"),
+        ),
+        (
+            "ask at 0",
+            judge_report("ask", "", why, ""),
+            0,
+            vec![(
+                "urzua/status.decider-group-needed",
+                Some("docs/adr/ADR-2.md"),
+            )],
+        ),
+    ];
+    for (case, stdout, code, expected) in cases {
+        let f = fixture();
+        let fake = Fake::judging(&f);
+        fake.answer(&stdout, code);
+        let report = f.judge_by(TWO, fake.runner());
+        assert_eq!(rules(&report), expected, "{case}");
+        let v = verdict(&report);
+        let kind = if expected.is_empty() {
+            Kind::Allow
+        } else {
+            Kind::Refuse
+        };
+        assert_eq!(v.kind, kind, "{case}");
+        assert!(v.whom.is_empty() && v.why.is_empty(), "{case}");
+        assert_eq!(about_runs(&report), [], "{case}");
+        assert_eq!(fake.calls().len(), 1, "{case}");
+    }
+}
+
+#[test]
+fn mile_15_a_run_that_cannot_be_read_whole_keeps_records_refused_in_session() {
+    let record = |path: &'static str| ("garita/record-in-session", Some(path));
+    let contract = judge_report("allow", "", "", "").replace(
+        r#""schema_version":1"#,
+        r#""schema_version":1,"tool":{"contract_version":"2.0"}"#,
+    );
+    let cases = [
+        (
+            "allow at 1",
+            judge_report("allow", "", "", ""),
+            1,
+            "check-unreadable",
+            Severity::Error,
+        ),
+        (
+            "garbage at 1",
+            "oops".to_string(),
+            1,
+            "check-unreadable",
+            Severity::Error,
+        ),
+        (
+            "maybe at 1",
+            judge_report("maybe", "", "", ""),
+            1,
+            "check-unknown",
+            Severity::Error,
+        ),
+        (
+            "not-run",
+            r#"{"status":"not-run"}"#.to_string(),
+            2,
+            "check-not-run",
+            Severity::Warning,
+        ),
+        (
+            "garbage at 0",
+            "oops".to_string(),
+            0,
+            "check-unreadable",
+            Severity::Warning,
+        ),
+        (
+            "maybe at 0",
+            judge_report("maybe", "", "", ""),
+            0,
+            "check-unknown",
+            Severity::Warning,
+        ),
+        (
+            "contract 2 at 0",
+            contract,
+            0,
+            "check-unknown",
+            Severity::Warning,
+        ),
+    ];
+    for (case, stdout, code, rule, severity) in cases {
+        let f = fixture();
+        let fake = Fake::judging(&f);
+        fake.answer(&stdout, code);
+        let report = f.judge_by(TWO, fake.runner());
+        assert_eq!(
+            about_runs(&report),
+            [
+                (rule, Some("docs/adr/ADR-1.md"), severity),
+                (rule, Some("docs/adr/ADR-2.md"), severity)
+            ],
+            "{case}"
+        );
+        let cause = format!("garita/{rule}");
+        let mut expected = vec![record("docs/adr/ADR-1.md"), record("docs/adr/ADR-2.md")];
+        if severity == Severity::Error {
+            expected.push((&cause, Some("docs/adr/ADR-1.md")));
+            expected.push((&cause, Some("docs/adr/ADR-2.md")));
+        }
+        assert_eq!(rules(&report), expected, "{case}");
+        assert_eq!(verdict(&report).kind, Kind::Refuse, "{case}");
+    }
+}
+
+#[test]
+fn mile_15_an_older_urzua_or_one_without_judge_runs_check_stdin_path() {
+    for (version, judge) in [("0.4.27", true), ("0.4.28", false)] {
+        let f = fixture();
+        let fake = Fake::new(&f);
+        fake.describe(&describe_judge(version, judge));
+        let report = f.judge_by(TWO, fake.runner());
+        let mut args: Vec<Vec<String>> = fake.calls().into_iter().map(|c| c.0).collect();
+        args.sort();
+        let at_root = format!("cwd={}", shown(&f.root()));
+        assert_eq!(
+            args,
+            [
+                vec![
+                    at_root.clone(),
+                    "arg=check".to_string(),
+                    "arg=--stdin-path=docs/adr/ADR-1.md".to_string()
+                ],
+                vec![
+                    at_root,
+                    "arg=check".to_string(),
+                    "arg=--stdin-path=docs/adr/ADR-2.md".to_string()
+                ],
+            ],
+            "{version} {judge}"
+        );
+        assert_ne!(report.status, RunStatus::NotRun);
+    }
+}
+
+/// The urzua on `PATH`, when it runs `urzua judge`: 0.4.28 or later, listing `judge`.
+fn real_urzua_judge() -> bool {
+    let Ok(out) = Command::new("urzua").arg("describe").output() else {
+        return false;
+    };
+    garita_core::native::read_describe(&String::from_utf8_lossy(&out.stdout))
+        .is_ok_and(|d| garita_core::judge::runs_urzua_judge(&d))
+}
+
+const GATED_CONFIG: &str = "schema_version: 2
+record_types:
+  adr:
+    dir: docs/adr
+    prefix: ADR
+    required_fields: [Status]
+    header_shape: yaml-frontmatter
+    statuses:
+      values: [Proposed, Accepted]
+authority:
+  deciders:
+    maintainers: {logins: [alice]}
+  gates:
+    - {type: adr, to: [Accepted], by: maintainers}
+";
+
+const PROPOSED: &str = "---\nStatus: Proposed\n---\n# ADR-1 x\n\nprose\n";
+
+fn gated() -> Fixture {
+    Fixture::with_files(
+        CONFIG,
+        &[
+            (".urzua/config.yaml", GATED_CONFIG),
+            ("docs/adr/ADR-1.md", PROPOSED),
+        ],
+    )
+}
+
+fn accepted() -> String {
+    PROPOSED.replace("Proposed", "Accepted")
+}
+
+#[test]
+fn mile_15_the_installed_urzua_judge_refuses_a_gated_move_and_allows_prose() {
+    if !real_urzua_judge() {
+        eprintln!("skipped: no urzua >= 0.4.28 listing `judge` on PATH");
+        return;
+    }
+    let f = gated();
+    let report = f.judge_by(
+        &[("docs/adr/ADR-1.md", accepted().as_bytes())],
+        Arc::new(NativeRunner::new()),
+    );
+    assert_eq!(
+        rules(&report),
+        [(
+            "urzua/status.decider-group-needed",
+            Some("docs/adr/ADR-1.md")
+        )],
+        "{:#?}",
+        report.findings
+    );
+    assert_eq!(verdict(&report).kind, Kind::Refuse);
+    let prose = PROPOSED.replace("prose", "prose, reworded");
+    let report = f.judge_by(
+        &[("docs/adr/ADR-1.md", prose.as_bytes())],
+        Arc::new(NativeRunner::new()),
+    );
+    assert_eq!(rules(&report), [], "{:#?}", report.findings);
+    assert_eq!(verdict(&report).kind, Kind::Allow);
+    assert_eq!(report.checks[0].status, CheckStatus::Pass);
+}
+
+#[test]
+fn mile_15_the_installed_urzua_judge_keeps_a_gate_removed_in_the_work_tree() {
+    if !real_urzua_judge() {
+        eprintln!("skipped: no urzua >= 0.4.28 listing `judge` on PATH");
+        return;
+    }
+    let f = gated();
+    let ungated = GATED_CONFIG.split("authority:").next().unwrap().to_string();
+    f.write(".urzua/config.yaml", &ungated);
+    let report = f.judge_by(
+        &[("docs/adr/ADR-1.md", accepted().as_bytes())],
+        Arc::new(NativeRunner::new()),
+    );
+    assert_eq!(
+        rules(&report),
+        [(
+            "urzua/status.decider-group-needed",
+            Some("docs/adr/ADR-1.md")
+        )],
+        "{:#?}",
+        report.findings
+    );
+    assert_eq!(verdict(&report).kind, Kind::Refuse);
 }

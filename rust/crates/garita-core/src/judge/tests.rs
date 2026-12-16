@@ -538,3 +538,237 @@ fn mile_14_only_an_urzua_at_the_decider_finding_version_judges_records() {
     };
     assert!(!run(&other, Some("0.4.28")));
 }
+
+fn judged(code: i32, stdout: &str) -> Raw {
+    Raw::Judged {
+        code,
+        stdout: stdout.to_string(),
+        version: Some("0.4.28".to_string()),
+    }
+}
+
+/// An `urzua judge` report: its `kind`, the entries under `reasons` or `why`, and its findings.
+fn judge_report(kind: &str, entries: &str, findings: &str) -> String {
+    let (reasons, why) = match kind {
+        "ask" => ("", entries),
+        _ => (entries, ""),
+    };
+    format!(
+        r#"{{"status":"ok","blocking":{},"findings":[{findings}],"examined":{{"paths":2,"records":2}},"notices":[],
+        "verdict":{{"schema":1,"kind":"{kind}","bound":[],"base":"{COMMIT}","person":null,"whom":[{{"group":"x","source":"urzua"}}],"why":[{why}],"reasons":[{reasons}]}},
+        "harness_verdict":{{"verdict":"allow","path":"p","message":"","findings":[]}},"schema_version":1,
+        "next_action":null,"next_action_reason":null,"next_action_inputs":[]}}"#,
+        kind != "allow"
+    )
+}
+
+const ACCEPTANCE: &str = r#"{"rule":"harness.acceptance","path":"docs/adr/ADR-1.md","message":"refused: a decider move"}"#;
+
+const ASKED: &[&str] = &["docs/adr/ADR-1.md", "docs/adr/ADR-2.md"];
+
+const DECIDER_ON_1: &str = r#"{"rule":"status.decider-group-needed","severity":"info","file":"docs/adr/ADR-1.md","message":"moved","needs":{"group":"maintainers","logins":["alice"],"resolved_at":"5d41402abc4b2a76b9719d911017c592a3f0b2c1"}}"#;
+
+fn judged_causes(code: i32, stdout: &str) -> (RunRead, Vec<(String, Option<String>)>) {
+    let check = urzua("[\"docs/**\"]");
+    let read = read_run(&check, 2, judged(code, stdout));
+    let causes = causes_of(&check, "docs/adr/ADR-1.md", &read, ASKED)
+        .into_iter()
+        .map(|c| (c.rule, c.path))
+        .collect();
+    (read, causes)
+}
+
+fn at(rule: &str) -> (String, Option<String>) {
+    (rule.to_string(), Some("docs/adr/ADR-1.md".to_string()))
+}
+
+#[test]
+fn mile_15_allow_with_exit_0_allows_unless_a_finding_refuses() {
+    let (read, causes) = judged_causes(0, &judge_report("allow", "", ""));
+    assert!(clean(&read), "{read:?}");
+    assert!(causes.is_empty());
+    assert!(read.unwrap().judges_records);
+    let (read, causes) = judged_causes(0, &judge_report("allow", "", DECIDER_ON_1));
+    assert!(clean(&read), "{read:?}");
+    assert_eq!(causes, [at("urzua/status.decider-group-needed")]);
+}
+
+#[test]
+fn mile_15_refuse_with_exit_1_passes_each_reason_through_under_urzua() {
+    let reasons = format!(
+        r#"{ACCEPTANCE},{{"rule":"harness.protected-paths","path":"docs/adr/ADR-2.md","message":"protected"}}"#
+    );
+    let check = urzua("[\"docs/**\"]");
+    let read = read_run(&check, 2, judged(1, &judge_report("refuse", &reasons, "")));
+    assert!(clean(&read), "{read:?}");
+    let causes = causes_of(&check, "docs/adr/ADR-1.md", &read, ASKED);
+    let got: Vec<(&str, Option<&str>, &str)> = causes
+        .iter()
+        .map(|c| (c.rule.as_str(), c.path.as_deref(), c.message.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "urzua/harness.acceptance",
+                Some("docs/adr/ADR-1.md"),
+                "refused: a decider move"
+            ),
+            (
+                "urzua/harness.protected-paths",
+                Some("docs/adr/ADR-2.md"),
+                "protected"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn mile_15_ask_with_exit_1_refuses_in_phase_1_naming_each_why() {
+    let why =
+        r#"{"path":"docs/adr/ADR-1.md","check":"records","rule":"status.decider-group-needed"}"#;
+    let (read, causes) = judged_causes(1, &judge_report("ask", why, ""));
+    assert!(clean(&read), "{read:?}");
+    assert_eq!(causes, [at("urzua/status.decider-group-needed")]);
+}
+
+#[test]
+fn mile_15_a_reason_the_same_as_a_findings_cause_is_given_once() {
+    let reasons = format!(
+        r#"{ACCEPTANCE},{{"rule":"status.decider-group-needed","path":"docs/adr/ADR-1.md","message":"needs maintainers"}}"#
+    );
+    let (_, causes) = judged_causes(1, &judge_report("refuse", &reasons, DECIDER_ON_1));
+    assert_eq!(
+        causes,
+        [
+            at("urzua/status.decider-group-needed"),
+            at("urzua/harness.acceptance")
+        ]
+    );
+}
+
+#[test]
+fn mile_15_a_kind_that_disagrees_with_the_exit_code_decides_by_the_stricter() {
+    let (read, causes) = judged_causes(0, &judge_report("refuse", ACCEPTANCE, ""));
+    assert!(clean(&read), "{read:?}");
+    assert_eq!(causes, [at("urzua/harness.acceptance")]);
+    let why = r#"{"path":"docs/adr/ADR-1.md","rule":"status.decider-group-needed"}"#;
+    let (_, causes) = judged_causes(0, &judge_report("ask", why, ""));
+    assert_eq!(causes, [at("urzua/status.decider-group-needed")]);
+    for stdout in [judge_report("allow", "", ""), "oops".to_string()] {
+        let (read, causes) = judged_causes(1, &stdout);
+        let failed = reported(&read);
+        assert_eq!(
+            (failed.failure, failed.severity),
+            (Failure::Unreadable, Severity::Error),
+            "{stdout}"
+        );
+        assert_eq!(causes, [at("garita/check-unreadable")]);
+    }
+}
+
+#[test]
+fn mile_15_a_refusal_with_no_reason_garita_can_read_still_refuses() {
+    for (kind, entries) in [
+        ("refuse", ""),
+        ("refuse", r#"{"path":"docs/adr/ADR-1.md"}"#),
+        ("ask", ""),
+    ] {
+        let (read, causes) = judged_causes(1, &judge_report(kind, entries, ""));
+        assert_eq!(
+            reported(&read).severity,
+            Severity::Error,
+            "{kind} {entries}"
+        );
+        assert_eq!(causes, [at("garita/check-unreadable")], "{kind} {entries}");
+    }
+}
+
+#[test]
+fn mile_15_exit_2_unreadable_and_unknown_after_exit_0_are_warnings() {
+    let contract = judge_report("allow", "", "").replace(
+        r#""schema_version":1"#,
+        r#""schema_version":1,"tool":{"contract_version":"2.0"}"#,
+    );
+    let cases = [
+        (2, judge_report("allow", "", ""), Failure::NotRun),
+        (0, "oops".to_string(), Failure::Unreadable),
+        (0, r#"{"status":"ok"}"#.to_string(), Failure::Unreadable),
+        (0, judge_report("maybe", "", ""), Failure::Unknown),
+        (0, contract, Failure::Unknown),
+    ];
+    for (code, stdout, failure) in cases {
+        let (read, causes) = judged_causes(code, &stdout);
+        let failed = reported(&read);
+        assert_eq!(
+            (failed.failure, failed.severity),
+            (failure, Severity::Warning),
+            "{stdout}"
+        );
+        assert!(causes.is_empty(), "{stdout}: {causes:?}");
+    }
+}
+
+#[test]
+fn mile_15_an_unknown_kind_after_exit_1_refuses() {
+    let (read, causes) = judged_causes(1, &judge_report("maybe", "", ""));
+    let failed = reported(&read);
+    assert_eq!(
+        (failed.failure, failed.severity),
+        (Failure::Unknown, Severity::Error)
+    );
+    assert_eq!(causes, [at("garita/check-unknown")]);
+}
+
+#[test]
+fn mile_15_whom_and_why_are_never_taken_from_urzua() {
+    let why = r#"{"path":"docs/adr/ADR-1.md","rule":"status.decider-group-needed"}"#;
+    let check = urzua("[\"docs/**\"]");
+    let read = read_run(&check, 2, judged(1, &judge_report("ask", why, "")));
+    let causes = causes_of(&check, "docs/adr/ADR-1.md", &read, ASKED);
+    let base: ObjectId = COMMIT.parse().unwrap();
+    let (verdict, _) = decide(&base, None, &[], causes);
+    assert_eq!(verdict.kind, Kind::Refuse);
+    assert!(verdict.whom.is_empty() && verdict.why.is_empty());
+}
+
+#[test]
+fn mile_15_urzua_judge_runs_from_0_4_28_when_describe_lists_judge() {
+    let describe = |version: &str, judge: bool| {
+        let judge = if judge {
+            r#",{"name":"judge","profile":"gate","scopes":[],"stdin":{"format":"json"}}"#
+        } else {
+            ""
+        };
+        crate::native::read_describe(&format!(
+            r#"{{"name":"urzua","version":"{version}","contract_version":"1.0","commands":[
+            {{"name":"check","profile":"gate","scopes":["paths"]}}{judge}]}}"#
+        ))
+        .unwrap()
+    };
+    assert!(runs_urzua_judge(&describe("0.4.28", true)));
+    assert!(runs_urzua_judge(&describe("0.5.0", true)));
+    assert!(!runs_urzua_judge(&describe("0.4.27", true)));
+    assert!(!runs_urzua_judge(&describe("0.4.28", false)));
+    assert!(!runs_urzua_judge(&describe("0.4.28-rc.1", true)));
+    assert_eq!(describe("0.4.28", true).gate().unwrap().name, "check");
+}
+
+#[test]
+fn mile_15_the_query_names_the_base_commit_no_person_and_base64_content() {
+    let query = judge_query(
+        COMMIT,
+        &[("docs/a.md", &b"ab"[..]), ("docs/b.md", &b"\x00\xff"[..])],
+    );
+    let value: Value = serde_json::from_str(&query).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "schema": 1, "query": "judge", "base": COMMIT, "person": null,
+            "paths": [
+                {"path": "docs/a.md", "content": "YWI="},
+                {"path": "docs/b.md", "content": "AP8="},
+            ],
+        })
+    );
+}

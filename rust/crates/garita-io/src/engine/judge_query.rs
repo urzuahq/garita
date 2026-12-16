@@ -6,12 +6,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+use garita_core::ObjectId;
 use garita_core::judge::{
     self, Asked, MAX_DOCUMENT_BYTES, MAX_PATH_BYTES, MAX_TOTAL_BYTES, Raw, RunRead, SessionCheck,
 };
 use garita_core::policy::PathAnswer;
 use garita_core::query::{self, QueryKind};
-use garita_core::report::{Report, RunContext, RunError, Severity};
+use garita_core::report::{Finding, Report, RunContext, RunError, Severity};
 use garita_core::verdict::Cause;
 use sha2::Digest;
 
@@ -46,11 +47,20 @@ pub struct SessionJob {
     pub content: Arc<[u8]>,
     pub work_tree: PathBuf,
     pub timeout: Duration,
+    /// The full commit of the fetched target ref the policy was read at.
+    pub base: String,
 }
 
 /// Runs a session check on proposed bytes: the adapter input of RFC-13 §2.
 pub trait SessionRunner: Send + Sync + 'static {
     fn run(&self, job: &SessionJob) -> Raw;
+
+    /// Runs one check once for every job it was given, when its tool judges them together
+    /// (`urzua judge`); `None` runs each job alone.
+    fn run_together(&self, jobs: &[SessionJob]) -> Option<Raw> {
+        let _ = jobs;
+        None
+    }
 }
 
 /// How long past its own timeout garita waits for a runner that did not stop its tool.
@@ -182,20 +192,17 @@ fn answer(
     match bad_input(&request.paths) {
         Some(bad) => causes.push(bad),
         None => {
-            let checks = match (&read.state, &read.config) {
-                (State::Read, Some(config)) => judge::session_checks(config),
-                (State::NotRead(why), _) => {
-                    let message = format!(
-                        "no session check runs, since the policy at {} could not be read: {why}",
-                        tip.as_str()
-                    );
-                    findings.push(run_finding(Severity::Warning, "checks-not-read", message));
-                    Vec::new()
-                }
-                _ => Vec::new(),
-            };
-            let ran = run_checks(request, &root, &checks, &policy.paths, runner, deadline)
-                .map_err(policy::not_run)?;
+            let checks = checks_at(&read, &mut findings);
+            let ran = run_checks(
+                request,
+                &root,
+                &tip,
+                &checks,
+                &policy.paths,
+                runner,
+                deadline,
+            )
+            .map_err(policy::not_run)?;
             causes.extend(record_causes(&ran, &policy.paths));
             let asked: Vec<&str> = request.paths.iter().map(|(p, _)| p.as_str()).collect();
             for (check, given, reads, took) in ran {
@@ -253,6 +260,23 @@ fn answer(
     )))
 }
 
+/// The session checks the policy at the target ref marks; none, with a warning, when that
+/// policy could not be read.
+fn checks_at(read: &policy::Read, findings: &mut Vec<Finding>) -> Vec<SessionCheck> {
+    match (&read.state, &read.config) {
+        (State::Read, Some(config)) => judge::session_checks(config),
+        (State::NotRead(why), _) => {
+            let message = format!(
+                "no session check runs, since the policy at {} could not be read: {why}",
+                read.tip.as_str()
+            );
+            findings.push(run_finding(Severity::Warning, "checks-not-read", message));
+            Vec::new()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// `garita/record-in-session` for each path an urzua check owns, unless that urzua reports the
 /// decider group a change needs and its run on the path read whole.
 fn record_causes(ran: &[Ran<'_>], paths: &[PathAnswer]) -> Vec<Cause> {
@@ -281,10 +305,13 @@ type Ran<'a> = (
 );
 
 /// Runs every check on every path it is given, all at once; each run stops at its own timeout
-/// and the whole at `deadline`.
+/// and the whole at `deadline`. A check whose tool judges its paths together runs once, and
+/// that one answer is read for each of its paths.
+#[allow(clippy::too_many_arguments)]
 fn run_checks<'a>(
     request: &JudgeRequest,
     root: &std::path::Path,
+    base: &ObjectId,
     checks: &'a [SessionCheck],
     paths: &[PathAnswer],
     runner: Arc<dyn SessionRunner>,
@@ -295,6 +322,7 @@ fn run_checks<'a>(
     let (sender, receiver) = mpsc::channel();
     let mut units: Vec<(usize, String)> = Vec::new();
     for (i, (check, given)) in checks.iter().zip(&routes).enumerate() {
+        let mut jobs = Vec::new();
         for path in given {
             let content: Arc<[u8]> = request
                 .paths
@@ -302,22 +330,21 @@ fn run_checks<'a>(
                 .find(|(p, _)| p == path)
                 .map(|(_, c)| Arc::from(c.as_slice()))
                 .unwrap_or_else(|| Arc::from(&[][..]));
-            let job = SessionJob {
-                check: check.clone(),
-                path: path.clone(),
-                content,
-                work_tree: root.to_path_buf(),
-                timeout: check.timeout,
-            };
-            let unit = units.len();
+            jobs.push((
+                units.len(),
+                SessionJob {
+                    check: check.clone(),
+                    path: path.clone(),
+                    content,
+                    work_tree: root.to_path_buf(),
+                    timeout: check.timeout,
+                    base: base.as_str().to_string(),
+                },
+            ));
             units.push((i, path.clone()));
-            let sender = sender.clone();
-            let runner = Arc::clone(&runner);
-            // A runner that overstays is left behind; its answer is dropped.
-            std::thread::spawn(move || {
-                let raw = runner.run(&job);
-                let _ = sender.send((unit, raw, started.elapsed()));
-            });
+        }
+        if !jobs.is_empty() {
+            spawn(jobs, Arc::clone(&runner), sender.clone(), started);
         }
     }
     drop(sender);
@@ -357,7 +384,14 @@ fn run_checks<'a>(
     }
     let mut reads: Vec<Vec<(String, RunRead)>> = vec![Vec::new(); checks.len()];
     for ((i, path), raw) in units.into_iter().zip(answers) {
-        let read = judge::read_run(&checks[i], 1, raw.unwrap_or(Raw::TimedOut));
+        let raw = raw.unwrap_or(Raw::TimedOut);
+        let together = matches!(raw, Raw::Judged { .. });
+        let given = if together { routes[i].len() as u64 } else { 1 };
+        let mut read = judge::read_run(&checks[i], given, raw);
+        if let (true, false, Ok(r)) = (together, reads[i].is_empty(), read.as_mut()) {
+            // One run read for each path: its suppressed findings count once.
+            r.suppressed.clear();
+        }
         reads[i].push((path, read));
     }
     Ok(checks
@@ -374,6 +408,36 @@ fn run_checks<'a>(
             (check, given, reads, duration)
         })
         .collect())
+}
+
+type Answer = (usize, Raw, Duration);
+
+/// Runs one check's jobs: once for all of them when the runner judges them together, else one
+/// run per job, each answered under its unit. A runner that overstays is left behind; its
+/// answer is dropped.
+fn spawn(
+    jobs: Vec<(usize, SessionJob)>,
+    runner: Arc<dyn SessionRunner>,
+    sender: mpsc::Sender<Answer>,
+    started: Instant,
+) {
+    std::thread::spawn(move || {
+        let together: Vec<SessionJob> = jobs.iter().map(|(_, j)| j.clone()).collect();
+        if let Some(raw) = runner.run_together(&together) {
+            for (unit, _) in &jobs {
+                let _ = sender.send((*unit, raw.clone(), started.elapsed()));
+            }
+            return;
+        }
+        for (unit, job) in jobs {
+            let sender = sender.clone();
+            let runner = Arc::clone(&runner);
+            std::thread::spawn(move || {
+                let raw = runner.run(&job);
+                let _ = sender.send((unit, raw, started.elapsed()));
+            });
+        }
+    });
 }
 
 fn over_ceiling(timeout: Duration) -> RunError {
