@@ -18,6 +18,9 @@ pub const BUILTIN_PROTECTED: [&str; 4] = [
     "**/*.[qQ][nN][tT]",
 ];
 
+/// The one built-in pattern a repository may release with `risk.release_builtin` (RFC-9 §2a).
+pub const RELEASABLE: &str = ".github/workflows/**";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RiskClass {
     pub name: String,
@@ -80,6 +83,9 @@ pub struct RiskPolicy {
     pub default: Option<usize>,
     /// Added to [`BUILTIN_PROTECTED`].
     pub protected: Vec<String>,
+    /// The built-in patterns this repository released (RFC-9 §2a); parsing admits only
+    /// [`RELEASABLE`].
+    pub release_builtin: Vec<String>,
     pub enforce: bool,
     pub rules: Vec<MatchRule>,
     pub escalate: Vec<Escalation>,
@@ -141,6 +147,16 @@ impl RiskPolicy {
         self.classes.get(index)
     }
 
+    /// The built-in patterns that still protect under this policy: [`BUILTIN_PROTECTED`] less
+    /// those it released (RFC-9 §2a).
+    pub fn builtin(&self) -> Vec<&'static str> {
+        BUILTIN_PROTECTED
+            .iter()
+            .copied()
+            .filter(|p| !self.release_builtin.iter().any(|r| r == p))
+            .collect()
+    }
+
     /// The class `path` matches and the pattern that set it; `None` when nothing matches.
     fn match_path(
         &self,
@@ -180,7 +196,7 @@ impl RiskPolicy {
     /// its old name as well as its new one. Matched exactly and folded; `report` combines the two.
     pub fn match_change(&self, touched: &[Touched]) -> Matched {
         self.match_change_in(
-            &BUILTIN_PROTECTED,
+            &self.builtin(),
             touched,
             #[cfg(test)]
             Mutation::None,
@@ -402,6 +418,7 @@ impl RiskPolicy {
             approved: None,
             matched_by: matched.matched_by,
             required: Vec::new(),
+            released: self.release_builtin.clone(),
         }
     }
 }
@@ -440,6 +457,7 @@ mod tests {
             classes: vec![class("routine"), class("core"), class("guarded")],
             default,
             protected: vec!["deploy/**".to_string()],
+            release_builtin: Vec::new(),
             enforce: true,
             escalate: Vec::new(),
             people: Vec::new(),
@@ -563,6 +581,70 @@ mod tests {
     }
 
     #[test]
+    fn a_released_workflows_pattern_takes_the_class_the_policy_gives() {
+        let mut p = policy(Some(0));
+        p.rules.push(rule(&[".garita/**", ".github/**"], 0));
+        p.release_builtin = vec![RELEASABLE.to_string()];
+        let m = p.match_change(&paths(&[".github/workflows/ci.yml"]));
+        assert_eq!((m.class, m.source), (0, RiskSource::Matched));
+        assert_eq!(
+            m.matched_by,
+            [by(".github/workflows/ci.yml", ".github/**", "routine")]
+        );
+        let m = p.match_change(&paths(&[".garita/config.yaml"]));
+        assert_eq!(m.class, 2, "the gate's own policy stays built-in protected");
+        for spec in ["Gate.tla", "Gate.qnt"] {
+            assert_eq!(p.match_change(&paths(&[spec])).class, 2, "{spec}");
+        }
+        let renamed = p.match_change(&[Touched::renamed(
+            ".garita/x.yaml",
+            ".github/workflows/x.yml",
+        )]);
+        assert_eq!(renamed.class, 2, "a rename counts by its old name too");
+    }
+
+    #[test]
+    fn a_released_workflow_named_in_protected_stays_protected() {
+        let mut p = policy(Some(0));
+        p.release_builtin = vec![RELEASABLE.to_string()];
+        p.protected
+            .push(".github/workflows/*[rR]elease*".to_string());
+        p.protected.push(".github/workflows/checks.yml".to_string());
+        for path in [
+            ".github/workflows/publish-release.yml",
+            ".github/workflows/checks.yml",
+        ] {
+            let m = p.match_change(&paths(&[path]));
+            assert_eq!((m.class, m.source), (2, RiskSource::Matched), "{path}");
+        }
+        assert_eq!(
+            p.match_change(&paths(&[".github/workflows/ci.yml"])).class,
+            0
+        );
+    }
+
+    #[test]
+    fn the_report_lists_the_released_patterns() {
+        let mut p = policy(Some(0));
+        assert!(
+            p.report(p.match_change(&paths(&["docs/a.md"])))
+                .released
+                .is_empty()
+        );
+        p.release_builtin = vec![RELEASABLE.to_string()];
+        let risk = p.report(p.match_change(&paths(&["docs/a.md"])));
+        assert_eq!(risk.released, [RELEASABLE]);
+        assert_eq!(
+            p.builtin(),
+            BUILTIN_PROTECTED
+                .iter()
+                .copied()
+                .filter(|b| *b != RELEASABLE)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn tla_and_quint_specs_are_built_in_protected() {
         const TLA: &str = "**/*.[tT][lL][aA]";
         const QNT: &str = "**/*.[qQ][nN][tT]";
@@ -635,6 +717,7 @@ mod tests {
             classes: vec![class("only")],
             default: None,
             protected: Vec::new(),
+            release_builtin: Vec::new(),
             enforce: true,
             escalate: Vec::new(),
             people: Vec::new(),
@@ -681,6 +764,7 @@ mod tests {
             ],
             default,
             protected: Vec::new(),
+            release_builtin: Vec::new(),
             enforce: true,
             escalate: Vec::new(),
             people: Vec::new(),

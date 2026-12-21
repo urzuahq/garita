@@ -173,6 +173,9 @@ pub fn answer(path: &str, facts: Facts, judged: Judged) -> PathAnswer {
     }
 }
 
+/// Whether `path` is in the full built-in set. In session this is read before any policy and
+/// ignores `risk.release_builtin`: RFC-9 §2a releases a pattern from the class a change is
+/// judged at, not from RFC-12's refusal of a write in session (MILE-18).
 pub fn builtin_protected(path: &str) -> bool {
     glob::Arm::BOTH.iter().any(|arm| {
         let path = glob::prepare(*arm, path);

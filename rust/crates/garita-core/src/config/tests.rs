@@ -1073,6 +1073,42 @@ fn protected_and_enforce_are_type_checked() {
 }
 
 #[test]
+fn release_builtin_releases_only_the_workflows_pattern() {
+    let c = ok(&with_risk(
+        "  classes: [{ name: a }]\n  release_builtin: [\".github/workflows/**\", \".github/workflows/**\"]\n",
+    ));
+    assert_eq!(c.risk.unwrap().release_builtin, [crate::risk::RELEASABLE]);
+    assert!(
+        ok(&with_risk("  classes: [{ name: a }]\n"))
+            .risk
+            .unwrap()
+            .release_builtin
+            .is_empty()
+    );
+    for other in [
+        ".garita/**",
+        "**/*.[tT][lL][aA]",
+        "**/*.[qQ][nN][tT]",
+        ".github/**",
+        ".github/workflows/*",
+    ] {
+        assert_eq!(
+            paths(&with_risk(&format!(
+                "  classes: [{{ name: a }}]\n  release_builtin: [\".github/workflows/**\", \"{other}\"]\n"
+            ))),
+            ["risk.release_builtin[1]"],
+            "{other}"
+        );
+    }
+    assert_eq!(
+        paths(&with_risk(
+            "  classes: [{ name: a }]\n  release_builtin: \".github/workflows/**\"\n"
+        )),
+        ["risk.release_builtin"]
+    );
+}
+
+#[test]
 fn a_config_may_declare_risk_unless_it_is_a_mapping_without_the_key() {
     assert!(!Config::may_declare_risk("schema_version: 1\n"));
     assert!(Config::may_declare_risk("schema_version: 1\nrisk: x\n"));

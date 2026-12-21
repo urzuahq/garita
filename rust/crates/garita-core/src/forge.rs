@@ -10,7 +10,7 @@ mod tests;
 use crate::adapter::ToolFinding;
 use crate::config::DoctorConfig;
 use crate::report::{Finding, Severity};
-use crate::risk::{BUILTIN_PROTECTED, Person, RiskPolicy};
+use crate::risk::{Person, RiskPolicy};
 
 use github::{Actor, Classic, Read, Reader, Ruleset, Unreadable};
 
@@ -520,7 +520,7 @@ impl Judge<'_> {
                 .flat_map(|r| r.paths.iter().cloned())
                 .collect();
             if i == highest {
-                patterns.extend(BUILTIN_PROTECTED.iter().map(|p| (*p).to_string()));
+                patterns.extend(policy.builtin().iter().map(|p| (*p).to_string()));
                 patterns.extend(policy.protected.iter().cloned());
             }
             for e in policy.escalate.iter().filter(|e| e.class == i) {
@@ -543,7 +543,7 @@ impl Judge<'_> {
             .iter()
             .flat_map(|r| r.paths.iter().cloned())
             .collect();
-        out.extend(BUILTIN_PROTECTED.iter().map(|p| (*p).to_string()));
+        out.extend(policy.builtin().iter().map(|p| (*p).to_string()));
         out.extend(policy.protected.iter().cloned());
         out
     }

@@ -13,7 +13,7 @@ use crate::argv::{Arg, Command, Placeholder};
 use crate::forge;
 use crate::regenerate::{self, Spec};
 use crate::report::{CheckKind, ScopeKind, Severity, Trigger};
-use crate::risk::{Escalation, MatchRule, Person, RiskClass, RiskPolicy, Session};
+use crate::risk::{Escalation, MatchRule, Person, RELEASABLE, RiskClass, RiskPolicy, Session};
 use crate::system1;
 use crate::weakening::{self, Pattern, Rule, Settings};
 
@@ -36,6 +36,7 @@ const RISK_KEYS: &[&str] = &[
     "classes",
     "default",
     "protected",
+    "release_builtin",
     "enforce",
     "match",
     "escalate",
@@ -574,6 +575,10 @@ impl Walker {
             .get("protected")
             .and_then(|v| self.globs(v, &join(path, "protected")))
             .unwrap_or_default();
+        let release_builtin = f
+            .get("release_builtin")
+            .and_then(|v| self.release_builtin(v, &join(path, "release_builtin")))
+            .unwrap_or_default();
         let enforce = f
             .get("enforce")
             .and_then(|v| self.boolean(v, &join(path, "enforce")))
@@ -595,10 +600,37 @@ impl Walker {
             classes: classes.filter(|c| !c.is_empty())?,
             default,
             protected,
+            release_builtin,
             enforce,
             rules: rules.into_iter().collect::<Option<_>>()?,
             escalate: escalate.into_iter().collect::<Option<_>>()?,
             people: people.into_iter().collect::<Option<_>>()?,
+        })
+    }
+
+    /// `risk.release_builtin`: only [`RELEASABLE`] may be named (RFC-9 §2a); `.garita/**` is the
+    /// gate's own policy and the spec patterns guard the specs, so naming any other string is an
+    /// error, as an unknown key is.
+    fn release_builtin(&mut self, value: &Value, path: &str) -> Option<Vec<String>> {
+        let patterns = self.strings(value, path)?;
+        let mut ok = true;
+        for (i, p) in patterns.iter().enumerate() {
+            if p != RELEASABLE {
+                let message = format!(
+                    "only `{RELEASABLE}` can be released from the built-in protected set (RFC-9 §2a)"
+                );
+                self.invalid(&format!("{path}[{i}]"), message);
+                ok = false;
+            }
+        }
+        ok.then(|| {
+            let mut out: Vec<String> = Vec::new();
+            for p in patterns {
+                if !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+            out
         })
     }
 

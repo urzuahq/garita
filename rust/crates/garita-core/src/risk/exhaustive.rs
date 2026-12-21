@@ -205,6 +205,7 @@ fn policies(max_rules: usize) -> Vec<RiskPolicy> {
                         classes: NAMES[..classes].iter().map(|n| class(n)).collect(),
                         default,
                         protected: protected.iter().map(|p| (**p).to_string()).collect(),
+                        release_builtin: Vec::new(),
                         enforce: true,
                         rules: rules.clone(),
                         escalate: Vec::new(),
