@@ -1,6 +1,6 @@
 ---
 Stable-Id: 01MADAJCW3XCDEV46Q5JWJ1ZWE
-Status: InProgress
+Status: Planned
 Phase: 3
 Track: rfc-9
 Implements: RFC-9
@@ -17,10 +17,10 @@ Decision 4104 (2026-12-16) lets agents merge workflow changes once every require
 
 ## Done means
 
-- `risk.release_builtin: [".github/workflows/**"]` gives a workflow path the class `match` and `default` give it. `.garita/**` and the spec patterns stay the highest class, a pattern in `risk.protected` still protects a released path, and a rename counts by its old name too. — evidence: code:rust/crates/garita-core/src/risk.rs, test:rust/crates/garita-core/src/risk.rs
-- Naming any other string in `risk.release_builtin`, or giving it as other than a list, is a configuration error at its path. — evidence: code:rust/crates/garita-core/src/config/parse.rs, test:rust/crates/garita-core/src/config/tests.rs
-- The run report's `risk.released` lists the released patterns and is omitted when there are none. — evidence: code:rust/crates/garita-core/src/report.rs, test:rust/crates/garita-core/src/risk.rs
-- `garita doctor` reports `doctor/builtin-released` at info, naming the pattern and the config file, and `describe` lists the id. The doctor's CODEOWNERS coverage no longer counts a released pattern as a class pattern. — evidence: code:rust/crates/garita-io/src/doctor.rs, code:rust/crates/garita-core/src/forge.rs, test:rust/crates/garita-io/tests/engine/doctor.rs, test:rust/crates/garita-core/src/forge/tests.rs
+- `risk.release_builtin: [".github/workflows/**"]` gives a workflow path the class `match` and `default` give it. `.garita/**` and the spec patterns stay the highest class, a pattern in `risk.protected` still protects a released path, and a rename counts by its old name too.
+- Naming any other string in `risk.release_builtin`, or giving it as other than a list, is a configuration error at its path.
+- The run report's `risk.released` lists the released patterns and is omitted when there are none.
+- `garita doctor` reports `doctor/builtin-released` at info, naming the pattern and the config file, and `describe` lists the id. The doctor's CODEOWNERS coverage no longer counts a released pattern as a class pattern.
 - garita's own `.garita/config.yaml` sets `release_builtin`, and its `risk.protected` keeps the release workflows and the workflows they call (`checks.yml`, called by `publish-release.yml`), as a change the maintainer approves.
 
 ## Notes
@@ -33,4 +33,4 @@ Decision 4104 (2026-12-16) lets agents merge workflow changes once every require
 >
 > | Date | Change | Class |
 > |---|---|---|
-> | 2026-12-21 | Filed, `Status: InProgress`. **Why:** decision 4104, RFC-9 §2a (#202, task 4144), the orchestrator's 4415 and 4492. | structural |
+> | 2026-12-21 | Filed, `Status: Planned`; the build is in #211, and its evidence is cited once it merges. **Why:** decision 4104, RFC-9 §2a (#202, task 4144), the orchestrator's 4415 and 4492. | structural |
