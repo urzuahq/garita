@@ -17,7 +17,7 @@ GitHub's default took effect in December 2026, after RFC-11 open question 5 chos
 
 ## Fix
 
-The repository needs an Actions policy that allows the event for this one file. That is a security setting, so it needs the maintainer's approval. It was applied on 2026-12-22 at 17:14 UTC as policy 38463. RFC-11 stays as accepted, since `pull_request_target` is the trigger it names. The rule is an allow list, so it names all four of the workflow's events: leaving one out would stop that trigger.
+The repository needs an Actions policy that allows the event for this one file. That is a security setting, so it needs the maintainer's approval. It was applied on 2026-12-22 at 17:14 UTC as policy 38463. RFC-11 (a Draft) needs no change: `pull_request_target` is among the triggers in open question 5's answer, which the maintainer confirmed (decision 3719). The rule is an allow list, so it names all four of the workflow's events: leaving one out would stop that trigger.
 
 ```sh
 gh api -X POST repos/urzuahq/garita/actions/policies --input - <<'JSON'
