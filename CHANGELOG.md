@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.4 (2026-12-22)
+
+### Features
+
+- A repository can release `.github/workflows/**` from the built-in protected set with `risk.release_builtin: [".github/workflows/**"]` (RFC-9 §2a). A released workflow path takes the class the policy's `match` and `default` give it, and a pattern named in `risk.protected` still protects it, for example the release workflows and any workflow they call. Only that one pattern can be released: `.garita/**` and the TLA+ and Quint spec patterns stay built-in protected, and naming any other string is a configuration error. The run report's `risk` lists the released patterns under `released`, `garita doctor` reports `doctor/builtin-released` (info), and the doctor's CODEOWNERS coverage no longer asks for an owner of a released pattern. In session, `garita policy` still refuses a write to a built-in path, released or not.
+
+### Fixes
+
+- The repository runs `garita needs-person` in its own workflow, posting `garita/needs-person` on pull requests into `main` from a GitHub App whose key only the `garita-needs-person` environment holds, and re-judging after each review through a relay workflow. Each pull request is judged in its own job, one at a time per pull request, against `main`'s tip fetched just before judging. The same job writes the `--needs` report with the urzua `main` pins and `main`'s urzua config, with no token, no git-lfs and no hooks, and only the step that posts holds the App's token. It also re-judges every open pull request into `main` every 30 minutes, and a job that fails after minting its token posts a failure. Until RFC-11 open question 5 is confirmed (`GARITA_NEEDS_PERSON_OQ5_CONFIRMED`), a run started by a review posts only a failure.
+
 ## 0.6.3 (2026-12-16)
 
 ### Features
