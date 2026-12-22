@@ -226,6 +226,7 @@
         "doctor/shallow",
         "doctor/trigger-without-checks",
         "doctor/base-unresolved",
+        "doctor/builtin-released",
         "doctor/base-not-default",
         "doctor/rulesets-unreadable",
         "doctor/ruleset-not-active",

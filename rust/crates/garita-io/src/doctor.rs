@@ -333,6 +333,15 @@ pub fn find_program(program: &str, base: &Path, path: Option<&OsStr>) -> Option<
 
 fn repository_findings(root: &Path, config: &Config) -> Result<Vec<Finding>, String> {
     let mut findings = Vec::new();
+    if let Some(risk) = &config.risk {
+        for pattern in &risk.release_builtin {
+            let message = format!(
+                "`risk.release_builtin` in {} releases `{pattern}` from the built-in protected set (RFC-9 §2a), so those paths take the class the policy gives them; name any that should stay protected in `risk.protected`",
+                config_file::PATH
+            );
+            findings.push(finding(Severity::Info, "doctor/builtin-released", message));
+        }
+    }
     if !receipts::ignored_by_git(root).map_err(|e| e.to_string())? {
         let message = format!(
             "git does not ignore .garita/receipts/, so receipts would show up as changes; add the line `{RECEIPTS_LINE}` to .gitignore"

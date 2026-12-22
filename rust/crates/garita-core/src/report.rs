@@ -496,6 +496,9 @@ pub struct Risk {
     pub approved: Option<u64>,
     pub matched_by: Vec<MatchedBy>,
     pub required: Vec<RequiredCheck>,
+    /// The built-in patterns the policy released (RFC-9 §2a); omitted when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub released: Vec<String>,
 }
 
 impl Risk {
@@ -509,6 +512,11 @@ impl Risk {
             .zip(other.author_counts)
             .map(|(a, b)| a && b);
         self.enforced = self.enforced.zip(other.enforced).map(|(a, b)| a || b);
+        for p in &other.released {
+            if !self.released.contains(p) {
+                self.released.push(p.clone());
+            }
+        }
     }
 
     /// A change whose merge base's policy could not be read: no class, and a person decides.
@@ -526,6 +534,7 @@ impl Risk {
             approved: None,
             matched_by: Vec::new(),
             required: Vec::new(),
+            released: Vec::new(),
         }
     }
 

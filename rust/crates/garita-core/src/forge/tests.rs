@@ -575,6 +575,30 @@ fn a_class_pattern_no_owned_line_covers_is_a_codeowners_gap() {
 }
 
 #[test]
+fn a_released_built_in_pattern_is_not_a_class_pattern() {
+    let mut forge = Recorded::healthy();
+    forge.codeowners("/docs/ @acme/docs\n/CODEOWNERS @acme/maintainers\n");
+    let gaps = |yaml: &str| -> Vec<String> {
+        only(&run_with(&forge, yaml), "doctor/codeowners-gap")
+            .iter()
+            .map(|f| f.message.clone())
+            .collect()
+    };
+    let workflows = |gaps: &[String]| gaps.iter().any(|m| m.contains("`.github/workflows/**`"));
+    assert!(workflows(&gaps(POLICY)), "the floor is a class pattern");
+    let released = POLICY.replace(
+        "  default: routine\n",
+        "  default: routine\n  release_builtin: [\".github/workflows/**\"]\n",
+    );
+    let found = gaps(&released);
+    assert!(!workflows(&found), "{found:#?}");
+    assert!(
+        found.iter().any(|m| m.contains("`.garita/**`")),
+        "{found:#?}"
+    );
+}
+
+#[test]
 fn a_later_line_with_no_owners_removes_ownership_unless_it_is_disjoint() {
     let mut forge = Recorded::healthy();
     forge.codeowners("* @acme/maintainers\n/src/ \n");

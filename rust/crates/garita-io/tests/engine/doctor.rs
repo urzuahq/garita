@@ -791,5 +791,24 @@ fn garita_describe_lists_every_doctor_finding_id_as_extended_contract() {
             );
         }
     }
-    assert_eq!(listed.len(), 37);
+    assert_eq!(listed.len(), 38);
+}
+
+#[test]
+fn a_released_built_in_pattern_is_info() {
+    let repo = healthy();
+    assert!(!has(&doctor(&repo), "doctor/builtin-released"));
+    repo.config(
+        "schema_version: 1\nrisk:\n  classes: [{ name: routine }]\n  release_builtin: [\".github/workflows/**\"]\nchecks:\n  lint:\n    run: lint {files}\n    on: [commit, push]\n",
+    );
+    let report = doctor(&repo);
+    let f = finding(&report, "doctor/builtin-released").clone();
+    assert_eq!(f.severity, Severity::Info);
+    assert!(
+        f.message.contains("`.github/workflows/**`"),
+        "{}",
+        f.message
+    );
+    assert!(f.message.contains(".garita/config.yaml"), "{}", f.message);
+    assert_eq!(report.status, RunStatus::Pass, "{report:#?}");
 }

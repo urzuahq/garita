@@ -5,7 +5,9 @@ use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use super::{BUILTIN_PROTECTED, MatchRule, Matched, RiskClass, RiskPolicy, Session, Touched};
+use super::{
+    BUILTIN_PROTECTED, MatchRule, Matched, RELEASABLE, RiskClass, RiskPolicy, Session, Touched,
+};
 use crate::config::EvidenceAccept;
 use crate::glob::{self, Arm};
 use crate::mutation::Mutation;
@@ -205,6 +207,7 @@ fn policies(max_rules: usize) -> Vec<RiskPolicy> {
                         classes: NAMES[..classes].iter().map(|n| class(n)).collect(),
                         default,
                         protected: protected.iter().map(|p| (**p).to_string()).collect(),
+                        release_builtin: Vec::new(),
                         enforce: true,
                         rules: rules.clone(),
                         escalate: Vec::new(),
@@ -548,6 +551,72 @@ fn protected_paths_get_the_highest_class_with_the_real_list() {
 #[should_panic(expected = "a protected path did not get the highest class")]
 fn twin_skipping_the_protected_lookup_with_the_real_list() {
     protected_with_the_real_list(Mutation::SkipProtected);
+}
+
+/// RFC-9 §2a's floor once `.github/workflows/**` is released, written out rather than computed,
+/// so a fault in [`RiskPolicy::builtin`] shows as a disagreement.
+const KEPT: [&str; 3] = [".garita/**", "**/*.[tT][lL][aA]", "**/*.[qQ][nN][tT]"];
+
+const RELEASED_COVERS: [&str; 3] = [
+    "a workflow path below the highest class",
+    "a kept built-in path at the highest class",
+    "a workflow path a declared pattern protects",
+];
+
+/// Every policy of `policies(1)` with the workflows pattern released, against every change of
+/// Q and WIDENED: `match_change`, through `builtin()`, agrees with RFC-3 §3 stated over [`KEPT`],
+/// and every path the kept list or `protected` names still gets the highest class.
+fn released(mutation: Mutation) -> usize {
+    let table = Table::new();
+    let paths: Vec<&str> = Q.iter().chain(WIDENED.iter()).copied().collect();
+    let changes = changes(&paths, false, false);
+    let mut covers = Covers::new(&RELEASED_COVERS);
+    let mut cases = 0;
+    for mut policy in policies(1) {
+        policy.release_builtin = vec![RELEASABLE.to_string()];
+        assert_eq!(policy.builtin(), KEPT, "builtin() kept the wrong patterns");
+        let highest = policy.classes.len() - 1;
+        for touched in &changes {
+            let matched = if mutation == Mutation::None {
+                policy.match_change(touched)
+            } else {
+                policy.match_change_in(&policy.builtin(), touched, mutation)
+            };
+            let class = class_of(&matched);
+            assert_eq!(
+                class,
+                table.reference_class(&policy, &KEPT, touched),
+                "a released policy disagrees with the reference: {policy:?} {touched:?}"
+            );
+            assert_protected_wins(&table, &policy, &KEPT, touched, mutation);
+            for path in sides(touched) {
+                let workflow = path == ".github/workflows/ci.yml";
+                covers.hit(RELEASED_COVERS[0], workflow && class < highest);
+                covers.hit(
+                    RELEASED_COVERS[1],
+                    table.protected(&policy, &KEPT, path) && policy.protected.is_empty(),
+                );
+                covers.hit(
+                    RELEASED_COVERS[2],
+                    workflow && table.protected(&policy, &[], path),
+                );
+            }
+            cases += 1;
+        }
+    }
+    covers.assert_reached("released");
+    cases
+}
+
+#[test]
+fn a_released_policy_keeps_the_other_built_ins_and_agrees_with_the_reference() {
+    assert_eq!(released(Mutation::None), 129_050);
+}
+
+#[test]
+#[should_panic(expected = "a released policy disagrees with the reference")]
+fn twin_skipping_the_protected_lookup_on_a_released_policy() {
+    released(Mutation::SkipProtected);
 }
 
 const CONCRETE: [&str; 4] = [".garita/x", ".github/workflows/x.yml", "a/b.tla", "a/b.qnt"];

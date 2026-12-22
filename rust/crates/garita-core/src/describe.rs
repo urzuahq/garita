@@ -55,7 +55,7 @@ pub struct Command {
 
 /// The ids `garita doctor` raises about the local setup; [`crate::forge::RULES`] adds the
 /// forge's.
-pub const DOCTOR_LOCAL_RULES: [&str; 18] = [
+pub const DOCTOR_LOCAL_RULES: [&str; 19] = [
     "doctor/hook-missing",
     "doctor/hook-outdated",
     "doctor/hook-modified",
@@ -74,6 +74,7 @@ pub const DOCTOR_LOCAL_RULES: [&str; 18] = [
     "doctor/shallow",
     "doctor/trigger-without-checks",
     "doctor/base-unresolved",
+    "doctor/builtin-released",
 ];
 
 fn doctor_rules() -> Vec<&'static str> {
