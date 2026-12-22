@@ -8,11 +8,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: review-${{ github.event.pull_request.number }}
+  # A skipped run must not cancel a review in progress.
+  group: review-${{ github.event.pull_request.number }}${{ github.event.pull_request.user.login == 'urzua-release[bot]' && github.event.sender.login == 'urzua-release[bot]' && '-skipped' || '' }}
   cancel-in-progress: true
 
 jobs:
   claude:
+    # The reviewer refuses runs a bot starts; a person's push to the bot's pull request is still reviewed.
+    if: >-
+      github.event.pull_request.user.login != 'urzua-release[bot]' ||
+      github.event.sender.login != 'urzua-release[bot]'
     permissions:
       contents: read
       pull-requests: write
