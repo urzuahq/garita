@@ -1,0 +1,7 @@
+# Agent instructions
+
+## Tracking work
+
+This repository dogfoods urzua: plans, decisions, milestones, bugs and tasks are urzua records (`urzua new` with a type this repository declares, then `urzua check`). Track all work there; never open a GitHub issue. Leave bot issues, such as Renovate's Dependency Dashboard, alone.
+
+This rule comes from urzua's ADR-116 (urzuahq/urzua#903). This repository declares the record types `rfc`, `milestone` and `bug` in `.urzua/config.yaml`.
