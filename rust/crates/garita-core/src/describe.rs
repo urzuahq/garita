@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::report::Trigger;
 
 /// The `<major>.<minor>` of the agent CLI contract the output follows.
-pub const CONTRACT_VERSION: &str = "1.1";
+pub const CONTRACT_VERSION: &str = "1.3";
 
 /// The configuration file garita reads, relative to the repository root.
 pub const CONFIG_PATH: &str = ".garita/config.yaml";

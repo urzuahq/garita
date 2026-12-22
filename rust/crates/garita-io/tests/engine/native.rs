@@ -147,7 +147,7 @@ fn a_different_contract_major_is_not_run_and_the_check_never_runs() {
     let f = finding(&out.report, "contract-version");
     assert_eq!(f.check.as_deref(), Some("records"));
     assert!(
-        f.message.contains("2.0") && f.message.contains("1.1"),
+        f.message.contains("2.0") && f.message.contains(garita_core::describe::CONTRACT_VERSION),
         "{}",
         f.message
     );

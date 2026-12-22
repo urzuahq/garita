@@ -344,7 +344,7 @@
       "path": ".garita/config.yaml"
     }
   ],
-  "contract_version": "1.1",
+  "contract_version": "1.3",
   "env": [
     {
       "means": "Names the machine in a receipt when the system's own host name cannot be read.",
