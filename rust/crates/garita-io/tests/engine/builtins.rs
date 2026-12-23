@@ -667,7 +667,6 @@ fn an_ignore_file_named_in_another_case_cannot_hide_a_new_file() {
         ("", ""),
     );
     repo.commit_all("base");
-    let folds = folds_case(&repo.root());
     let report = repo.run_at(Trigger::Ci).report;
     assert_eq!(
         check(&report, "clean").status,
@@ -675,8 +674,10 @@ fn an_ignore_file_named_in_another_case_cannot_hide_a_new_file() {
         "{report:#?}"
     );
     let files = dirty_files(&report);
-    if folds {
-        assert!(files.iter().any(|f| f == "src/.gitignore"), "{files:?}");
-    }
-    assert!(files.iter().any(|f| f == "src/.GITIGNORE"), "{files:?}");
+    let named = |f: &&String| f.eq_ignore_ascii_case("src/.gitignore");
+    assert_eq!(
+        files.iter().filter(named).collect::<Vec<_>>(),
+        ["src/.GITIGNORE"],
+        "one file is one finding, whether or not the filesystem folds case"
+    );
 }

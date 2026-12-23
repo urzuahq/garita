@@ -12,8 +12,10 @@ pub enum How {
     Deleted,
     TypeChanged,
     Untracked,
-    /// An ignore or attributes file the tree does not hold, which ignores itself.
+    /// An ignore or attributes file the tree does not hold, which `git status` lists as ignored.
     IgnoredControl,
+    /// An ignore or attributes file on disk that neither the tree holds nor `git status` lists.
+    UnlistedControl,
     /// Any other state git reports, such as an unmerged path.
     Other(u8),
 }
@@ -25,7 +27,8 @@ impl How {
             How::Deleted => "is deleted from the working tree".into(),
             How::TypeChanged => "changed type in the working tree".into(),
             How::Untracked => "is untracked and not ignored".into(),
-            How::IgnoredControl => "is a `.gitignore` or `.gitattributes` the tree does not hold, which git reads to decide what to ignore; git ignores this file itself, so it would otherwise go unreported".into(),
+            How::IgnoredControl => "is a `.gitignore` or `.gitattributes` the tree does not hold, and an ignore rule hides it from a plain `git status`".into(),
+            How::UnlistedControl => "is a `.gitignore` or `.gitattributes` found on disk that the tree does not hold and `git status` does not list".into(),
             How::Other(code) => format!(
                 "differs from the tree (git status `{}`)",
                 char::from(code).escape_default()

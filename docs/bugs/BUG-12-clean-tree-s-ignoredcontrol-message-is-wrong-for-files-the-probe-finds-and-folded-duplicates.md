@@ -1,7 +1,8 @@
 ---
 Stable-Id: 01MAD9WG3KEWNP4P04DN79YZBM
-Status: Open
+Status: Fixed
 Found-in: review of #76 (head 7fe9377)
+Realized-by: code:rust/crates/garita-core/src/clean_tree.rs, code:rust/crates/garita-io/src/engine/builtin/clean_tree.rs, test:rust/crates/garita-core/tests/clean_tree.rs, test:rust/crates/garita-io/tests/engine/builtins.rs
 ---
 # 12 — clean-tree's IgnoredControl message is wrong for files the probe finds, and folded duplicates
 
@@ -27,3 +28,4 @@ The message was written for files `git status` lists; the `lstat` probe added in
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-21 | Filed, `Status: Open`, from issue #79. **Why:** decision 4455. | structural |
+> | 2026-12-23 | `Status: Fixed`. The message says how the file was found, by `git status` or on disk, and two names of one file give one finding, matched by device and inode. **The `not-run` question:** no change. `blocking` is false, but the run exits 2, and a class that requires the check is not met. | evidence |
