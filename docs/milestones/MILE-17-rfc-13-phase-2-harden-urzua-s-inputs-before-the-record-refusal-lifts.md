@@ -1,6 +1,6 @@
 ---
 Stable-Id: 01MAD9WH21XJ2ZMT8MNF7ZB777
-Status: Planned
+Status: WontDo
 Phase: 2
 Track: rfc-13
 Implements: RFC-13
@@ -27,3 +27,4 @@ These came up in the independent review of #121 and become real once the refusal
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-21 | Filed, `Status: Planned`, from issue #122. **Why:** decision 4455. | structural |
+> | 2026-12-23 | `Status: WontDo`. **Why:** the first two items build what decision 1977 (2026-12-09) dropped: "drop the pins and race-window checks". Issue #122 is older than that decision, and moving it into this record carried it over unchecked. `pinned()` left the code in #144. A session that edits urzua's inputs is the optional hardened profile's concern (RFC-13), and the forge's review stays the boundary. The third item is done: RFC-13 §5 has the note. | structural |
