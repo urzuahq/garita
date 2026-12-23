@@ -103,9 +103,9 @@ jobs:
           PR_BASE: ${{ github.base_ref }}
           QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
         run: echo "ref=${PR_BASE:-${QUEUE_BASE#refs/heads/}}" >> "$GITHUB_OUTPUT"
-      - uses: urzuahq/platform/ci/actions/install-garita@42d0e598bc4e2b1dddd66a6006f15da9d2e3df77 # v0.11.4
-      - uses: urzuahq/platform/ci/actions/install-urzua@42d0e598bc4e2b1dddd66a6006f15da9d2e3df77 # v0.11.4
-      - uses: urzuahq/platform/ci/actions/records@42d0e598bc4e2b1dddd66a6006f15da9d2e3df77 # v0.11.4
+      - uses: urzuahq/platform/ci/actions/install-garita@31187667b4e3c769b1559b33d738f410adb7f0ea # v0.11.5
+      - uses: urzuahq/platform/ci/actions/install-urzua@31187667b4e3c769b1559b33d738f410adb7f0ea # v0.11.5
+      - uses: urzuahq/platform/ci/actions/records@31187667b4e3c769b1559b33d738f410adb7f0ea # v0.11.5
         with:
           base-ref: ${{ steps.base.outputs.ref }}
           actors: "true"

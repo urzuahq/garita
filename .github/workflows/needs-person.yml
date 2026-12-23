@@ -116,7 +116,7 @@ jobs:
         with:
           name: garita
           path: ${{ runner.temp }}/garita
-      - uses: urzuahq/platform/ci/actions/install-urzua@264b1cd2d4fe3a7331aeb436b182d0043e299ecb # v0.10.1
+      - uses: urzuahq/platform/ci/actions/install-urzua@31187667b4e3c769b1559b33d738f410adb7f0ea # v0.11.5
       - name: fetch main's tip and the head
         env:
           PR: ${{ matrix.pr }}
