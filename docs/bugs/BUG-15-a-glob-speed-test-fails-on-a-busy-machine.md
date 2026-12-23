@@ -1,7 +1,8 @@
 ---
 Stable-Id: 01MAJ61AXM0AP92N5RCPSP2BY0
-Status: Open
+Status: Fixed
 Found-in: local test runs for MILE-16 and BUG-12
+Realized-by: test:rust/crates/garita-core/src/glob.rs
 ---
 # 15 — A glob speed test fails on a busy machine
 
@@ -22,3 +23,4 @@ The test measures the machine as well as the code. The matcher already counts it
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-23 | Filed, `Status: Open`. **Why:** the second false failure in two days. | structural |
+> | 2026-12-23 | `Status: Fixed`. The five timing tests in `glob.rs` measure the thread's time on a CPU, not wall-clock time; where Linux's per-thread count is missing, as on macOS, they still use wall-clock time. On one core shared with ten busy loops, the old test failed 3 of 3 runs and the new one passed 3 of 3. | evidence |
