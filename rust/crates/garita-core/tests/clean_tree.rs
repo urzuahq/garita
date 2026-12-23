@@ -59,3 +59,14 @@ fn every_path_status_lists_is_read_back() {
         ]
     );
 }
+
+#[test]
+fn a_control_files_message_says_how_it_was_found_and_not_what_git_does_with_it() {
+    let listed = How::IgnoredControl.describe();
+    let probed = How::UnlistedControl.describe();
+    assert!(listed.contains("an ignore rule hides it"), "{listed}");
+    assert!(probed.contains("`git status` does not list"), "{probed}");
+    for message in [listed, probed] {
+        assert!(!message.contains("git reads"), "{message}");
+    }
+}

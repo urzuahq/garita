@@ -152,10 +152,13 @@ fn judge(tree: &Tree, how: &How<'_>, out: &mut Judged) -> Result<(), Stop> {
     let dirs = read_dirs(&entries, &listed);
     let held: BTreeSet<&[u8]> = entries.iter().map(|e| e.path.as_slice()).collect();
     for path in unheld_controls(&tree.worktree, &dirs, &held)? {
-        if !dirty.iter().any(|u| u.path == path) {
+        if !dirty
+            .iter()
+            .any(|u| u.path == path || same_file(&tree.worktree, &u.path, &path))
+        {
             dirty.push(Unclean {
                 path,
-                how: clean_tree::How::IgnoredControl,
+                how: clean_tree::How::UnlistedControl,
             });
         }
     }
@@ -233,6 +236,23 @@ fn unheld_controls(
         }
     }
     Ok(found)
+}
+
+/// Whether two working paths are one file, as when a filesystem folds the name git opens onto the
+/// name the file has.
+#[cfg(unix)]
+fn same_file(worktree: &Path, a: &[u8], b: &[u8]) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |path: &[u8]| {
+        let meta = fs::symlink_metadata(under(worktree, path).ok()?).ok()?;
+        Some((meta.dev(), meta.ino()))
+    };
+    id(a).is_some_and(|found| id(b) == Some(found))
+}
+
+#[cfg(not(unix))]
+fn same_file(_: &Path, _: &[u8], _: &[u8]) -> bool {
+    false
 }
 
 /// `not-run` when the tree sends any file through Git LFS, whose filter garita does not run,
@@ -391,6 +411,19 @@ mod tests {
             unheld_controls(&dir, &dirs, &held).unwrap(),
             [b"src/.gitignore".to_vec()]
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn two_names_of_one_file_are_the_same_file() {
+        let dir = std::env::temp_dir().join(format!("garita-same-{}", ulid::Ulid::generate()));
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/.GITIGNORE"), "*\n").unwrap();
+        fs::hard_link(dir.join("src/.GITIGNORE"), dir.join("src/.gitignore")).unwrap();
+        fs::write(dir.join(".gitignore"), "*\n").unwrap();
+        assert!(same_file(&dir, b"src/.GITIGNORE", b"src/.gitignore"));
+        assert!(!same_file(&dir, b".gitignore", b"src/.gitignore"));
+        assert!(!same_file(&dir, b"gone", b"gone"));
         fs::remove_dir_all(&dir).unwrap();
     }
 
