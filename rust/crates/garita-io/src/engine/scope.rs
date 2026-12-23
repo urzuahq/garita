@@ -71,7 +71,7 @@ pub struct Resolved {
     pub base: Option<String>,
     /// The files came from `--files`, not from git.
     pub explicit: bool,
-    /// Files in the change that no longer exist in the working tree.
+    /// Files in the change that no longer exist in the working tree, or changed type.
     pub removed: Vec<String>,
     pub findings: Vec<Finding>,
 }
