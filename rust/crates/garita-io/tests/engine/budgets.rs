@@ -4,10 +4,11 @@ use garita_core::report::{CheckStatus, RunStatus, Severity, Trigger};
 
 use crate::support::{Repo, check, finding, rules, run_rules};
 
-/// A check that sleeps for as long as the `delay` file says.
+/// A check that sleeps for as long as the `delay` file says: over a 1 s budget until
+/// [`set_delay`] changes it, and then far enough under it for a busy machine.
 fn sleeper(repo: &Repo, check_extra: &str, top_extra: &str) {
     let delay = repo.base().join("delay");
-    fs::write(&delay, "0.4").unwrap();
+    fs::write(&delay, "1.3").unwrap();
     let tool = repo.tool("slow", &format!("sleep \"$(cat '{}')\"", delay.display()));
     repo.config(&format!(
         "schema_version: 1\n{top_extra}checks:\n  slow:\n    run: {tool}\n{check_extra}"
@@ -21,12 +22,12 @@ fn set_delay(repo: &Repo, seconds: &str) {
 #[test]
 fn over_budget_with_warn_is_a_budget_warning() {
     let repo = Repo::new();
-    sleeper(&repo, "    budget: { duration: 150ms }\n", "");
+    sleeper(&repo, "    budget: { duration: 1s }\n", "");
     let out = repo.run();
     let f = finding(&out.report, "budget");
     assert_eq!(f.severity, Severity::Warning);
     assert!(
-        f.message.contains("over its budget of 150ms"),
+        f.message.contains("over its budget of 1.000s"),
         "{}",
         f.message
     );
@@ -38,7 +39,7 @@ fn over_budget_with_fail_is_an_error() {
     let repo = Repo::new();
     sleeper(
         &repo,
-        "    budget: { duration: 150ms }\n    on_exceed: fail\n",
+        "    budget: { duration: 1s }\n    on_exceed: fail\n",
         "",
     );
     let out = repo.run();
@@ -51,7 +52,7 @@ fn demote_reports_then_skips_until_a_fast_forced_run() {
     let repo = Repo::new();
     sleeper(
         &repo,
-        "    budget: { duration: 150ms }\n    on: [commit, ci]\n",
+        "    budget: { duration: 1s }\n    on: [commit, ci]\n",
         "budgets: { on_exceed: demote }\n",
     );
     repo.commit_all("base");
@@ -66,7 +67,7 @@ fn demote_reports_then_skips_until_a_fast_forced_run() {
     assert_eq!(f.severity, Severity::Info);
     assert!(f.message.contains("demoted to ci"), "{}", f.message);
     assert!(
-        f.message.contains("over its budget of 150ms"),
+        f.message.contains("over its budget of 1.000s"),
         "{}",
         f.message
     );
@@ -85,7 +86,7 @@ fn demote_reports_then_skips_until_a_fast_forced_run() {
 #[test]
 fn a_forced_run_ignores_demotion_and_the_on_list() {
     let repo = Repo::new();
-    sleeper(&repo, "    budget: { duration: 150ms }\n    on: [ci]\n", "");
+    sleeper(&repo, "    budget: { duration: 1s }\n    on: [ci]\n", "");
     assert!(repo.run().report.checks.is_empty());
     set_delay(&repo, "0");
     let forced = repo.run_named(Trigger::Commit, &["slow"]);
@@ -97,7 +98,7 @@ fn demote_without_a_later_trigger_acts_as_warn() {
     let repo = Repo::new();
     sleeper(
         &repo,
-        "    budget: { duration: 150ms }\n    on: [commit]\n    on_exceed: demote\n",
+        "    budget: { duration: 1s }\n    on: [commit]\n    on_exceed: demote\n",
         "",
     );
     repo.run();
@@ -112,7 +113,7 @@ fn a_trigger_over_its_budget_is_a_garita_budget_finding() {
     sleeper(
         &repo,
         "",
-        "triggers:\n  commit: { budget: { duration: 150ms } }\n",
+        "triggers:\n  commit: { budget: { duration: 1s } }\n",
     );
     let out = repo.run();
     let f = finding(&out.report, "budget");
@@ -127,7 +128,7 @@ fn a_trigger_over_budget_with_fail_blocks_and_reruns_the_trigger() {
     sleeper(
         &repo,
         "",
-        "triggers:\n  commit: { budget: { duration: 150ms } }\nbudgets: { on_exceed: fail }\n",
+        "triggers:\n  commit: { budget: { duration: 1s } }\nbudgets: { on_exceed: fail }\n",
     );
     let out = repo.run();
     assert_eq!(finding(&out.report, "budget").severity, Severity::Error);
@@ -175,10 +176,10 @@ fn a_trigger_over_budget_with_a_failing_check_reruns_a_command_that_runs() {
 #[test]
 fn a_slow_failing_check_is_not_demoted_and_keeps_gating() {
     let repo = Repo::new();
-    let tool = repo.tool("slowfail", "sleep 0.4; exit 1");
+    let tool = repo.tool("slowfail", "sleep 1.3; exit 1");
     repo.config(&format!(
         "schema_version: 1\nbudgets: {{ on_exceed: demote }}\nchecks:\n  slow:\n    run: {tool}\n    \
-         budget: {{ duration: 150ms }}\n    on: [commit, ci]\n"
+         budget: {{ duration: 1s }}\n    on: [commit, ci]\n"
     ));
     for _ in 0..2 {
         let out = repo.run();
@@ -194,7 +195,7 @@ fn a_slow_passing_check_is_still_demoted() {
     let repo = Repo::new();
     sleeper(
         &repo,
-        "    budget: { duration: 150ms }\n    on: [commit, ci]\n    on_exceed: demote\n",
+        "    budget: { duration: 1s }\n    on: [commit, ci]\n    on_exceed: demote\n",
         "",
     );
     repo.commit_all("base");
@@ -224,7 +225,7 @@ fn a_check_that_timed_out_is_not_demoted_and_runs_again() {
 fn demoting(repo: &Repo, on: &str) {
     sleeper(
         repo,
-        &format!("    budget: {{ duration: 150ms }}\n    on: [{on}]\n    on_exceed: demote\n"),
+        &format!("    budget: {{ duration: 1s }}\n    on: [{on}]\n    on_exceed: demote\n"),
         "",
     );
 }
