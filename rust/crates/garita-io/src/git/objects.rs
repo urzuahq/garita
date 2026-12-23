@@ -12,7 +12,7 @@ use super::{GitError, command, path_line, run_until_codes};
 /// The largest commit or tree read: a directory of about 300,000 entries.
 const OBJECT_MAX: u64 = 16 * 1024 * 1024;
 /// The largest file read; the one read is the policy.
-const FILE_MAX: u64 = 1024 * 1024;
+pub(super) const FILE_MAX: u64 = 1024 * 1024;
 
 /// The top of the work tree holding `dir`; `None` when `dir` is in no work tree.
 pub fn top_level(dir: &Path, deadline: Instant) -> Result<Option<PathBuf>, GitError> {
@@ -116,8 +116,6 @@ impl Objects {
         Err(unexpected("cat-file", "an empty path".to_string()))
     }
 
-    /// The body of the object `oid`, which must be of `kind` and no larger than `max`. The store
-    /// is writable in session, so git's size line is checked before the body is held.
     fn object(
         &self,
         oid: &str,
@@ -125,19 +123,31 @@ impl Objects {
         max: u64,
         deadline: Instant,
     ) -> Result<Vec<u8>, GitError> {
-        let mut body = Vec::new();
-        let mut keep = |_: usize, bytes: &[u8]| {
-            body = bytes.to_vec();
-            Ok(())
-        };
-        cat_objects(&self.root, kind, &[oid], max, deadline, &mut keep).map_err(|e| match e {
-            GitError::TooLarge { size, .. } => GitError::ObjectTooLarge {
-                object: format!("{kind} {oid}"),
-                size,
-                max,
-            },
-            e => e,
-        })?;
-        Ok(body)
+        capped(&self.root, oid, kind, max, deadline)
     }
+}
+
+/// The body of the object `oid`, which must be of `kind` and no larger than `max`. The store is
+/// writable in session, so git's size line is checked before the body is held.
+pub(super) fn capped(
+    root: &Path,
+    oid: &str,
+    kind: &str,
+    max: u64,
+    deadline: Instant,
+) -> Result<Vec<u8>, GitError> {
+    let mut body = Vec::new();
+    let mut keep = |_: usize, bytes: &[u8]| {
+        body = bytes.to_vec();
+        Ok(())
+    };
+    cat_objects(root, kind, &[oid], max, deadline, &mut keep).map_err(|e| match e {
+        GitError::TooLarge { size, .. } => GitError::ObjectTooLarge {
+            object: format!("{kind} {oid}"),
+            size,
+            max,
+        },
+        e => e,
+    })?;
+    Ok(body)
 }

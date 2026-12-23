@@ -124,7 +124,7 @@ is detection working as RFC-1's threat model expects.
   with no policy yet, would need none.
 - **It is broken:** the file does not parse, fails its schema or holds an unknown key. That is
   garita's own configuration, which RFC-1 §1 fails closed on, so the class is unreadable and every
-  path is `refuse` (row 3). A file over 1 MiB, or a commit or tree over 16 MiB on the way to it,
+  path is `refuse` (row 3). Amended 2026-12-23 (BUG-10): a file over 1 MiB, or a commit or tree over 16 MiB on the way to it,
   counts as broken too: the object store is writable in session, so an oversized object must not
   allow (BUG-10).
 - **It cannot be read:** a missing object, or git failing. That is infrastructure, which RFC-1 §1

@@ -2,7 +2,7 @@
 Stable-Id: 01MAD9WF5R9NP04S2F2RW2R7W6
 Status: Fixed
 Found-in: independent review of #110
-Realized-by: code:rust/crates/garita-io/src/git/objects.rs, code:rust/crates/garita-io/src/git/tree.rs, code:rust/crates/garita-io/src/engine/policy.rs, test:rust/crates/garita-io/tests/engine/policy.rs
+Realized-by: code:rust/crates/garita-io/src/git/objects.rs, code:rust/crates/garita-io/src/git/tree.rs, code:rust/crates/garita-io/src/git.rs, code:rust/crates/garita-io/src/engine/policy.rs, test:rust/crates/garita-io/tests/engine/policy.rs, test:rust/crates/garita-io/tests/git.rs
 ---
 # 10 — garita policy reads a batch reply's body with no size cap
 
@@ -17,7 +17,7 @@ The batch reader trusts the size in git's reply header; nothing tests an oversiz
 ## References
 
 - Fix: git's size line is checked before the body is held, and git is killed when it is over: 16 MiB for a commit or tree, 1 MiB for the policy. Past either, the policy counts as broken, so every path needs a person (RFC-12 §1).
-- Not covered: `git::show_file`, which `garita risk`, `doctor` and `needs-person` use to read the policy, still reads a blob of any size.
+- `git::show_file`, which `garita risk`, `doctor` and `needs-person` use to read the policy, has the same 1 MiB limit. Each already treated a policy it could not read as needing a person or as an error.
 - Moved from GitHub issue #111 (decision 4455: work is tracked as records, not issues).
 
 > **Revision log**
