@@ -1,7 +1,8 @@
 ---
 Stable-Id: 01MAHQ4GJBNCFTCYE568PW9Y6W
-Status: Open
+Status: Fixed
 Found-in: a review of `publish-release.yml` after 0.6.4 waited on a macOS runner
+Realized-by: code:.github/workflows/publish-release.yml, code:knope.toml
 ---
 # 14 — A release is public before its archives exist
 
@@ -30,3 +31,4 @@ RFC-4 §4 gave the old order and is amended with the fix.
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-23 | Filed, `Status: Open`, with the fix in the same pull request. It is Fixed once a release has published through it. | structural |
+> | 2026-12-23 | `Status: Fixed`: v0.6.5 is the first release through the new order (run 51377585418). Its macOS build got no runner on the first attempt, and nothing was tagged or published. On the third attempt both archives were uploaded by 17:14:30 UTC and the release was published at 17:14:32. | evidence |
