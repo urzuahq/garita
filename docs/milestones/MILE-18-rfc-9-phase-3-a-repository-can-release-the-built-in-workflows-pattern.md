@@ -1,10 +1,9 @@
 ---
 Stable-Id: 01MADAJCW3XCDEV46Q5JWJ1ZWE
-Status: InProgress
+Status: Done
 Phase: 3
 Track: rfc-9
 Implements: RFC-9
-Blocked-on: a garita release that has `risk.release_builtin`, then CI's `install-garita` pin at that release or later
 ---
 # 18 — RFC-9 Phase 3: a repository can release the built-in workflows pattern
 
@@ -22,7 +21,7 @@ Decision 4104 (2026-12-16) lets agents merge workflow changes once every require
 - Naming any other string in `risk.release_builtin`, or giving it as other than a list, is a configuration error at its path. — evidence: code:rust/crates/garita-core/src/config/parse.rs, test:rust/crates/garita-core/src/config/tests.rs
 - The run report's `risk.released` lists the released patterns and is omitted when there are none. — evidence: code:rust/crates/garita-core/src/report.rs, code:rust/crates/garita-core/src/risk.rs
 - `garita doctor` reports `doctor/builtin-released` at info, naming the pattern and the config file, and `describe` lists the id. The doctor's CODEOWNERS coverage no longer counts a released pattern as a class pattern. — evidence: code:rust/crates/garita-io/src/doctor.rs, code:rust/crates/garita-core/src/forge.rs, test:rust/crates/garita-io/tests/engine/doctor.rs, test:rust/crates/garita-core/src/forge/tests.rs
-- garita's own `.garita/config.yaml` sets `release_builtin`, and its `risk.protected` keeps the release workflows and the workflows they call (`checks.yml`, called by `publish-release.yml`), as a change the maintainer approves.
+- garita's own `.garita/config.yaml` sets `release_builtin`, and its `risk.protected` keeps the release workflows, as a change the maintainer approves. `checks.yml`, which `publish-release.yml` calls, is not kept: the maintainer left it ungated. — evidence: code:.garita/config.yaml
 
 ## Notes
 
@@ -37,3 +36,4 @@ Decision 4104 (2026-12-16) lets agents merge workflow changes once every require
 > |---|---|---|
 > | 2026-12-21 | Filed, `Status: Planned`; the build is in #211, and its evidence is cited once it merges. **Why:** decision 4104, RFC-9 §2a (#202, task 4144), the orchestrator's 4415 and 4492. | structural |
 > | 2026-12-22 | `Status: InProgress`; the four built items cite their evidence, and `Blocked-on` and the order of the last item are added. **Why:** #211 merged as 159dee9, and garita 0.6.3 and earlier refuse the new key. | evidence |
+> | 2026-12-23 | Done: garita's configuration sets `release_builtin`, in the pull request that carries this row. The last item no longer protects `checks.yml`. **Why:** garita 0.6.4 is released and pinned in CI (#219), #206 is merged, and the maintainer applied the configuration (card 4845) and chose to leave `checks.yml` ungated. | evidence |

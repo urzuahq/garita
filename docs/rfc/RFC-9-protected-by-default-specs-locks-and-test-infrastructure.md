@@ -240,19 +240,24 @@ leaves it; the 2026-12-16 amendment merges after #203. Since Phase 2,
 #107), and #127, #148 and #152 reshaped the list. #152 (decision 2607) moved gate and
 supply-chain configuration that does not run in a release build to `guarded`. Decision 3030
 (#186) took `rust/Cargo.toml` and `rust/Cargo.lock` out, since a release writes them. Decision
-4104 (Apply 4118) takes `.github/workflows/**` and `.github/scripts/**` out. `.github/workflows/**`
-stays protected by the built-in set until Phase 3 ships §2a and garita's configuration releases it.
+4104 (Apply 4118) takes `.github/workflows/**` and `.github/scripts/**` out. Amended 2026-12-23:
+decision 4167 (#206) put the two release workflows and `protected-match.sh` back, and with Phase 3
+built, the configuration releases `.github/workflows/**` from the built-in set (§2a, card 4845). So
+every other workflow takes `default`, `standard`. That includes `checks.yml`, which
+`publish-release.yml` calls: the maintainer left it ungated.
 
-garita's `risk.protected` holds 17 patterns, in three groups:
+garita's `risk.protected` holds 20 patterns, in three groups:
 
-- **CI and release machinery:** `.github/release-paths`, `.github/CODEOWNERS` and `knope.toml`.
+- **CI and release machinery:** `.github/workflows/prepare-release.yml`,
+  `.github/workflows/publish-release.yml`, `.github/scripts/protected-match.sh`,
+  `.github/release-paths`, `.github/CODEOWNERS` and `knope.toml`.
 - **Build and supply chain:** `rust/crates/*/Cargo.toml`, `rust/rust-toolchain.toml`, `rust/rust-toolchain`, `rust/deny.toml`, `**/build.rs`, `.cargo/**`,
   `rust/.cargo/**`, `Makefile`, `GNUmakefile` and `makefile`.
 - **Scripts that install or check the contract:** `scripts/install.sh`, `scripts/install-test.sh`,
   `scripts/contract-check.sh` and `scripts/conform-fixture.sh`.
 
 `docs/rfc/**` and `.urzua/**` are not in that list. They are `guarded`, by `match` rules, as are
-`.garita/**`, `.orch/**`, `.podio/**`, `.gitattributes` and the vendored contract's `VERSION`,
+`.garita/**`, `.podio/**`, `.gitattributes` and the vendored contract's `VERSION`,
 `SHA256SUMS` and `*.schema.json`. `guarded` is declared with `approvals: 0`, so garita's classes do
 not ask for a person on these paths. The decision logic in `garita-core` and `garita-io` is
 `guarded` the same way.
@@ -301,6 +306,9 @@ Decided by the maintainer on 2026-11-29, who approved building this record (deci
    by an explicit `risk.release_builtin` key for that one pattern (§2a)**, not by dropping the
    pattern for every repository. Without one of the two, decision 4104 cannot hold for workflow
    changes once `garita/needs-person` is required.
+
+   Answered 2026-12-23: **yes, as §2a proposes.** The maintainer merged §2a (#202) and its build
+   (#211), and applied the configuration that uses it (card 4845).
 
 ## Open questions
 
