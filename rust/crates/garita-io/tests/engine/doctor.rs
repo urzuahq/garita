@@ -402,7 +402,7 @@ fn a_native_tool_on_another_contract_major_is_contract_version() {
     let f = finding(&report, "doctor/contract-version");
     assert_eq!(f.severity, Severity::Error);
     assert!(
-        f.message.contains("2.0") && f.message.contains("1.1"),
+        f.message.contains("2.0") && f.message.contains(garita_core::describe::CONTRACT_VERSION),
         "{}",
         f.message
     );
