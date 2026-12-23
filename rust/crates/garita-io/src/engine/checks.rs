@@ -205,6 +205,8 @@ fn from_policy(message: String) -> Finding {
     )
 }
 
+/// Whether the head defines `b` as `base` does, each setting it inherits being `base`'s or
+/// `settings`'s.
 fn same(
     head: &Config,
     h: &Check,
@@ -213,13 +215,11 @@ fn same(
     settings: &Config,
     trigger: Trigger,
 ) -> bool {
-    let matches = |config: &Config| {
-        head.trigger(trigger) == config.trigger(trigger)
-            && head.budgets.on_exceed == config.budgets.on_exceed
-    };
+    let inherited = |same: &dyn Fn(&Config) -> bool| same(base) || same(settings);
     h == b
-        && (matches(base) || matches(settings))
-        && head.on_exceed(h) == base.on_exceed(b)
-        && head.on_crash == base.on_crash
-        && head.timeout(h, trigger) == base.timeout(b, trigger)
+        && inherited(&|c| head.trigger(trigger) == c.trigger(trigger))
+        && inherited(&|c| head.budgets.on_exceed == c.budgets.on_exceed)
+        && inherited(&|c| head.on_exceed(h) == c.on_exceed(b))
+        && inherited(&|c| head.on_crash == c.on_crash)
+        && inherited(&|c| head.timeout(h, trigger) == c.timeout(b, trigger))
 }

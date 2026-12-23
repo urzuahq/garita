@@ -19,7 +19,7 @@ Two follow-ups; neither changes gating.
 
 ## References
 
-- Fixes: a check only the merge base requires counts as edited when the head's trigger settings match neither the merge base's nor the tip's, which the run uses. The run's scope is measured from the base ref the class was judged against, read once.
+- Fixes: a check only the merge base requires counts as edited when its own entry differs, or when a setting it inherits (the trigger's settings and budget, `on_exceed`, `on_crash`, the timeout factor) is neither the merge base's nor the tip's. The run's scope is measured from the base ref the class was judged against, read once.
 - Moved from GitHub issue #91 (decision 4455: work is tracked as records, not issues).
 
 > **Revision log**
@@ -27,4 +27,4 @@ Two follow-ups; neither changes gating.
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-21 | Filed, `Status: Open`, from issue #91. **Why:** decision 4455. | structural |
-> | 2026-12-23 | `Status: Fixed`, with a test for each. Comparing with the tip alone would have told a change that edited nothing that it had, once the tip's triggers moved on; so matching either policy is enough. | evidence |
+> | 2026-12-23 | `Status: Fixed`, with a test for each. Comparing with the tip alone would have told a change that edited nothing that it had, once the tip's triggers moved on; so matching either policy is enough. A later review found that `on_exceed` and the timeout were still compared with the merge base alone, as `on_crash` was; each setting is now compared with both, and tested. | evidence |

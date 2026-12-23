@@ -616,33 +616,59 @@ fn a_trigger_scope_the_tip_widened_is_used() {
 
 #[test]
 fn a_check_only_the_merge_base_requires_is_edited_only_when_its_settings_match_neither_policy() {
-    const WIDE: &str = "triggers:\n  push: { scope: all }\n";
     let with_gate = |repo: &Repo, top: &str| {
         let tool = repo.tool("pass", "exit 0");
         let top = format!("{top}{POLICY}");
         format!("{}  gate:\n    run: {tool}\n", config(repo, &top))
     };
-    for (head, edited) in [
-        ("", false),
-        (WIDE, false),
-        ("triggers:\n  push: { scope: affected }\n", true),
-    ] {
-        let repo = moved_on(
-            |r| with_gate(r, ""),
-            |r| config(r, &format!("{WIDE}{POLICY}")),
-        );
-        repo.config(&with_gate(&repo, head));
-        repo.write("src/a.rs", "a3\n");
-        repo.commit_all("head");
-        let report = repo.run_at(Trigger::Push).report;
-        assert!(
-            report.checks.iter().any(|c| c.name == "gate"),
-            "{report:#?}"
-        );
-        let says = report.findings.iter().any(|f| {
-            f.rule == "risk/check-from-base" && f.message.contains("the merge base requires `gate`")
-        });
-        assert_eq!(says, edited, "{head:?}: {:#?}", report.findings);
+    let budget = |secs: u32| format!("triggers:\n  push: {{ budget: {{ duration: {secs}s }} }}\n");
+    let factor = |n: u32| format!("{}timeout: {{ factor: {n} }}\n", budget(60));
+    let cases = [
+        (
+            String::new(),
+            "triggers:\n  push: { scope: all }\n".to_string(),
+            Some("triggers:\n  push: { scope: affected }\n".to_string()),
+        ),
+        (String::new(), budget(90), Some(budget(80))),
+        (
+            String::new(),
+            "budgets: { on_exceed: fail }\n".to_string(),
+            Some("budgets: { on_exceed: demote }\n".to_string()),
+        ),
+        (String::new(), "on_crash: fail\n".to_string(), None),
+        (factor(2), factor(3), Some(factor(4))),
+        (
+            String::new(),
+            format!("{}on_crash: fail\n", budget(90)),
+            Some(format!("{}on_crash: fail\n", budget(80))),
+        ),
+    ];
+    for (base, tip, own) in &cases {
+        let heads = [(base, false), (tip, false)];
+        let own = own.iter().map(|own| (own, true));
+        for (head, edited) in heads.into_iter().chain(own) {
+            let repo = moved_on(
+                |r| with_gate(r, base),
+                |r| config(r, &format!("{tip}{POLICY}")),
+            );
+            repo.config(&with_gate(&repo, head));
+            repo.write("src/a.rs", "a3\n");
+            repo.commit_all("head");
+            let report = repo.run_at(Trigger::Push).report;
+            assert!(
+                report.checks.iter().any(|c| c.name == "gate"),
+                "{report:#?}"
+            );
+            let says = report.findings.iter().any(|f| {
+                f.rule == "risk/check-from-base"
+                    && f.message.contains("the merge base requires `gate`")
+            });
+            assert_eq!(
+                says, edited,
+                "target {tip:?}, head {head:?}: {:#?}",
+                report.findings
+            );
+        }
     }
 }
 
