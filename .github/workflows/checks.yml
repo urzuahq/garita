@@ -67,6 +67,8 @@ jobs:
         run: .github/scripts/test-no-leak.test.sh
       - name: the docs-only classifier counts every path (planted cases)
         run: .github/scripts/docs-only.test.sh
+      - name: a review reaches the needs-person poster (planted breaks)
+        run: .github/scripts/needs-person-chain.test.sh
       - name: protected paths and CODEOWNERS match (planted cases, then the repo)
         working-directory: .
         run: |
