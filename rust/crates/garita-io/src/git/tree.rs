@@ -96,6 +96,18 @@ pub fn cat_blobs(
     deadline: Instant,
     sink: &mut BlobSink<'_>,
 ) -> Result<(), GitError> {
+    cat_objects(root, "blob", oids, max, deadline, sink)
+}
+
+/// [`cat_blobs`] for objects of `kind`.
+pub(super) fn cat_objects(
+    root: &Path,
+    kind: &str,
+    oids: &[&str],
+    max: u64,
+    deadline: Instant,
+    sink: &mut BlobSink<'_>,
+) -> Result<(), GitError> {
     let mut cmd = command(root);
     cmd.args(["cat-file", "--batch"]);
     let desc = describe(&cmd);
@@ -124,9 +136,15 @@ pub fn cat_blobs(
         }
     });
     let read = match stdout {
-        Some(stdout) => read_batch(BufReader::new(stdout), oids, max, sink),
+        Some(stdout) => read_batch(BufReader::new(stdout), kind, oids, max, sink),
         None => Err(Batch::Io(io::Error::other("no stdout"))),
     };
+    if read.is_err() {
+        // git may still be inflating an object no one will read.
+        let mut child = lock(&child);
+        crate::process::kill_group(child.id());
+        let _ = child.kill();
+    }
     done.store(true, Ordering::Relaxed);
     let _ = watchdog.join();
     let _ = writer.join();
@@ -180,6 +198,9 @@ fn watch(
     })
 }
 
+/// Longer than any `<oid> <kind> <size>` line.
+const HEADER_MAX: u64 = 256;
+
 enum Batch {
     Io(io::Error),
     Sink(String),
@@ -188,6 +209,7 @@ enum Batch {
 
 fn read_batch(
     mut out: impl BufRead,
+    kind: &str,
     oids: &[&str],
     max: u64,
     sink: &mut BlobSink<'_>,
@@ -195,12 +217,21 @@ fn read_batch(
     let bad = |what: String| Batch::Io(io::Error::new(io::ErrorKind::InvalidData, what));
     for (i, oid) in oids.iter().enumerate() {
         let mut header = Vec::new();
-        out.read_until(b'\n', &mut header).map_err(Batch::Io)?;
+        io::Read::take(&mut out, HEADER_MAX)
+            .read_until(b'\n', &mut header)
+            .map_err(Batch::Io)?;
         let header = String::from_utf8_lossy(&header);
         let mut words = header.trim_end().split(' ');
         let size = match (words.next(), words.next(), words.next()) {
-            (Some(got), Some("blob"), Some(size)) if got == *oid => size.parse::<u64>(),
-            _ => return Err(bad(format!("`{oid}` is not a blob: {}", header.trim_end()))),
+            (Some(got), Some(found), Some(size)) if got == *oid && found == kind => {
+                size.parse::<u64>()
+            }
+            _ => {
+                return Err(bad(format!(
+                    "`{oid}` is not a {kind}: {}",
+                    header.trim_end()
+                )));
+            }
         }
         .map_err(|e| bad(e.to_string()))?;
         if size > max {

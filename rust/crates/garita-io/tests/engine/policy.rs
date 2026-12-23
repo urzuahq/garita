@@ -386,6 +386,73 @@ fn row_7_a_missing_object_leaves_the_policy_not_read() {
     );
 }
 
+/// Replaces `oid` with a loose object whose header claims `size` bytes of `kind`.
+fn forge(f: &Fixture, oid: &str, kind: &str, size: u64) {
+    let data = format!("{kind} {size}\0x").into_bytes();
+    let len = u16::try_from(data.len()).unwrap();
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in &data {
+        a = (a + u32::from(*byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    let mut zlib = vec![0x78, 0x01, 0x01];
+    zlib.extend(len.to_le_bytes());
+    zlib.extend((!len).to_le_bytes());
+    zlib.extend(&data);
+    zlib.extend(((b << 16) | a).to_be_bytes());
+    let path = f
+        .root()
+        .join(".git/objects")
+        .join(&oid[..2])
+        .join(&oid[2..]);
+    fs::remove_file(&path).unwrap();
+    fs::write(path, zlib).unwrap();
+}
+
+#[test]
+fn an_object_claiming_gigabytes_on_the_way_to_the_policy_needs_a_person() {
+    const HUGE: u64 = 8 * 1024 * 1024 * 1024;
+    for (rev, kind) in [
+        ("main:.garita/config.yaml", "blob"),
+        ("main:.garita", "tree"),
+        ("main^{tree}", "tree"),
+    ] {
+        let f = Fixture::new(POLICY);
+        let oid = f.git(&["rev-parse", rev]);
+        forge(&f, &oid, kind, HUGE);
+        let report = engine::policy(&f.request(&["docs/a.md"]));
+        let a = answers(&report);
+        assert_eq!(
+            decided(&a),
+            [("docs/a.md", Kind::Refuse, Reason::Unreadable)],
+            "{rev}: {report:#?}"
+        );
+        assert!(a[0].needs_person, "{rev}");
+        let broken = finding(&report, "policy-unreadable").expect("a policy-unreadable finding");
+        assert!(
+            broken.message.contains(&HUGE.to_string()),
+            "{}",
+            broken.message
+        );
+        assert!(finding(&report, "policy-not-read").is_none(), "{rev}");
+    }
+}
+
+#[test]
+fn a_policy_is_read_up_to_its_size_limit_and_needs_a_person_past_it() {
+    const LIMIT: usize = 1024 * 1024;
+    for (len, want) in [
+        (LIMIT, Reason::NoPersonNeeded),
+        (LIMIT + 1, Reason::Unreadable),
+    ] {
+        let mut text = format!("{POLICY}\n#");
+        text.push_str(&"x".repeat(len - text.len()));
+        let f = Fixture::new(&text);
+        let report = engine::policy(&f.request(&["docs/a.md"]));
+        assert_eq!(answers(&report)[0].reason, want, "{len} bytes");
+    }
+}
+
 #[test]
 fn offline_the_last_fetch_is_read_with_an_info_finding() {
     let f = Fixture::new(POLICY);
