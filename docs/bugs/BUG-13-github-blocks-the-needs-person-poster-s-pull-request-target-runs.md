@@ -1,7 +1,8 @@
 ---
 Stable-Id: 01MAF857944RVPY4TZNCZWDNWE
-Status: Open
+Status: Fixed
 Found-in: the needs-person workflow's runs on #208
+Realized-by: code:.github/workflows/needs-person.yml
 ---
 # 13 — GitHub blocks the needs-person poster's pull_request_target runs
 
@@ -56,3 +57,4 @@ The event is safe for this workflow because the run takes its file from `main`, 
 > |---|---|---|
 > | 2026-12-22 | Filed, `Status: Open`. **Why:** the poster has never run on a pull request's own events. | structural |
 > | 2026-12-22 | The policy is applied and the first `pull_request_target` run passed; the schedule's real interval is recorded. Still `Open` until a `push`, a `schedule` and a `workflow_run` run pass under the policy. | evidence |
+> | 2026-12-23 | `Status: Fixed`: every trigger has a successful run under policy 38463: `pull_request_target` 51120307665, `workflow_run` 51121005913, `push` 51137489134, `schedule` 51167488417. The fix is the repository's policy; no file changed. | evidence |
