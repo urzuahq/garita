@@ -6,7 +6,8 @@ on:
     branches: [main]
 
 concurrency:
-  group: publish-release
+  # GitHub keeps one waiting run per group, so another pull request closing would drop a waiting release.
+  group: publish-release${{ !(github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'release' && github.event.pull_request.head.repo.full_name == github.repository) && format('-skipped-{0}', github.event.pull_request.number) || '' }}
   cancel-in-progress: false
 
 permissions:
