@@ -22,41 +22,8 @@ jobs:
       ref: ${{ github.event.pull_request.merge_commit_sha }}
       os: '["ubuntu-latest","macos-latest"]'
 
-  release:
-    needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: true
-          fetch-depth: 0
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
-      - uses: urzuahq/platform/ci/actions/install-knope@2e4d95fb8c9f1ffd8d26c260365709c319fd2331 # v0.11.2
-      # With a [github] config knope creates the tag through the releases API, as the token's owner,
-      # so no local git identity is involved.
-      - name: tag and create the GitHub release
-        run: knope release --verbose
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-      - name: resolve the tag knope created
-        id: version
-        run: |
-          set -euo pipefail
-          version=$(grep -m1 -E '^version = "' rust/Cargo.toml | sed 's/^version = "\(.*\)"$/\1/')
-          if [ -z "$version" ]; then
-            echo "::error::could not read the released version from rust/Cargo.toml"
-            exit 1
-          fi
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
-          echo "resolved tag: v$version"
-
   build:
-    needs: release
+    needs: verify
     strategy:
       fail-fast: false
       matrix:
@@ -78,7 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.release.outputs.tag }}
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
       - name: install the pinned toolchain and target
         env:
           TARGET: ${{ matrix.target }}
@@ -93,16 +60,16 @@ jobs:
       - name: package
         env:
           TARGET: ${{ matrix.target }}
-          TAG: ${{ needs.release.outputs.tag }}
         run: |
           set -euo pipefail
           name="garita-$TARGET"
+          version=$(grep -m1 -E '^version = "' Cargo.toml | sed 's/^version = "\(.*\)"$/\1/')
           mkdir -p "dist/$name"
           cp "target/$TARGET/release/garita" "dist/$name/"
           cp ../LICENSE ../README.md "dist/$name/"
           got=$("dist/$name/garita" --version)
-          if [ "$got" != "garita ${TAG#v}" ]; then
-            echo "::error::the built binary reports '$got', expected 'garita ${TAG#v}'"
+          if [ -z "$version" ] || [ "$got" != "garita $version" ]; then
+            echo "::error::the built binary reports '$got', expected 'garita $version'"
             exit 1
           fi
           tar -czf "dist/$name.tar.gz" -C dist "$name"
@@ -115,37 +82,45 @@ jobs:
           path: rust/dist/garita-${{ matrix.target }}.tar.gz
           if-no-files-found: error
 
-  upload:
-    needs: [release, build]
+  release:
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           path: dist
           merge-multiple: true
-      - name: attach the archives to the release
+      - uses: urzuahq/platform/ci/actions/install-knope@2e4d95fb8c9f1ffd8d26c260365709c319fd2331 # v0.11.2
+      # knope.toml lists both archives, so knope uploads them to a draft and publishes it last;
+      # publishing is what creates the tag.
+      - name: create the GitHub release with its archives
+        run: |
+          set -euo pipefail
+          test -s dist/garita-aarch64-apple-darwin.tar.gz
+          test -s dist/garita-x86_64-unknown-linux-gnu.tar.gz
+          knope release --verbose
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: the release is public and carries exactly the expected archives
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.release.outputs.tag }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh release upload "$TAG" dist/*.tar.gz --clobber --repo "$REPO"
-      - name: the release carries exactly the expected archives
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.release.outputs.tag }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          got=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | sort)
-          want=$(printf '%s\n' garita-aarch64-apple-darwin.tar.gz garita-x86_64-unknown-linux-gnu.tar.gz)
+          tag="v$(grep -m1 -E '^version = "' rust/Cargo.toml | sed 's/^version = "\(.*\)"$/\1/')"
+          got=$(gh release view "$tag" --repo "$REPO" --json isDraft,assets --jq '"draft=\(.isDraft)", (.assets | map(.name) | sort[])')
+          want=$(printf '%s\n' draft=false garita-aarch64-apple-darwin.tar.gz garita-x86_64-unknown-linux-gnu.tar.gz)
           if [ "$got" != "$want" ]; then
-            echo "::error::$TAG has the wrong assets"
+            echo "::error::$tag is not a public release with both archives"
             printf 'expected:\n%s\nfound:\n%s\n' "$want" "$got"
             exit 1
           fi
-          echo "$TAG carries both archives"
+          echo "$tag carries both archives"

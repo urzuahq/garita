@@ -6,6 +6,13 @@ versioned_files = [
 ]
 changelog = "CHANGELOG.md"
 
+# With assets, knope creates a draft, uploads these and only then publishes.
+[[package.assets]]
+path = "dist/garita-aarch64-apple-darwin.tar.gz"
+
+[[package.assets]]
+path = "dist/garita-x86_64-unknown-linux-gnu.tar.gz"
+
 [changes]
 ignore_conventional_commits = true
 

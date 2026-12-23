@@ -98,9 +98,11 @@ Commit messages never decide a version. A change described as breaking must decl
   would start no checks.
 - A person merges the release pull request. That is the release decision.
 - Merging it runs the publish workflow, which first runs `checks.yml` on the merged commit. It
-  verifies the tree it ships and does not ask whether some earlier run was green. It then tags the
-  version, creates the release with the changelog as its notes, builds the binaries and attaches
-  them.
+  verifies the tree it ships and does not ask whether some earlier run was green. It then builds the
+  binaries, and only when all of them exist creates the release, with the changelog as its notes, as
+  a draft. It attaches the binaries and publishes the draft last, which creates the tag. So a failed
+  build leaves no tag and no release. Amended 2026-12-23 (BUG-14): the release used to be public
+  before its binaries were built.
 
 ### 5. What is published
 
