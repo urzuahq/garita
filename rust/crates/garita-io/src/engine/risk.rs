@@ -100,6 +100,8 @@ pub(crate) struct Judged {
     pub touched: Vec<String>,
     /// Whether the class is unreadable for want of a merge base, rather than an unreadable policy.
     pub no_merge_base: bool,
+    /// The base ref the class was judged against, so the run's scope is measured from it too.
+    pub measured: Option<scope::BaseRef>,
 }
 
 impl Judged {
@@ -112,6 +114,7 @@ impl Judged {
             tip: None,
             touched: Vec::new(),
             no_merge_base: false,
+            measured: None,
         }
     }
 
@@ -135,6 +138,7 @@ impl Judged {
         tip: None,
         touched: Vec::new(),
         no_merge_base: false,
+        measured: None,
     };
 }
 
@@ -185,6 +189,7 @@ pub(crate) fn judge(
     if let Some(name) = &at.local {
         judged.findings.push(scope::local_base(name));
     }
+    judged.measured = at.found;
     judged
 }
 
@@ -195,6 +200,8 @@ pub(crate) struct ChangeBase {
     pub tip: Option<ObjectId>,
     /// The local branch fallen back on as the base, when one was.
     pub local: Option<String>,
+    /// The base ref as found; none when judged against HEAD alone.
+    pub found: Option<scope::BaseRef>,
 }
 
 /// Why there is no [`ChangeBase`]: none was found, or git failed looking for one.
@@ -224,14 +231,16 @@ pub(crate) fn change_base(
     match scope::merge_base(root, base, fallback).map_err(failed)? {
         Ok(found) => Ok(ChangeBase {
             local: found.local.then(|| found.name.clone()),
-            merge_base: found.merge_base,
-            tip: Some(found.tip),
+            merge_base: found.merge_base.clone(),
+            tip: Some(found.tip.clone()),
+            found: Some(found),
         }),
         Err(_) if staged && base.is_none() => match git::head_commit(root).map_err(failed)? {
             Some(head) => Ok(ChangeBase {
                 merge_base: head,
                 tip: None,
                 local: None,
+                found: None,
             }),
             None => Err(NoBase::Missing("there is no commit yet".to_string())),
         },
@@ -323,6 +332,7 @@ fn judged_by(
         tip,
         touched,
         no_merge_base: false,
+        measured: None,
     })
 }
 

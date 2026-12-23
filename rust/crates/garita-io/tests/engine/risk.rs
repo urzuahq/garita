@@ -614,6 +614,38 @@ fn a_trigger_scope_the_tip_widened_is_used() {
     assert_from_tip(&out.report, "gate");
 }
 
+#[test]
+fn a_check_only_the_merge_base_requires_is_edited_only_when_its_settings_match_neither_policy() {
+    const WIDE: &str = "triggers:\n  push: { scope: all }\n";
+    let with_gate = |repo: &Repo, top: &str| {
+        let tool = repo.tool("pass", "exit 0");
+        let top = format!("{top}{POLICY}");
+        format!("{}  gate:\n    run: {tool}\n", config(repo, &top))
+    };
+    for (head, edited) in [
+        ("", false),
+        (WIDE, false),
+        ("triggers:\n  push: { scope: affected }\n", true),
+    ] {
+        let repo = moved_on(
+            |r| with_gate(r, ""),
+            |r| config(r, &format!("{WIDE}{POLICY}")),
+        );
+        repo.config(&with_gate(&repo, head));
+        repo.write("src/a.rs", "a3\n");
+        repo.commit_all("head");
+        let report = repo.run_at(Trigger::Push).report;
+        assert!(
+            report.checks.iter().any(|c| c.name == "gate"),
+            "{report:#?}"
+        );
+        let says = report.findings.iter().any(|f| {
+            f.rule == "risk/check-from-base" && f.message.contains("the merge base requires `gate`")
+        });
+        assert_eq!(says, edited, "{head:?}: {:#?}", report.findings);
+    }
+}
+
 fn assert_from_tip(report: &Report, check: &str) {
     let says = format!("the target branch requires `{check}`");
     assert!(

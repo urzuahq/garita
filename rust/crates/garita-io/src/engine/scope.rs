@@ -91,8 +91,15 @@ impl Resolved {
     }
 }
 
-/// The run's scope; a bad `--files` is a usage error and a failed git command an environment one.
-pub fn resolve(root: &Path, config: &Config, request: &Request) -> Result<Resolved, RunError> {
+/// The run's scope, measured from `measured` when the class was judged against a base ref, since
+/// the ref can move between two reads. A bad `--files` is a usage error and a failed git command an
+/// environment one.
+pub(crate) fn resolve(
+    root: &Path,
+    config: &Config,
+    request: &Request,
+    measured: Option<BaseRef>,
+) -> Result<Resolved, RunError> {
     let scope_error = |kind: fn(String) -> RunError| {
         move |e: String| kind(format!("could not compute the scope: {e}"))
     };
@@ -111,6 +118,7 @@ pub fn resolve(root: &Path, config: &Config, request: &Request) -> Result<Resolv
             kind,
             request.base.as_deref(),
             Fallback::at(request.trigger),
+            measured,
         )
         .map_err(|e| scope_error(RunError::environment)(e.to_string()))?,
     };
@@ -149,6 +157,7 @@ fn from_git(
     kind: ScopeKind,
     base: Option<&str>,
     fallback: Fallback,
+    measured: Option<BaseRef>,
 ) -> Result<Resolved, GitError> {
     let resolved = |kind, files: Vec<PathBuf>, base| {
         let (present, removed) = existing(root, files);
@@ -173,28 +182,30 @@ fn from_git(
             Ok(r)
         }
         ScopeKind::All => Ok(resolved(kind, git::all_files(root)?, None)),
-        ScopeKind::Changed | ScopeKind::Affected => match changed(root, base, fallback)? {
-            Ok((files, deleted, base, note)) => {
-                let mut r = resolved(kind, files, Some(base));
-                r.removed.extend(
-                    deleted
-                        .iter()
-                        .map(|f| f.to_string_lossy().replace('\\', "/")),
-                );
-                r.findings.extend(note);
-                Ok(r)
+        ScopeKind::Changed | ScopeKind::Affected => {
+            match changed(root, base, fallback, measured)? {
+                Ok((files, deleted, base, note)) => {
+                    let mut r = resolved(kind, files, Some(base));
+                    r.removed.extend(
+                        deleted
+                            .iter()
+                            .map(|f| f.to_string_lossy().replace('\\', "/")),
+                    );
+                    r.findings.extend(note);
+                    Ok(r)
+                }
+                Err(why) => {
+                    let mut wide = resolved(ScopeKind::All, git::all_files(root)?, None);
+                    let message = format!(
+                        "the {} scope cannot be computed ({why}), so this run covers all tracked files",
+                        kind.as_str()
+                    );
+                    wide.findings
+                        .push(run_finding(Severity::Info, "scope-widened", message));
+                    Ok(wide)
+                }
             }
-            Err(why) => {
-                let mut wide = resolved(ScopeKind::All, git::all_files(root)?, None);
-                let message = format!(
-                    "the {} scope cannot be computed ({why}), so this run covers all tracked files",
-                    kind.as_str()
-                );
-                wide.findings
-                    .push(run_finding(Severity::Info, "scope-widened", message));
-                Ok(wide)
-            }
-        },
+        }
     }
 }
 
@@ -206,17 +217,25 @@ fn changed(
     root: &Path,
     base: Option<&str>,
     fallback: Fallback,
+    measured: Option<BaseRef>,
 ) -> Result<Result<Changed, String>, GitError> {
+    let found = match measured {
+        Some(found) => Ok(found),
+        None => merge_base(root, base, fallback)?,
+    };
     let BaseRef {
-        name, merge_base, ..
-    } = match merge_base(root, base, fallback)? {
+        name,
+        tip,
+        merge_base,
+        ..
+    } = match found {
         Ok(found) => found,
         Err(why) => return Ok(Err(why)),
     };
     let files = git::files_since(root, &merge_base)?;
     let deleted = git::deleted_since(root, &merge_base)?;
     let note = match base {
-        Some(base) if equals_head(root, base)? => {
+        Some(base) if git::resolve_commit(root, "HEAD")? == Some(tip) => {
             let message =
                 format!("the base `{base}` is HEAD's own commit, so the change set is empty");
             Some(run_finding(Severity::Info, "base-is-head", message))
@@ -227,6 +246,7 @@ fn changed(
 }
 
 /// A base ref as found: its name, the commit it named and that commit's merge base with HEAD.
+#[derive(Debug, Clone)]
 pub(crate) struct BaseRef {
     pub name: String,
     pub tip: ObjectId,
@@ -361,4 +381,61 @@ fn partly_staged(path: &Path) -> Finding {
         "{file} also has unstaged changes; garita checks the working file, so those changes are included"
     );
     run_file_finding(Severity::Warning, "partly-staged", Some(file), message)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::process::Command;
+
+    use super::*;
+
+    struct Dir(PathBuf);
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    fn commit(dir: &Path, file: &str) {
+        fs::write(dir.join(file), file).unwrap();
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-q", "-m", file]);
+    }
+
+    #[test]
+    fn the_scope_is_measured_from_the_base_as_first_read_when_the_ref_moves() {
+        let tmp =
+            Dir(std::env::temp_dir().join(format!("garita-scope-{}", crate::clock::run_id())));
+        let r = tmp.0.as_path();
+        fs::create_dir_all(r).unwrap();
+        git(r, &["init", "-q", "-b", "main"]);
+        commit(r, "base");
+        git(r, &["switch", "-q", "-c", "feature"]);
+        commit(r, "one");
+        commit(r, "two");
+        let base = Some("main");
+        let first = merge_base(r, base, Fallback::Any).unwrap().unwrap();
+        git(r, &["branch", "-q", "-f", "main", "HEAD"]);
+
+        let files = |measured| {
+            let (files, _, _, note) = changed(r, base, Fallback::Any, measured).unwrap().unwrap();
+            (files, note.is_some())
+        };
+        let want = vec![PathBuf::from("one"), PathBuf::from("two")];
+        assert_eq!(files(Some(first)), (want, false));
+        assert_eq!(files(None), (Vec::new(), true));
+    }
 }
