@@ -224,9 +224,9 @@ pub fn staged_files(root: &Path) -> Result<Vec<PathBuf>, GitError> {
     staged(root, "--diff-filter=ACMR")
 }
 
-/// The paths the index deletes against HEAD, or changes in type, which gives a check no input
-/// (RFC-3 §3).
-pub fn staged_deletions(root: &Path) -> Result<Vec<PathBuf>, GitError> {
+/// The paths the index deletes against HEAD or changes in type, neither of which gives a check
+/// input (RFC-3 §3).
+pub fn staged_removals(root: &Path) -> Result<Vec<PathBuf>, GitError> {
     staged(root, "--diff-filter=DT")
 }
 
@@ -278,9 +278,14 @@ pub fn files_since(root: &Path, merge_base: &ObjectId) -> Result<Vec<PathBuf>, G
     diff_since(root, merge_base, "--diff-filter=ACMR")
 }
 
-/// Files that HEAD deletes since `merge_base`, or changes in type, which gives a check no input
-/// (RFC-3 §3).
+/// Files that HEAD deletes since `merge_base`.
 pub fn deleted_since(root: &Path, merge_base: &ObjectId) -> Result<Vec<PathBuf>, GitError> {
+    diff_since(root, merge_base, "--diff-filter=D")
+}
+
+/// Files that HEAD deletes since `merge_base` or changes in type, neither of which gives a check
+/// input (RFC-3 §3).
+pub fn removed_since(root: &Path, merge_base: &ObjectId) -> Result<Vec<PathBuf>, GitError> {
     diff_since(root, merge_base, "--diff-filter=DT")
 }
 

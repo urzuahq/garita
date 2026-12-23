@@ -278,6 +278,30 @@ fn a_deletion_of_a_path_that_needs_a_person_keeps_the_status_failing() {
 }
 
 #[test]
+fn a_type_change_of_a_path_that_needs_a_person_is_judged_as_an_edit_of_it() {
+    let judged = |change: &dyn Fn(&Repo)| {
+        let repo = repo();
+        change(&repo);
+        repo.commit_all("change");
+        let forge = Recorded::at(&head(&repo));
+        let report = needs_person_with(&request(&repo), &forge).report;
+        (
+            report.status,
+            rules(&report).join(","),
+            posted_state(&forge),
+        )
+    };
+    let edited = judged(&|r| r.write("src/auth/login.rs", "fn login() { check(); }\n"));
+    let retyped = judged(&|r| {
+        let path = r.root().join("src/auth/login.rs");
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink("../../tests/a.rs", path).unwrap();
+    });
+    assert!(!edited.1.contains("old-path"), "{edited:?}");
+    assert_eq!(retyped, edited);
+}
+
+#[test]
 fn a_merge_base_policy_stricter_than_the_tips_keeps_the_status_failing() {
     let repo = repo();
     repo.write("src/auth/login.rs", "fn login() { check(); }\n");

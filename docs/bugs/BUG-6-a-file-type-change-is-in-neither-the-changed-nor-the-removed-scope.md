@@ -2,7 +2,7 @@
 Stable-Id: 01MAD9WD8GRKM92TZBAMNDPWZ1
 Status: Fixed
 Found-in: review of #138
-Realized-by: code:rust/crates/garita-io/src/git.rs, test:rust/crates/garita-io/tests/engine/globbed_no_files.rs, test:rust/crates/garita-io/tests/engine/required_no_input.rs
+Realized-by: code:rust/crates/garita-io/src/git.rs, test:rust/crates/garita-io/tests/engine/globbed_no_files.rs, test:rust/crates/garita-io/tests/engine/required_no_input.rs, test:rust/crates/garita-io/tests/engine/needs_person.rs
 ---
 # 6 — A file-type change is in neither the changed nor the removed scope
 
@@ -21,7 +21,7 @@ No test makes a change whose only effect is a type change; the diff filters were
 
 ## References
 
-- Fix: a type change counts as removed, as a deletion does. It is not added to `files`: RFC-3 §3 (decision 411) says a change of file type gives a check no input, so that a required check stays unmet.
+- Fix: in the trigger scope, a type change counts as removed, as a deletion does. `needs-person` still judges it as an edit of the path. It is not added to `files`: RFC-3 §3 (decision 411) says a change of file type gives a check no input, so that a required check stays unmet.
 - Moved from GitHub issue #139 (decision 4455: work is tracked as records, not issues).
 
 > **Revision log**
