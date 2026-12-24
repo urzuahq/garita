@@ -171,10 +171,12 @@ impl<'a> Session<'a> {
         self.base = judged.base;
         self.tip = judged.tip;
         self.touched = judged.touched;
+        let measured = judged.measured;
         if let Some(error) = requires {
             return self.finish(None, Ran::default(), Some(RunError::config(error)));
         }
-        let mut scope = match scope::resolve(&self.root, self.policy(), self.request) {
+        let resolved = scope::resolve(&self.root, self.policy(), self.request, measured);
+        let mut scope = match resolved {
             Ok(scope) => scope,
             Err(error) => return self.finish(None, Ran::default(), Some(error)),
         };

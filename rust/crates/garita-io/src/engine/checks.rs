@@ -114,7 +114,8 @@ pub fn counts(check: &Check, requires: Option<u8>) -> bool {
 
 /// A finding for each check the merge base requires at `trigger`, and `tip` does not, that the
 /// head drops or defines otherwise, counting the top-level keys a check inherits; only for checks
-/// `used` says were.
+/// `used` says were. The run takes its trigger settings from `tip` when there is one, so a head
+/// that matches either policy's has not changed them.
 pub fn from_base(
     head: &Config,
     base: &Config,
@@ -128,7 +129,7 @@ pub fn from_base(
         .flat_map(|tip| required_by(tip, trigger))
         .map(|c| c.name.as_str())
         .collect();
-    differing(head, base, trigger, |name| {
+    differing(head, base, tip.unwrap_or(base), trigger, |name| {
         used(name) && !at_tip.contains(&name)
     })
     .into_iter()
@@ -157,7 +158,7 @@ pub fn from_tip(
     used: impl Fn(&str) -> bool,
 ) -> Vec<Finding> {
     let path = config_file::PATH;
-    differing(head, tip, trigger, used)
+    differing(head, tip, tip, trigger, used)
         .into_iter()
         .map(|(name, lacks)| {
             let edit = if lacks {
@@ -176,10 +177,12 @@ pub fn from_tip(
 }
 
 /// The checks `policy` requires at `trigger` that `used` says were and the head defines
-/// otherwise, each with whether the head lacks it.
+/// otherwise, each with whether the head lacks it; `settings` is the config whose trigger settings
+/// the run uses.
 fn differing<'a>(
     head: &Config,
     policy: &'a Config,
+    settings: &Config,
     trigger: Trigger,
     used: impl Fn(&str) -> bool,
 ) -> Vec<(&'a str, bool)> {
@@ -187,7 +190,7 @@ fn differing<'a>(
         .filter(|p| used(&p.name))
         .filter_map(|p| match head.check(&p.name) {
             None => Some((p.name.as_str(), true)),
-            Some(h) if same(head, h, policy, p, trigger) => None,
+            Some(h) if same(head, h, policy, p, settings, trigger) => None,
             Some(_) => Some((p.name.as_str(), false)),
         })
         .collect()
@@ -202,11 +205,21 @@ fn from_policy(message: String) -> Finding {
     )
 }
 
-fn same(head: &Config, h: &Check, base: &Config, b: &Check, trigger: Trigger) -> bool {
+/// Whether the head defines `b` as `base` does, each setting it inherits being `base`'s or
+/// `settings`'s.
+fn same(
+    head: &Config,
+    h: &Check,
+    base: &Config,
+    b: &Check,
+    settings: &Config,
+    trigger: Trigger,
+) -> bool {
+    let inherited = |same: &dyn Fn(&Config) -> bool| same(base) || same(settings);
     h == b
-        && head.trigger(trigger) == base.trigger(trigger)
-        && head.budgets.on_exceed == base.budgets.on_exceed
-        && head.on_exceed(h) == base.on_exceed(b)
-        && head.on_crash == base.on_crash
-        && head.timeout(h, trigger) == base.timeout(b, trigger)
+        && inherited(&|c| head.trigger(trigger) == c.trigger(trigger))
+        && inherited(&|c| head.budgets.on_exceed == c.budgets.on_exceed)
+        && inherited(&|c| head.on_exceed(h) == c.on_exceed(b))
+        && inherited(&|c| head.on_crash == c.on_crash)
+        && inherited(&|c| head.timeout(h, trigger) == c.timeout(b, trigger))
 }
