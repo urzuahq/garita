@@ -77,8 +77,9 @@ jobs:
     permissions:
       contents: read
     with:
-      os: '["ubuntu-latest"]'
-      mode: ${{ needs.changes.outputs.full == 'true' && 'full' || 'fast' }}
+      # The release pull request runs what publishing will, so a macOS failure shows before the merge.
+      os: ${{ github.head_ref == 'release' && github.event.pull_request.head.repo.full_name == github.repository && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]' }}
+      mode: ${{ (github.head_ref == 'release' || needs.changes.outputs.full == 'true') && 'full' || 'fast' }}
       packages: ${{ needs.changes.outputs.packages }}
 
   records:
