@@ -1,7 +1,8 @@
 //! RFC-11 §6: whether every need `garita/needs-person` covers is met. A need with no static
 //! path is never met (open question 1); a content-based need, "needs group X", is met by an
-//! approval GitHub reports at the head from a member of X (§1, decision 784). Every read that
-//! fails leaves the need unmet.
+//! approval GitHub reports at the head from a member of X (§1, decision 784): one of the logins
+//! the need lists, or of GitHub's team X when it lists none. Every read that fails leaves the need
+//! unmet.
 
 use std::collections::BTreeMap;
 
@@ -47,6 +48,8 @@ pub enum Need {
     Group {
         group: String,
         from: String,
+        /// Who is in it; empty when it is a GitHub team.
+        logins: Vec<String>,
     },
     /// "needs group X" with fields garita does not understand, such as a count.
     GroupUnsupported {
@@ -87,7 +90,7 @@ impl Need {
                     "the merge base's policy puts the change in class `{class}`, which needs a person, and the target tip's does not, so the forge's rules checked against the tip may not cover it"
                 ),
             ),
-            Need::Group { group, from } => (
+            Need::Group { group, from, .. } => (
                 "needs-person/group-unmet",
                 format!("{from} needs group `{group}`"),
             ),
@@ -146,7 +149,11 @@ pub fn judge(
     let mut groups = Vec::new();
     for need in needs {
         match need {
-            Need::Group { group, from } => groups.push((group.as_str(), from.as_str())),
+            Need::Group {
+                group,
+                from,
+                logins,
+            } => groups.push((group.as_str(), from.as_str(), logins.as_slice())),
             other => {
                 let (rule, message) = other.unmet();
                 findings.push(finding(Severity::Error, rule, message));
@@ -221,7 +228,29 @@ fn approving<'a>(reviews: &'a [Review], head: &str) -> Vec<&'a Account> {
     out.into_iter().map(|(_, user)| user).collect()
 }
 
-fn groups_met(reader: &Reader<'_>, pr: &PullRequest, groups: &[(&str, &str)]) -> Vec<Finding> {
+/// Who may fill a group.
+enum Members<'a> {
+    Team(Vec<u64>),
+    Logins(&'a [String]),
+}
+
+impl Members<'_> {
+    /// GitHub's logins are the same in any ASCII case.
+    fn contains(&self, account: &Account) -> bool {
+        match self {
+            Members::Team(ids) => ids.contains(&account.id),
+            Members::Logins(logins) => logins
+                .iter()
+                .any(|l| l.eq_ignore_ascii_case(&account.login)),
+        }
+    }
+}
+
+fn groups_met(
+    reader: &Reader<'_>,
+    pr: &PullRequest,
+    groups: &[(&str, &str, &[String])],
+) -> Vec<Finding> {
     let unmet = |group: &str, from: &str, why: &str| {
         finding(
             Severity::Error,
@@ -237,35 +266,39 @@ fn groups_met(reader: &Reader<'_>, pr: &PullRequest, groups: &[(&str, &str)]) ->
         Err(Unreadable(why)) => {
             return groups
                 .iter()
-                .map(|(g, from)| unmet(g, from, &why))
+                .map(|(g, from, _)| unmet(g, from, &why))
                 .collect();
         }
     };
     let approvals = approving(&reviews, &pr.head_sha);
-    let mut members: BTreeMap<&str, Result<Vec<u64>, String>> = BTreeMap::new();
+    let mut teams: BTreeMap<&str, Result<Vec<u64>, String>> = BTreeMap::new();
     let mut out = Vec::new();
-    for (group, from) in groups {
-        let team = members.entry(group).or_insert_with(|| {
+    for (group, from, logins) in groups {
+        let team = || {
             let (org, slug) = group.split_once('/').unwrap_or((reader.owner, group));
             match reader.team_members(org, slug) {
                 Ok(ids) if ids.is_empty() => Err(format!("the team `{group}` has no members")),
                 Ok(ids) => Ok(ids),
                 Err(Unreadable(why)) => Err(format!("its members cannot be read: {why}")),
             }
-        });
-        let team = match team {
-            Ok(ids) => ids,
-            Err(why) => {
-                out.push(unmet(group, from, why));
-                continue;
+        };
+        let members = if logins.is_empty() {
+            match teams.entry(group).or_insert_with(team) {
+                Ok(ids) => Members::Team(ids.clone()),
+                Err(why) => {
+                    out.push(unmet(group, from, why));
+                    continue;
+                }
             }
+        } else {
+            Members::Logins(logins)
         };
         let mut passed_over = Vec::new();
         let mut filled = Vec::new();
         for account in &approvals {
             match excluded(account, pr, &pusher) {
                 Some(why) => passed_over.push(format!("`{}` ({why})", account.login)),
-                None if !team.contains(&account.id) => {
+                None if !members.contains(account) => {
                     passed_over.push(format!("`{}` (not a member)", account.login));
                 }
                 None => filled.push(format!("`{}`", account.login)),

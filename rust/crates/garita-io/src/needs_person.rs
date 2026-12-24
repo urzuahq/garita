@@ -27,8 +27,7 @@ use crate::verdict::{self, Verdict, finding};
 const NEEDS_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 /// The fields of a finding's `needs` garita understands; any other, such as a count, may ask
-/// for more than one approval from a member meets (RFC-11 open question 1). A non-empty
-/// `logins` is not understood either: how it maps to the forge's accounts is not settled.
+/// for more than one approval from a member meets (RFC-11 open question 1).
 const NEED_FIELDS: [&str; 3] = ["group", "logins", "resolved_at"];
 
 /// What `garita needs-person` judges.
@@ -148,7 +147,9 @@ fn judge_located(request: &Request, at: &Located, forge: &dyn Forge) -> Verdict 
     }
     let mut needs = from_git(&at.root, &at.tip, &pr);
     let content = match &request.needs {
-        Some(file) => content_needs(file, &pr.head_sha),
+        Some(file) => content_needs(file, &pr.head_sha, &|resolved_at| {
+            listed_on_target(&at.root, &at.tip, resolved_at)
+        }),
         None => unjudged(&at.root, &at.tip).map_or(Ok(Vec::new()), Err),
     };
     match content {
@@ -349,7 +350,11 @@ fn unjudged(root: &Path, tip: &ObjectId) -> Option<String> {
 
 /// The "needs group X" findings of a report the poster's job wrote at `head`; a report that did
 /// not run, cannot be read or names another commit is an error, never an empty list.
-fn content_needs(file: &Path, head: &str) -> Result<Vec<Need>, String> {
+fn content_needs(
+    file: &Path,
+    head: &str,
+    on_target: &dyn Fn(&Value) -> Result<(), String>,
+) -> Result<Vec<Need>, String> {
     let shown = file.display();
     let size = std::fs::metadata(file)
         .map_err(|e| format!("the needs report {shown} cannot be read: {e}"))?
@@ -407,16 +412,28 @@ fn content_needs(file: &Path, head: &str) -> Result<Vec<Need>, String> {
             .map_or_else(String::new, |p| format!(" in `{p}`"));
         let from = format!("`{rule}`{place}");
         let group = group.to_string();
-        let unknown: Vec<String> = needs
+        let mut unknown: Vec<String> = needs
             .as_object()
             .into_iter()
             .flat_map(|o| o.keys())
             .filter(|k| !NEED_FIELDS.contains(&k.as_str()))
             .cloned()
-            .chain(logins_named(needs).then(|| "logins".to_string()))
             .collect();
+        let logins = logins(&needs["logins"]).unwrap_or_else(|| {
+            unknown.push("logins".to_string());
+            Vec::new()
+        });
+        if !logins.is_empty() {
+            on_target(&needs["resolved_at"]).map_err(|why| {
+                format!("the needs report {shown} lists who may meet group `{group}`, but {why}")
+            })?;
+        }
         out.push(if unknown.is_empty() {
-            Need::Group { group, from }
+            Need::Group {
+                group,
+                from,
+                logins,
+            }
         } else {
             Need::GroupUnsupported {
                 group,
@@ -428,10 +445,36 @@ fn content_needs(file: &Path, head: &str) -> Result<Vec<Need>, String> {
     Ok(out)
 }
 
-fn logins_named(needs: &Value) -> bool {
-    match &needs["logins"] {
-        Value::Null => false,
-        Value::Array(logins) => !logins.is_empty(),
-        _ => true,
+/// The logins a need lists: none when it has no list, `None` when it is not a list of names.
+fn logins(listed: &Value) -> Option<Vec<String>> {
+    match listed {
+        Value::Null => Some(Vec::new()),
+        Value::Array(logins) => logins
+            .iter()
+            .map(|l| {
+                l.as_str()
+                    .filter(|l| !l.trim().is_empty())
+                    .map(str::to_string)
+            })
+            .collect(),
+        _ => None,
+    }
+}
+
+/// Whether the commit a list of logins was read from is on the target branch, so a pull request
+/// cannot list its own approver.
+fn listed_on_target(root: &Path, tip: &ObjectId, resolved_at: &Value) -> Result<(), String> {
+    let at = resolved_at
+        .as_str()
+        .filter(|c| c.len() == tip.as_str().len() && c.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("it names no commit the list was read from")?;
+    match git::is_ancestor(root, at, tip.as_str()) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
+            "the list was read at {at}, which is not on the target branch"
+        )),
+        Err(e) => Err(format!(
+            "whether {at} is on the target branch cannot be read: {e}"
+        )),
     }
 }

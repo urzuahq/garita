@@ -615,9 +615,10 @@ fn a_need_with_a_field_garita_does_not_understand_stays_unmet() {
     assert_eq!(posted_state(&forge), "failure");
 }
 
-#[test]
-fn a_need_naming_logins_stays_unmet_with_a_members_approval() {
+/// The report of a change to garita's config, judged with one decider finding's `needs`.
+fn judged_with_needs(needs: &dyn Fn(&str, &str) -> Value, approver: &str) -> (Report, String) {
     let repo = repo();
+    let main = head(&repo);
     repo.write("docs/adr/ADR-1.md", "Status: Accepted\n");
     repo.commit_all("accept");
     let h = head(&repo);
@@ -625,24 +626,87 @@ fn a_need_naming_logins_stays_unmet_with_a_members_approval() {
     req.needs = Some(write_report(
         &repo,
         &json!({
-            "status": "pass",
+            "status": "fail",
             "commit": h,
             "findings": [{
-                "rule": "urzua/diff.decider-required",
-                "file": "docs/adr/ADR-1.md",
-                "needs": { "group": "deciders", "logins": ["someone"], "resolved_at": "0".repeat(40) },
+                "rule": "diff.decider-required",
+                "severity": "error",
+                "file": ".garita/config.yaml",
+                "needs": needs(&main, &h),
             }],
         }),
     ));
-    let forge = Recorded::at(&h).approved_by(201, "decider", &h);
+    let forge = Recorded::at(&h).approved_by(777, approver, &h);
     let report = needs_person_with(&req, &forge).report;
-    assert_eq!(report.status, RunStatus::Fail, "{report:#?}");
-    assert_eq!(rules(&report), ["needs-person/group-unmet"]);
-    assert!(
-        report.findings[0].message.contains("`logins`"),
-        "{report:#?}"
-    );
-    assert_eq!(posted_state(&forge), "failure");
+    let state = posted_state(&forge);
+    (report, state.to_string())
+}
+
+fn listed(logins: Value, resolved_at: &str) -> Value {
+    json!({ "group": "maintainers", "logins": logins, "resolved_at": resolved_at })
+}
+
+#[test]
+fn a_login_listed_on_the_target_branch_meets_the_need() {
+    let (report, state) =
+        judged_with_needs(&|main, _| listed(json!(["maintainer"]), main), "Maintainer");
+    assert_eq!(report.status, RunStatus::Pass, "{report:#?}");
+    assert_eq!(rules(&report), ["needs-person/group-met"]);
+    assert_eq!(state, "success");
+
+    let (report, state) =
+        judged_with_needs(&|main, _| listed(json!(["maintainer"]), main), "someone");
+    assert_eq!(rules(&report), ["needs-person/group-unmet"], "{report:#?}");
+    assert_eq!(state, "failure");
+}
+
+#[test]
+fn a_list_not_read_from_the_target_branch_meets_nothing() {
+    for (case, resolved_at) in [
+        ("the pull request's own head", None),
+        ("an unknown commit", Some(json!("0".repeat(40)))),
+        ("a branch name", Some(json!("main"))),
+        ("no commit", Some(Value::Null)),
+    ] {
+        let (report, state) = judged_with_needs(
+            &|_, h| {
+                let mut needs = listed(json!(["maintainer"]), h);
+                if let Some(at) = &resolved_at {
+                    needs["resolved_at"] = at.clone();
+                }
+                needs
+            },
+            "maintainer",
+        );
+        assert_eq!(
+            rules(&report),
+            ["needs-person/class-unreadable"],
+            "{case}: {report:#?}"
+        );
+        assert_eq!(state, "failure", "{case}");
+    }
+}
+
+#[test]
+fn a_list_that_is_not_of_logins_stays_unmet() {
+    for logins in [
+        json!("maintainer"),
+        json!(["maintainer", 7]),
+        json!(["maintainer", " "]),
+    ] {
+        let (report, state) =
+            judged_with_needs(&|main, _| listed(logins.clone(), main), "maintainer");
+        assert_eq!(
+            rules(&report),
+            ["needs-person/group-unmet"],
+            "{logins}: {report:#?}"
+        );
+        assert!(
+            report.findings[0].message.contains("`logins`"),
+            "{report:#?}"
+        );
+        assert_eq!(state, "failure", "{logins}");
+    }
 }
 
 #[test]
