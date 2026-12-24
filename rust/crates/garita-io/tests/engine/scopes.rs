@@ -533,6 +533,64 @@ fn ci_measures_against_the_remote_tracking_ref_not_a_tag_or_branch_sharing_its_n
     }
 }
 
+/// `feature` with `origin/master` one commit behind `origin/main`, as after a rename, and
+/// `origin/HEAD` pointing at `head` when given.
+fn renamed_default(head: Option<&str>) -> Repo {
+    let repo = feature_off_local_main();
+    repo.config(&format!(
+        "triggers: {{ ci: {{ scope: changed }} }}\n{}",
+        recorder_config(&repo, "    on: [push, ci]\n")
+    ));
+    repo.commit_all("ci scope");
+    repo.git(&["update-ref", "refs/remotes/origin/master", "main"]);
+    repo.git(&["update-ref", "refs/remotes/origin/main", "feature~1"]);
+    repo.git(&["update-ref", "refs/remotes/origin/develop", "feature~1"]);
+    if let Some(head) = head {
+        let to = format!("refs/remotes/origin/{head}");
+        repo.git(&["symbolic-ref", "refs/remotes/origin/HEAD", &to]);
+    }
+    repo
+}
+
+#[test]
+fn ci_without_base_stops_when_main_and_master_disagree() {
+    for head in [None, Some("master"), Some("main")] {
+        let repo = renamed_default(head);
+        let out = repo.run_unfetched(&repo.request(Trigger::Ci));
+        assert_eq!(out.exit_code(), 2, "{head:?}: {:#?}", out.report);
+        assert!(out.report.checks.is_empty());
+        let error = out.report.error.as_deref().unwrap();
+        assert!(
+            error.contains("origin/main and origin/master") && error.contains("pass --base"),
+            "{error}"
+        );
+        assert!(repo.log("tool").is_empty());
+    }
+}
+
+#[test]
+fn ci_goes_on_when_the_default_branch_is_clear_beside_main_and_master() {
+    let named = renamed_default(Some("master"));
+    let mut request = named.request(Trigger::Ci);
+    request.base = Some("origin/main".into());
+    let out = named.run_unfetched(&request);
+    assert_eq!(out.exit_code(), 0, "{:?}", out.report.error);
+    assert_eq!(files_seen(&named), [".garita/config.yaml"]);
+
+    let third = renamed_default(Some("develop"));
+    let out = third.run_unfetched(&third.request(Trigger::Ci));
+    assert_eq!(out.exit_code(), 0, "{:?}", out.report.error);
+
+    let same = renamed_default(Some("master"));
+    same.git(&[
+        "update-ref",
+        "refs/remotes/origin/master",
+        "refs/remotes/origin/main",
+    ]);
+    let out = same.run_unfetched(&same.request(Trigger::Ci));
+    assert_eq!(out.exit_code(), 0, "{:?}", out.report.error);
+}
+
 #[test]
 fn push_measures_against_the_local_branch_not_a_tag_sharing_its_name() {
     let repo = feature_off_local_main();
