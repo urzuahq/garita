@@ -83,6 +83,10 @@ and macOS on Apple Silicon.
   stricter result holds. The tip is the `--base` ref as given, or else the first base candidate
   found, so in CI pass the pull request's target branch as `--base`. `garita risk [--base <ref>]` prints the class
   alone: it runs no check and writes nothing.
+  A submodule is one path, its folder, whatever changed inside it. Cover it with a pattern that
+  matches the folder: `vendor/x`, `vendor/x/**` or `vendor/*`, but not `vendor/x/*`,
+  `vendor/x/src/**` or `**/*.rs`. List `.gitmodules` too, since a change of the submodule's URL
+  touches only that file.
 - `garita run --base <ref> --actors <file>` passes `--actors=<absolute path>` to each native
   check whose gate command takes `--actors`, such as urzua's, so a check can see the pull
   request's author and approvers from a file the CI host wrote. garita only forwards the path: it
