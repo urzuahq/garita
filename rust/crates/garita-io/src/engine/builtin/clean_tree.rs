@@ -419,7 +419,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("garita-same-{}", ulid::Ulid::generate()));
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(dir.join("src/.GITIGNORE"), "*\n").unwrap();
-        fs::hard_link(dir.join("src/.GITIGNORE"), dir.join("src/.gitignore")).unwrap();
+        if !dir.join("src/.gitignore").exists() {
+            fs::hard_link(dir.join("src/.GITIGNORE"), dir.join("src/.gitignore")).unwrap();
+        }
         fs::write(dir.join(".gitignore"), "*\n").unwrap();
         assert!(same_file(&dir, b"src/.GITIGNORE", b"src/.gitignore"));
         assert!(!same_file(&dir, b".gitignore", b"src/.gitignore"));
