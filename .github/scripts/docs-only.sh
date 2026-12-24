@@ -50,7 +50,7 @@ referenced() {
 
 list="$(mktemp)"
 trap 'rm -f "$list"' EXIT
-git -c core.quotePath=false diff -z --name-only --no-renames --no-ext-diff "$mb" "$head" -- >"$list" \
+git -c core.quotePath=false diff -z --name-only --no-renames --no-ext-diff --ignore-submodules=none "$mb" "$head" -- >"$list" \
   || { echo "docs-only: cannot diff $mb..$head" >&2; exit 2; }
 
 verdict=true

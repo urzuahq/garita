@@ -78,6 +78,19 @@ expect false "a rename from rust/ into docs/" "$r"
 fresh; (cd "$r" && g rm -q rust/src/main.rs); commit "$r"
 expect false "a deleted Rust file" "$r"
 
+# A repository can tell git to leave a submodule out of its diffs.
+fresh
+sub() { (cd "$r" && g update-index --add --cacheinfo "160000,$1,vendor/x"); }
+printf '[submodule "vendor/x"]\n\tpath = vendor/x\n\turl = ./x\n\tignore = all\n' >"$r/.gitmodules"
+(cd "$r" && g checkout -q main && g add .gitmodules)
+sub 1111111111111111111111111111111111111111
+(cd "$r" && g commit -qm submodule && g checkout -q -B pr)
+printf 'more\n' >>"$r/docs/rfc/a.md"
+(cd "$r" && g add docs)
+sub 2222222222222222222222222222222222222222
+(cd "$r" && g commit -qm change)
+expect false "docs and a bumped submodule whose changes .gitmodules hides" "$r"
+
 fresh; printf 'on: push\n' >>"$r/.github/workflows/ci.yml"; commit "$r"
 expect false "a workflow change" "$r"
 
