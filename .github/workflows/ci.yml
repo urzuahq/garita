@@ -137,8 +137,9 @@ jobs:
       group: ${{ github.workflow }}-release-invariants-${{ strategy.job-index }}-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
-      # The guard compares the manifest version with the newest tag, so it
-      # needs full history and tags.
+      # The guard compares the manifest version with the newest tag in this commit's history, so it
+      # needs full history and tags. A tag outside it is a release made since: a re-run keeps the
+      # merge commit it had, and would fail on every release after it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -146,7 +147,7 @@ jobs:
       - name: check the invariants on this ref
         run: |
           .github/scripts/release-invariants.sh \
-            .changeset rust/Cargo.toml "$(git tag --sort=-v:refname | head -1)"
+            .changeset rust/Cargo.toml "$(git tag --merged HEAD --sort=-v:refname | head -1)"
 
   install-script:
     name: install script tests (ubuntu-latest)
