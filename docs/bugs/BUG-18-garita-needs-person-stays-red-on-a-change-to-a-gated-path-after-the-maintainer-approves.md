@@ -14,12 +14,14 @@ A pull request that changes a path in `.urzua/config.yaml`'s `gate.gates`, such 
 
 ## Why nothing caught it
 
-The planted chain test posts a verdict for a change garita's own classes hold back, never one urzua's gate paths hold back. The paths moved into that gate after the workflow was written, and a red status on a change that does need a person looked right.
+RFC-11 describes the gap for a record's Status only. The gated paths came later, the planted chain test covers only what garita's own classes hold back, and a red status on a change that does need a person looked right.
 
 ## References
 
-- Two ways to fix it: the workflow writes the actors file from GitHub's approvals of the exact head, as the records gate does; or urzua names the group in `needs` whenever it can't check it, and garita looks the approvals up as it does for its own classes. The second keeps one reader of approvals.
-- RFC-11 §6; MILE-13; MILE-14.
+- RFC-11 §6, "Not met yet: content-based needs from urzua", already records the gap for a record's Status, as open and not decided. This bug is the same gap for a gated path, which #233 and #234 met in practice.
+- It takes both halves: urzua names the group and its logins in `needs` on every `diff.decider-required` finding, with `--actors` or without; and garita meets a group from a list of logins, which RFC-11's open question 1 leaves undecided.
+- Passing `--actors` in the workflow would turn the status green without either, but urzua would then judge who approved, which decision 784 gave to garita.
+- MILE-13; MILE-14.
 
 > **Revision log**
 >
