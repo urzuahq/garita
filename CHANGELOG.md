@@ -1,24 +1,5 @@
 # Changelog
 
-## 0.7.0 (2026-12-24)
-
-### Breaking Changes
-
-#### A `ci` run that passed under 0.6 can stop and ask for `--base` under 0.7.
-
-`garita run --trigger ci` with no `--base` stops with `not-run` (exit 2) when `origin/main` and `origin/master` both exist and name different commits. Before, it could measure a change against a renamed default branch's old name, and judge it by that branch's old policy. If your CI stops here, pass `--base origin/<target branch>`, or delete the old branch. Nothing changes when `--base` is given, when `origin/HEAD` names another branch, or at other triggers.
-
-#### A change that weakens tests can get a higher class, or need a person, where it did not under 0.6.
-
-`test-weakening`'s `tests` and `expected` lists match a path whatever its case, as risk rules already do (RFC-12 §3). A weakened test in `Tests/` now raises the class when the policy lists `tests/**`. This can only find more files, never fewer. A check's `globs` and `exclude` still match exactly.
-
-### Fixes
-
-- `garita run` reads the base ref once: the changed files are measured from the same merge base the risk class was judged on, even if the ref moves during the run. And `risk/check-from-base` no longer tells a change that copies the target branch's top-level settings (trigger settings and budgets, `on_exceed`, `on_crash`, the timeout factor) that it edits a check only the merge base requires.
-- `clean-tree` says how it found a `.gitignore` or `.gitattributes` the tree does not hold: listed by `git status` as ignored, or on disk and not listed. Before, it always said git reads the file to decide what to ignore, which is wrong for a `.gitattributes`. On a filesystem that folds case, one file now gives one finding instead of two.
-- `garita policy` and `garita judge` no longer read a git object of any size into memory on the way to the target ref's policy. A commit or tree over 16 MiB, or a `.garita/config.yaml` over 1 MiB, makes the policy unreadable: every path is `refuse`, with a `policy-unreadable` finding that names the object, its size and the limit. `garita risk`, `garita run`, `garita doctor` and `garita needs-person` refuse a base policy over 1 MiB too, as one they cannot read.
-- A check that declares `globs` and takes no `{files}` runs when the change only turns a file it covers into a symlink, or back, as it does for a deletion. Before, it was skipped with `no-input`. A check that takes `{files}` is still not given such a path, so a class that requires it stays unmet (RFC-3 §3).
-
 ## 0.6.5 (2026-12-23)
 
 ### Features
