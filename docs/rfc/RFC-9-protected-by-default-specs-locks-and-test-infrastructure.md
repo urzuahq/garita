@@ -246,7 +246,7 @@ built, the configuration releases `.github/workflows/**` from the built-in set (
 every other workflow takes `default`, `standard`. That includes `checks.yml`, which
 `publish-release.yml` calls: the maintainer left it ungated.
 
-garita's `risk.protected` holds 20 patterns, in three groups:
+garita's `risk.protected` holds 21 patterns, in four groups:
 
 - **CI and release machinery:** `.github/workflows/prepare-release.yml`,
   `.github/workflows/publish-release.yml`, `.github/scripts/protected-match.sh`,
@@ -255,6 +255,9 @@ garita's `risk.protected` holds 20 patterns, in three groups:
   `rust/.cargo/**`, `Makefile`, `GNUmakefile` and `makefile`.
 - **Scripts that install or check the contract:** `scripts/install.sh`, `scripts/install-test.sh`,
   `scripts/contract-check.sh` and `scripts/conform-fixture.sh`.
+- **garita's own configuration:** `.garita/**`. The built-in set already protects it, so the entry
+  changes no class. Added 2026-12-24 (card 5137) with a CODEOWNERS line, an urzua gate and a place
+  on `protected-match.sh`'s floor, so that the forge requires the review; until then only practice did.
 
 `docs/rfc/**` and `.urzua/**` are not in that list. They are `guarded`, by `match` rules, as are
 `.garita/**`, `.podio/**`, `.gitattributes` and the vendored contract's `VERSION`,
