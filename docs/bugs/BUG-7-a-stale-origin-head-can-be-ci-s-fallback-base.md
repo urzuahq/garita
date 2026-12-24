@@ -16,7 +16,7 @@ RFC-1's base order assumes `origin/HEAD` follows the remote's default branch; gi
 
 ## References
 
-- Fix: a `ci` run with no `--base` stops and asks for one when `origin/main` and `origin/master` name different commits, unless `origin/HEAD` names a third branch (decision 5077; RFC-1 §3). The base order itself is unchanged, and so are the other triggers.
+- Fix: a `ci` run with no `--base` stops and asks for one when `origin/main` and `origin/master` name different commits, unless `origin/HEAD` names a third branch (decision 5077; RFC-1 §2). The base order itself is unchanged, and so are the other triggers.
 - Moved from GitHub issue #132 (decision 4455: work is tracked as records, not issues).
 
 > **Revision log**
