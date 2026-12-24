@@ -98,7 +98,15 @@ pub struct Settings {
 impl Settings {
     /// Whether the pass reads `path`: it matches `tests` or `expected`.
     pub fn reads(&self, path: &str) -> bool {
-        glob::any_matches(&self.tests, path) || glob::any_matches(&self.expected, path)
+        self.is_test(path) || self.is_expected(path)
+    }
+
+    fn is_test(&self, path: &str) -> bool {
+        glob::any_matches_folded(&self.tests, path)
+    }
+
+    fn is_expected(&self, path: &str) -> bool {
+        glob::any_matches_folded(&self.expected, path)
     }
 }
 
@@ -323,8 +331,8 @@ pub fn examine(settings: &Settings, path: &str, change: Change<'_>) -> Vec<Weake
         settings,
         path,
         row: row(path),
-        test: glob::any_matches(&settings.tests, path),
-        expected: glob::any_matches(&settings.expected, path),
+        test: settings.is_test(path),
+        expected: settings.is_expected(path),
     }
     .weakenings(&lines)
 }

@@ -499,6 +499,14 @@ pub fn any_matches(patterns: &[String], path: &str) -> bool {
     patterns.iter().any(|p| matches(p, path))
 }
 
+/// Whether any pattern matches `path` exactly or folded, as risk rules match (RFC-12 §3).
+pub fn any_matches_folded(patterns: &[String], path: &str) -> bool {
+    Arm::BOTH.into_iter().any(|arm| {
+        let path = prepare(arm, path);
+        patterns.iter().any(|p| matches_prepared(p, &path))
+    })
+}
+
 fn segments(text: &str) -> Vec<&str> {
     let text = text.strip_prefix("./").unwrap_or(text);
     text.split('/').filter(|s| !s.is_empty()).collect()

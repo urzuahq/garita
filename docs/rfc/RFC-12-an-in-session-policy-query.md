@@ -244,7 +244,8 @@ Signed attestation of a chat answer is on hold, and this record proposes none.
 ### 3. Case folding and NFC
 
 garita matches each path twice, in CI and in session, for `match`, `protected` and the built-ins
-alike: exactly, as today, and folded: the path folds whole and each literal run of the pattern
+alike, and for `test-weakening`'s `tests` and `expected` (added 2026-12-24, decision 5078: "(A)
+Weakened-tests lists only"; a check's `globs`, `exclude` and regenerated `paths` still match exactly): exactly, as today, and folded: the path folds whole and each literal run of the pattern
 folds, to NFC after Unicode full case folding, and a class matches any character of the same fold.
 In the folded arm, a path segment it cannot spell within its budgets, or that holds U+0345 or a
 character whose decomposition never recomposes, matches any pattern segment in its position, and a
