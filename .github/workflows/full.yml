@@ -31,7 +31,7 @@ jobs:
       - name: check the invariants on this ref
         run: |
           .github/scripts/release-invariants.sh \
-            .changeset rust/Cargo.toml "$(git tag --sort=-v:refname | head -1)"
+            .changeset rust/Cargo.toml "$(git tag --merged HEAD --sort=-v:refname | head -1)"
 
   install-script:
     name: install script tests (${{ matrix.os }})
