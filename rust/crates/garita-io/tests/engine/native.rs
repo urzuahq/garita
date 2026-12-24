@@ -340,16 +340,38 @@ fn a_native_check_runs_in_its_cwd() {
     );
 }
 
+/// The urzua on `PATH` as a tool of `repo`, when it speaks contract 1. It is a copy, so
+/// reinstalling urzua during the test changes nothing, and it reads no git config of the host's.
+fn installed_urzua(repo: &Repo) -> Option<String> {
+    let found = std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join("urzua"))
+        .find(|path| path.is_file())?;
+    let copy = repo.base().join("bin/urzua-copy");
+    fs::copy(found, &copy).unwrap();
+    let tool = repo.tool(
+        "urzua",
+        &format!(
+            "export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null\nexec '{}' \"$@\"",
+            copy.display()
+        ),
+    );
+    let out = Command::new(&tool).arg("describe").output().ok()?;
+    garita_core::native::read_describe(&String::from_utf8_lossy(&out.stdout))
+        .is_ok_and(|d| d.contract_version.starts_with("1."))
+        .then_some(tool)
+}
+
 #[test]
 fn a_real_urzua_runs_as_a_native_check() {
-    let Ok(found) = Command::new("urzua").arg("--version").output() else {
-        eprintln!("urzua is not installed; skipped");
+    let repo = Repo::new();
+    let Some(tool) = installed_urzua(&repo) else {
+        eprintln!("skipped: no urzua speaking contract 1 on PATH");
         return;
     };
-    assert!(found.status.success());
-    let repo = Repo::new();
+    repo.git(&["config", "user.name", "t"]);
+    repo.git(&["config", "user.email", "t@example.com"]);
     let urzua = |args: &[&str]| {
-        let out = Command::new("urzua")
+        let out = Command::new(&tool)
             .args(args)
             .current_dir(repo.root())
             .output()
@@ -363,7 +385,7 @@ fn a_real_urzua_runs_as_a_native_check() {
     urzua(&["init", "--types", "adr"]);
     repo.git(&["add", "-A"]);
     urzua(&["new", "adr", "Use a gate"]);
-    repo.config(&native_config("urzua", ""));
+    repo.config(&native_config(&tool, ""));
     repo.commit_all("base");
     let out = repo.run_at(Trigger::Ci);
     let entry = check(&out.report, "records");

@@ -851,6 +851,8 @@ mod exhaustive;
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -1040,6 +1042,22 @@ mod tests {
         assert!(!folded("zzz/**", "a\u{301}\u{323}/y"));
     }
 
+    /// How long `run` was on a CPU, which other work on the machine barely changes; wall-clock time
+    /// where Linux's per-thread count is missing.
+    fn time_on_cpu(run: impl FnOnce()) -> Duration {
+        let on_cpu = || {
+            let stat = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+            let nanos = stat.split_whitespace().next()?.parse().ok()?;
+            Some(Duration::from_nanos(nanos))
+        };
+        let (before, start) = (on_cpu(), std::time::Instant::now());
+        run();
+        match (before, on_cpu()) {
+            (Some(before), Some(after)) => after.saturating_sub(before),
+            _ => start.elapsed(),
+        }
+    }
+
     #[test]
     fn globstars_over_many_segments_stay_fast() {
         for (pattern, segment) in [
@@ -1047,13 +1065,11 @@ mod tests {
             ("**/?\u{323}/**/?\u{323}/**/?\u{323}/z", "\u{1eb9}\u{301}"),
         ] {
             let path = vec![segment; 1000].join("/");
-            let start = std::time::Instant::now();
-            assert!(!folded(pattern, &path));
-            assert!(!matches(pattern, &path));
-            assert!(
-                start.elapsed() < std::time::Duration::from_secs(1),
-                "{pattern}"
-            );
+            let took = time_on_cpu(|| {
+                assert!(!folded(pattern, &path));
+                assert!(!matches(pattern, &path));
+            });
+            assert!(took < Duration::from_secs(1), "{pattern}: {took:?}");
         }
     }
 
@@ -1078,11 +1094,12 @@ mod tests {
         let segment = format!("a{marks}").repeat(100);
         let path = format!("{segment}/y");
         let prepared = prepare(Arm::Folded, &path);
-        let start = std::time::Instant::now();
-        for i in 0..20 {
-            assert!(matches_prepared(&format!("p{i}/**"), &prepared));
-        }
-        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+        let took = time_on_cpu(|| {
+            for i in 0..20 {
+                assert!(matches_prepared(&format!("p{i}/**"), &prepared));
+            }
+        });
+        assert!(took < Duration::from_secs(1), "{took:?}");
     }
 
     #[test]
@@ -1113,12 +1130,13 @@ mod tests {
         let segment = format!("a{marks}").repeat(8);
         let path = vec![segment; 25].join("/");
         assert!(path.len() >= 4000);
-        let start = std::time::Instant::now();
-        let prepared = prepare(Arm::Folded, &path);
-        for i in 0..50 {
-            matches_prepared(&format!("**/?{i}*/**/x"), &prepared);
-        }
-        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        let took = time_on_cpu(|| {
+            let prepared = prepare(Arm::Folded, &path);
+            for i in 0..50 {
+                matches_prepared(&format!("**/?{i}*/**/x"), &prepared);
+            }
+        });
+        assert!(took < Duration::from_secs(2), "{took:?}");
     }
 
     #[test]
@@ -1144,9 +1162,8 @@ mod tests {
         let segment = format!("a{marks}").repeat(5);
         let path = format!("{segment}/{segment}/x");
         assert!(too_large(&pattern));
-        let start = std::time::Instant::now();
-        assert!(folded(&pattern, &path));
-        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        let took = time_on_cpu(|| assert!(folded(&pattern, &path)));
+        assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
     #[test]
@@ -1162,9 +1179,8 @@ mod tests {
         let pattern = format!("{}{}z", "{a,b}".repeat(10), "**/".repeat(1300));
         let path = format!("{}b", "a/".repeat(2047));
         assert!(too_large(&pattern));
-        let start = std::time::Instant::now();
-        assert!(folded(&pattern, &path));
-        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        let took = time_on_cpu(|| assert!(folded(&pattern, &path)));
+        assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
     #[test]

@@ -1,7 +1,8 @@
 ---
 Stable-Id: 01MAD9WE838Q5T7F1N4AVX8131
-Status: Open
+Status: Fixed
 Found-in: a local test run
+Realized-by: test:rust/crates/garita-io/tests/engine/native.rs
 ---
 # 8 — A real-urzua test depends on the host's urzua
 
@@ -23,3 +24,4 @@ The test skips only when `urzua` is missing; it does not check that the installe
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-21 | Filed, `Status: Open`, from issue #119. **Why:** decision 4455. | structural |
+> | 2026-12-23 | `Status: Fixed`. The test runs a copy of the installed urzua, so reinstalling it mid-test changes nothing, reads no git config of the host's, and is skipped when that urzua does not speak contract 1. It passed 40 times in a row, and with a hostile global git config. The one failure recorded was never reproduced, so its cause is inferred from what the test depended on. | evidence |
