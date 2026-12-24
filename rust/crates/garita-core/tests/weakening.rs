@@ -300,3 +300,23 @@ fn the_diff_of_pr_23_weakens_its_tests() {
     assert_eq!(removed, 29, "RFC-7 counts 29 for #23: {all:#?}");
     assert!(all.iter().all(|w| w.file.is_some() && w.line.is_some()));
 }
+
+#[test]
+fn a_test_or_expected_file_is_read_whatever_its_case() {
+    let gone = "@@ -3 +2,0 @@\n-    assert_eq!(1 + 1, 2);\n";
+    for path in ["tests/a.rs", "Tests/a.rs", "x/TESTS/a.rs"] {
+        assert!(settings().reads(path), "{path}");
+        assert_eq!(
+            found(path, gone),
+            [(Rule::AssertionRemoved, Some(3))],
+            "{path}"
+        );
+    }
+    let expected = "@@ -2 +1,0 @@\n-two\n";
+    assert_eq!(
+        found("Golden/out.txt", expected),
+        found("golden/out.txt", expected)
+    );
+    assert!(!found("Golden/out.txt", expected).is_empty());
+    assert!(!settings().reads("src/latests/a.rs"));
+}

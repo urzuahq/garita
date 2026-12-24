@@ -138,6 +138,21 @@ fn a_removed_assertion_escalates_and_the_run_still_passes() {
 }
 
 #[test]
+fn a_test_weakened_under_another_case_of_the_folder_escalates() {
+    let repo = repo();
+    repo.git(&["switch", "-q", "main"]);
+    repo.write("Tests/z.rs", RUST_TEST);
+    repo.commit_all("another case");
+    repo.git(&["switch", "-q", "-C", "feature"]);
+    repo.write("Tests/z.rs", "#[test]\nfn adds() {\n}\n");
+    let report = push(&repo);
+    let found = weakenings(&report);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "test-weakening/assertion-removed");
+    assert_eq!(risk(&report)["class"], "guarded");
+}
+
+#[test]
 fn each_kind_of_weakening_is_reported() {
     let repo = repo();
     fs::remove_file(repo.root().join("tests/b.test.ts")).unwrap();
