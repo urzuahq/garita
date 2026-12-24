@@ -325,7 +325,9 @@ cannot read its output.
 | It examined nothing, or fewer paths than it was given (§2) | `check-quiet` |
 
 RFC-2 §3's `<tool>/unrecognized-output` finding is a `warning` the same way when the tool exited
-zero. In session these are warnings whatever the check's `on_crash` says. Output garita cannot read
+zero. A report's `status` is the tool's own word (agent-cli-kit RFC-7 §5), such as urzua's
+`findings-present`: garita takes only `not-run` from it, and decides by the exit code, `blocking`
+and the findings (added 2026-12-23, MILE-17). In session these are warnings whatever the check's `on_crash` says. Output garita cannot read
 from a tool that exited non-zero, or that blocks and reports no error, is `check-unreadable` at
 `error`, and `refuse`.
 
