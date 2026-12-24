@@ -6,6 +6,8 @@ risk:
     - { name: guarded, approvals: 0 }
     - { name: protected, approvals: 1 }
   default: standard
+  people:
+    - { actor_type: OrganizationAdmin }
   release_builtin: [".github/workflows/**"]
   protected:
     - ".github/workflows/prepare-release.yml"
@@ -41,6 +43,8 @@ risk:
       class: guarded
     - paths: [".garita/**", ".urzua/**", ".podio/**", ".gitattributes"]
       class: guarded
+doctor:
+  needs_person_app: 6220299
 checks:
   # The records gate (platform RFC-1 R10), with urzua found on PATH; `push` scopes it to the change against --base.
   records:
