@@ -1,7 +1,8 @@
 ---
 Stable-Id: 01MAD9WDS2RKEY7Y56Z5NDX682
-Status: Open
+Status: Fixed
 Found-in: review of #129 (predates it)
+Realized-by: code:rust/crates/garita-io/src/engine/scope.rs, test:rust/crates/garita-io/tests/engine/scopes.rs
 ---
 # 7 — A stale origin/HEAD can be ci's fallback base
 
@@ -15,7 +16,7 @@ RFC-1's base order assumes `origin/HEAD` follows the remote's default branch; gi
 
 ## References
 
-- Options: try `origin/main` before `origin/HEAD`, or skip `origin/HEAD` when its target isn't the newest candidate. Either changes RFC-1's Accepted base order, so the maintainer decides.
+- Fix: a `ci` run with no `--base` stops and asks for one when `origin/main` and `origin/master` name different commits, unless `origin/HEAD` names a third branch (decision 5077; RFC-1 §2). The base order itself is unchanged, and so are the other triggers.
 - Moved from GitHub issue #132 (decision 4455: work is tracked as records, not issues).
 
 > **Revision log**
@@ -23,3 +24,4 @@ RFC-1's base order assumes `origin/HEAD` follows the remote's default branch; gi
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-21 | Filed, `Status: Open`, from issue #132. **Why:** decision 4455. | structural |
+> | 2026-12-24 | `Status: Fixed`, as decision 5077 chose. When the two branches name the same commit the run goes on, since either gives the same base. | evidence |

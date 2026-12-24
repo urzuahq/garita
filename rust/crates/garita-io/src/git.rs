@@ -714,6 +714,18 @@ pub fn current_branch(root: &Path) -> Result<Option<String>, GitError> {
     }
 }
 
+/// The full ref the symbolic ref `name` points at; `None` when there is no such symbolic ref.
+pub fn symbolic_ref(root: &Path, name: &str) -> Result<Option<String>, GitError> {
+    let mut cmd = command(root);
+    cmd.args(["symbolic-ref", "--quiet", name]);
+    let (desc, out) = output(cmd)?;
+    match out.status.code() {
+        Some(0) => Ok(Some(line(&out.stdout))),
+        Some(1) => Ok(None),
+        _ => Err(failed(desc, &out)),
+    }
+}
+
 pub fn all_files(root: &Path) -> Result<Vec<PathBuf>, GitError> {
     run(root, ["ls-files", "-z", "--cached"]).map(|b| paths(&b))
 }

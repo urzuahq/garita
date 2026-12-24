@@ -331,11 +331,34 @@ pub(crate) fn base_unresolved(root: &Path) -> Result<Option<String>, GitError> {
     Ok(merge_base(root, None, Fallback::Any)?.err())
 }
 
+/// Whether the remote's default branch cannot be told: `origin/main` and `origin/master` name
+/// different commits, and `origin/HEAD` does not name a third branch. git does not move
+/// `origin/HEAD` on fetch, so after a rename it still names the old one.
+fn default_unclear(root: &Path) -> Result<bool, GitError> {
+    const EITHER: [&str; 2] = ["refs/remotes/origin/main", "refs/remotes/origin/master"];
+    let (Some(main), Some(master)) = (
+        git::resolve_commit(root, EITHER[0])?,
+        git::resolve_commit(root, EITHER[1])?,
+    ) else {
+        return Ok(false);
+    };
+    let head = git::symbolic_ref(root, "refs/remotes/origin/HEAD")?;
+    Ok(main != master && head.is_none_or(|head| EITHER.contains(&head.as_str())))
+}
+
 /// Why a `ci` run with no `--base` cannot go on, when it cannot: the repository has a commit but
-/// no remote-tracking candidate names one, and a local branch is whatever the job left behind.
+/// no remote-tracking candidate names one, and a local branch is whatever the job left behind; or
+/// the default branch cannot be told.
 pub(crate) fn remote_base_missing(root: &Path) -> Result<Option<String>, GitError> {
     if !git::has_commits(root)? {
         return Ok(None);
+    }
+    if default_unclear(root)? {
+        return Ok(Some(
+            "origin/main and origin/master name different commits and no --base was given, so \
+             which one the change targets is unclear; pass --base origin/<target branch>"
+                .to_string(),
+        ));
     }
     for candidate in Fallback::Remote.candidates() {
         if git::resolve_commit(root, candidate.full)?.is_some() {

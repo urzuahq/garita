@@ -150,7 +150,11 @@ no changes and would pass anything. A remote branch at the same commit is used: 
 the remote. A `--base` given by hand is used as it is, with a `base-is-head` finding at `info` when
 it names the commit being checked. When a scope cannot be
 computed (a shallow clone, no base ref, no merge base), garita widens it to `all` and reports a
-`scope-widened` finding at `info`. It never narrows on a guess.
+`scope-widened` finding at `info`. It never narrows on a guess. Amended 2026-12-24, in answer to
+"garita: what should CI do when it can't tell which branch is the default?": "(A) Stop and ask for
+the branch" (decision 5077). A `ci` run with no `--base` is `not-run` and asks for it when
+`origin/main` and `origin/master` name different commits, unless `origin/HEAD` names a third
+branch. git does not move `origin/HEAD` on fetch, so after a rename it still names the old default.
 
 A run in which no check applies to the trigger reports a `no-checks` finding at `warning`. A long
 file list is split across several runs of the tool, so a large change cannot exceed the operating
