@@ -8,7 +8,8 @@
 # floor below: the always-you list of decision 2607, which only a person may shrink
 # (decision 3030 took rust/Cargo.toml and rust/Cargo.lock off it, decision 4104 took
 # .github/workflows/** and .github/scripts/**, and decision 4167 kept the release workflows
-# and this script).
+# and this script). .garita/** is on it because that config decides what else needs a person
+# (RFC-9 §2a).
 #
 # usage: protected-match.sh [config [codeowners [urzua]]]   (default: .garita/config.yaml .github/CODEOWNERS .urzua/config.yaml)
 # exit:  0 when they match, 1 on drift, 2 when a file cannot be read or parsed.
@@ -22,7 +23,8 @@ urzua="${3:-.urzua/config.yaml}"
 [ -r "$codeowners" ] || { echo "protected-match: cannot read $codeowners" >&2; exit 2; }
 [ -r "$urzua" ] || { echo "protected-match: cannot read $urzua" >&2; exit 2; }
 
-default_floor='.github/workflows/prepare-release.yml
+default_floor='.garita/**
+.github/workflows/prepare-release.yml
 .github/workflows/publish-release.yml
 .github/scripts/protected-match.sh
 .github/release-paths
