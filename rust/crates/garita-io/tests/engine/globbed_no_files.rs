@@ -177,3 +177,30 @@ fn a_check_without_globs_and_without_files_runs_at_push_on_a_change_touching_not
     feature(&repo, "docs/a.md");
     assert_ran(&repo, Trigger::Push);
 }
+
+/// Replaces `records/a.json` with a symlink, the change's only edit under the globs.
+fn retype(repo: &Repo) {
+    let path = repo.root().join("records/a.json");
+    std::fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink("../docs/a.md", path).unwrap();
+}
+
+#[test]
+fn a_type_change_matching_the_globs_runs_the_check_at_push() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, "    globs: ['records/**']\n"));
+    feature(&repo, "docs/a.md");
+    retype(&repo);
+    repo.commit_all("retype");
+    assert_ran(&repo, Trigger::Push);
+}
+
+#[test]
+fn a_staged_type_change_matching_the_globs_runs_the_check() {
+    let repo = Repo::new();
+    repo.config(&config(&repo, "    globs: ['records/**']\n"));
+    feature(&repo, "docs/a.md");
+    retype(&repo);
+    repo.stage(&["records/a.json"]);
+    assert_ran(&repo, Trigger::Commit);
+}

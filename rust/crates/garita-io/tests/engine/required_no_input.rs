@@ -639,3 +639,24 @@ fn a_required_native_check_with_no_input_in_its_cwd_meets_an_enforced_class() {
     );
     assert_eq!(report.exit_code(), 0, "{report:#?}");
 }
+
+#[test]
+fn a_type_change_gives_a_passing_check_no_input_and_leaves_the_class_unmet() {
+    let passing = |r: &Repo| {
+        let pass = r.tool("pass", "exit 0");
+        config(
+            ENFORCED,
+            &format!("  rust:\n    run: {pass} {{files}}\n    globs: ['src/**']\n    on: [ci]\n"),
+        )
+    };
+    let repo = branched(passing, passing, "docs/a.md");
+    symlink(&repo, "../docs/a.md", "src/a.rs");
+    repo.commit_all("retype");
+    let out = repo.run_at(Trigger::Ci);
+    assert!(
+        rules(&out.report, "rust").contains(&"no-input"),
+        "{:#?}",
+        out.report
+    );
+    assert_not_counted(&repo, &out.report);
+}

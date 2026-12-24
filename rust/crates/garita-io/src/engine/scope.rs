@@ -71,7 +71,7 @@ pub struct Resolved {
     pub base: Option<String>,
     /// The files came from `--files`, not from git.
     pub explicit: bool,
-    /// Files in the change that no longer exist in the working tree.
+    /// Files in the change that no longer exist in the working tree, or changed type.
     pub removed: Vec<String>,
     pub findings: Vec<Finding>,
 }
@@ -164,7 +164,7 @@ fn from_git(
     match kind {
         ScopeKind::Staged => {
             let mut r = resolved(kind, git::staged_files(root)?, None);
-            let deleted = git::staged_deletions(root)?;
+            let deleted = git::staged_removals(root)?;
             r.removed.extend(
                 deleted
                     .iter()
@@ -214,7 +214,7 @@ fn changed(
         Err(why) => return Ok(Err(why)),
     };
     let files = git::files_since(root, &merge_base)?;
-    let deleted = git::deleted_since(root, &merge_base)?;
+    let deleted = git::removed_since(root, &merge_base)?;
     let note = match base {
         Some(base) if equals_head(root, base)? => {
             let message =
