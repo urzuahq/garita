@@ -27,6 +27,8 @@ pub const RULES: [&str; 10] = [
 /// GitHub's limit on a commit status's description.
 const DESCRIPTION_MAX: usize = 140;
 
+const PUSHER: &str = "the pusher of the head";
+
 /// One need the status covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Need {
@@ -198,7 +200,7 @@ fn excluded(account: &Account, pr: &PullRequest, pusher: &Account) -> Option<&'s
     } else if account.id == pr.author.id {
         Some("the author")
     } else if account.id == pusher.id {
-        Some("the pusher of the head")
+        Some(PUSHER)
     } else {
         None
     }
@@ -295,8 +297,13 @@ fn groups_met(
         };
         let mut passed_over = Vec::new();
         let mut filled = Vec::new();
+        let mut pushed = None;
         for account in &approvals {
-            match excluded(account, pr, &pusher) {
+            let why = excluded(account, pr, &pusher);
+            if why == Some(PUSHER) && members.contains(account) {
+                pushed = Some(&account.login);
+            }
+            match why {
                 Some(why) => passed_over.push(format!("`{}` ({why})", account.login)),
                 None if !members.contains(account) => {
                     passed_over.push(format!("`{}` (not a member)", account.login));
@@ -313,7 +320,15 @@ fn groups_met(
                     passed_over.join(", ")
                 )
             };
-            out.push(unmet(group, from, &why));
+            let mut unmet = unmet(group, from, &why);
+            // The status shows only the start of the message, so what clears the need leads it.
+            if let Some(login) = pushed {
+                unmet.message = format!(
+                    "`{login}` approved but pushed the head, so it does not count; push from another account, then approve again: {}",
+                    unmet.message
+                );
+            }
+            out.push(unmet);
         } else {
             out.push(finding(
                 Severity::Info,

@@ -185,6 +185,36 @@ fn an_approval_from_the_pusher_of_the_head_does_not_count() {
 }
 
 #[test]
+fn the_status_says_a_members_approval_is_passed_over_for_pushing_the_head_and_what_clears_it() {
+    let login = "p".repeat(39);
+    let mut forge = recorded();
+    forge.reviews(json!([approved(301, &login)]));
+    let j = forge.judged(&deciders());
+    let shown = format!(
+        "`{login}` approved but pushed the head, so it does not count; push from another account, then approve again"
+    );
+    assert!(j.description.starts_with(&shown), "{}", j.description);
+    assert!(j.description.chars().count() <= DESCRIPTION_MAX);
+}
+
+#[test]
+fn a_pusher_outside_the_group_is_not_told_to_approve_again() {
+    let mut forge = recorded();
+    forge.reviews(json!([approved(301, "pusher")]));
+    let j = forge.judged(&[Need::Group {
+        group: "deciders".into(),
+        from: "docs/adr/ADR-1.md moving to Accepted".into(),
+        logins: vec!["decider".into()],
+    }]);
+    assert!(!j.success);
+    assert!(
+        !j.description.contains("approve again"),
+        "{}",
+        j.description
+    );
+}
+
+#[test]
 fn an_approval_from_a_bot_does_not_count_though_the_bot_is_a_member() {
     let mut forge = recorded();
     forge.reviews(json!([review(
