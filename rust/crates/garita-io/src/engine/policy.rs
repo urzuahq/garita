@@ -389,7 +389,7 @@ fn not_fetched(name: &str) -> Box<Report> {
 
 /// Reads `.garita/config.yaml` at `base` alone. Running out of time, a `--base` of the wrong
 /// shape and a fetched ref that names no commit end the query; an entry of another kind than a
-/// file there is a broken policy; a commit garita cannot read leaves the policy not read.
+/// file there, or an object over its size limit on the way, is a broken policy; a commit garita cannot read leaves the policy not read.
 fn read_policy(root: &Path, base: &str, deadline: Instant) -> Result<Read, Box<Report>> {
     let base = parse_base(base)?;
     let objects = Objects::new(root);
@@ -424,8 +424,8 @@ fn read_policy(root: &Path, base: &str, deadline: Instant) -> Result<Read, Box<R
     let text = match objects.file(&tip, config_file::PATH, deadline) {
         Ok(text) => text,
         Err(GitError::TimedOut(_)) => return Err(not_run(timed_out())),
-        Err(GitError::WrongKind(why)) => {
-            let why = format!("{} at {at} is not a config: {why}", config_file::PATH);
+        Err(e @ (GitError::WrongKind(_) | GitError::ObjectTooLarge { .. })) => {
+            let why = format!("{} at {at} is not a config: {e}", config_file::PATH);
             return Ok(Read {
                 tip,
                 state: State::Broken(why),

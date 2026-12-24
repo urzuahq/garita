@@ -1,7 +1,8 @@
 ---
 Stable-Id: 01MAD9WF5R9NP04S2F2RW2R7W6
-Status: Open
+Status: Fixed
 Found-in: independent review of #110
+Realized-by: code:rust/crates/garita-io/src/git/objects.rs, code:rust/crates/garita-io/src/git/tree.rs, code:rust/crates/garita-io/src/git.rs, code:rust/crates/garita-io/src/engine/policy.rs, test:rust/crates/garita-io/tests/engine/policy.rs, test:rust/crates/garita-io/tests/git.rs
 ---
 # 10 — garita policy reads a batch reply's body with no size cap
 
@@ -15,7 +16,8 @@ The batch reader trusts the size in git's reply header; nothing tests an oversiz
 
 ## References
 
-- Fix: refuse a `commit` or `tree` reply whose header size is above a few MiB, and a `config.yaml` blob above the config size limit, before reading the body.
+- Fix: git's size line is checked before the body is held, and git is killed when it is over: 16 MiB for a commit or tree, 1 MiB for the policy. Past either, the policy counts as broken, so every path needs a person (RFC-12 §1).
+- `git::show_file`, which `garita risk`, `doctor` and `needs-person` use to read the policy, has the same 1 MiB limit. Each already treated a policy it could not read as needing a person or as an error.
 - Moved from GitHub issue #111 (decision 4455: work is tracked as records, not issues).
 
 > **Revision log**
@@ -23,3 +25,4 @@ The batch reader trusts the size in git's reply header; nothing tests an oversiz
 > | Date | Change | Class |
 > |---|---|---|
 > | 2026-12-21 | Filed, `Status: Open`, from issue #111. **Why:** decision 4455. | structural |
+> | 2026-12-23 | `Status: Fixed`. `garita policy` on a real 1.5 GB policy blob peaked at 3003 MB before and 4 MB after. The query did not always fail closed, as this record said: when an object claimed more bytes than it held, git failed, and the policy counted as not read, which allows. It is now refused. | evidence |

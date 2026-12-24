@@ -56,6 +56,8 @@ pub enum GitError {
     Sink(String),
     #[error("blob {index} of the request is {size} bytes, over the limit")]
     TooLarge { index: usize, size: u64 },
+    #[error("{object} is {size} bytes, over the {max} garita reads")]
+    ObjectTooLarge { object: String, size: u64, max: u64 },
     #[error("could not use the temporary index {path}: {source}")]
     TempIndex { path: String, source: io::Error },
     #[error("could not make the temporary git directory {path}: {source}")]
@@ -544,7 +546,10 @@ fn run_until_fed(
     })
 }
 
-/// The text of `path` in commit `rev`, or `None` when the commit has no such file.
+const SHOW_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The text of `path` in commit `rev`, or `None` when the commit has no such file. A file over
+/// 1 MiB is an error.
 pub fn show_file(root: &Path, rev: &str, path: &str) -> Result<Option<String>, GitError> {
     let spec = format!("{rev}:{path}");
     let mut cmd = command(root);
@@ -561,7 +566,8 @@ pub fn show_file(root: &Path, rev: &str, path: &str) -> Result<Option<String>, G
         Some(1 | 128) => return Ok(None),
         _ => return Err(failed(desc, &out)),
     };
-    let bytes = run(root, ["cat-file", "blob", blob.as_str()])?;
+    let deadline = Instant::now() + SHOW_TIMEOUT;
+    let bytes = objects::capped(root, blob.as_str(), "blob", objects::FILE_MAX, deadline)?;
     Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 

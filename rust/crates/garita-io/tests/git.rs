@@ -356,6 +356,22 @@ fn show_file_reads_a_file_at_a_commit_or_says_there_is_none() {
 }
 
 #[test]
+fn show_file_refuses_a_file_over_a_mebibyte() {
+    const LIMIT: usize = 1024 * 1024;
+    let tmp = branched();
+    let r = tmp.path();
+    write(r, "fits.txt", &"x".repeat(LIMIT));
+    write(r, "over.txt", &"x".repeat(LIMIT + 1));
+    commit_all(r, "big");
+    let fits = g::show_file(r, "HEAD", "fits.txt").unwrap().unwrap();
+    assert_eq!(fits.len(), LIMIT);
+    assert!(matches!(
+        g::show_file(r, "HEAD", "over.txt"),
+        Err(g::GitError::ObjectTooLarge { .. })
+    ));
+}
+
+#[test]
 fn a_shallow_clone_cannot_find_the_merge_base() {
     let src = branched();
     let dst = TempDir::new();

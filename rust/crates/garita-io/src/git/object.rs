@@ -17,30 +17,6 @@ pub fn unexpected(args: &str, output: String) -> GitError {
     }
 }
 
-/// Splits `cat-file --batch` output for one object into its kind and body.
-pub fn parse_batch(oid: &str, out: &[u8]) -> Result<(String, Vec<u8>), GitError> {
-    let fail = |why: &str| unexpected("cat-file --batch", format!("{oid}: {why}"));
-    let newline = out
-        .iter()
-        .position(|b| *b == b'\n')
-        .ok_or_else(|| fail("no header"))?;
-    let header = std::str::from_utf8(&out[..newline]).map_err(|_| fail("header is not UTF-8"))?;
-    let mut fields = header.split(' ');
-    let (Some(named), Some(kind), Some(size), None) =
-        (fields.next(), fields.next(), fields.next(), fields.next())
-    else {
-        return Err(fail("missing"));
-    };
-    let size: usize = size.parse().map_err(|_| fail("size is not a number"))?;
-    let body = out
-        .get(newline + 1..newline + 1 + size)
-        .ok_or_else(|| fail("body is short"))?;
-    if named != oid || out.len() != newline + 2 + size || out.last() != Some(&b'\n') {
-        return Err(fail("output is not one object"));
-    }
-    Ok((kind.to_string(), body.to_vec()))
-}
-
 /// The tree a commit's body names.
 pub fn commit_tree(oid: &str, body: &[u8]) -> Result<String, GitError> {
     body.strip_prefix(b"tree ")
@@ -100,14 +76,6 @@ pub fn tree_entry(oid: &str, body: &[u8], name: &str) -> Result<Option<Entry>, G
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_batch_answer_for_a_missing_object_is_an_error() {
-        let oid = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
-        assert!(parse_batch(oid, format!("{oid} missing\n").as_bytes()).is_err());
-        let (kind, body) = parse_batch(oid, format!("{oid} blob 0\n\n").as_bytes()).unwrap();
-        assert_eq!((kind.as_str(), body.len()), ("blob", 0));
-    }
 
     #[test]
     fn a_tree_holding_a_name_twice_is_an_error() {
