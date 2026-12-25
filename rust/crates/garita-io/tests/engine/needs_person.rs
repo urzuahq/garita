@@ -21,6 +21,7 @@ const POLICY: &str = "risk:
     - { name: standard, approvals: 0 }
     - { name: guarded, approvals: 1 }
   default: routine
+  protected: [\".urzua/config.yaml\"]
   match:
     - { paths: [\"docs/**\"], class: routine }
     - { paths: [\"src/**\", \"tests/**\"], class: standard }
@@ -132,6 +133,7 @@ fn repo_with(extra: &str) -> Repo {
     repo.write("src/lib.rs", "fn lib() {}\n");
     repo.write("tests/a.rs", RUST_TEST);
     repo.write("docs/index.md", "docs\n");
+    repo.write(".urzua/config.yaml", "schema_version: 2\n");
     repo.commit_all("base");
     repo.git(&[
         "remote",
@@ -685,6 +687,77 @@ fn a_list_not_read_from_the_target_branch_meets_nothing() {
             "{case}: {report:#?}"
         );
         assert_eq!(state, "failure", "{case}");
+    }
+}
+
+#[test]
+fn a_list_in_a_file_that_needs_no_person_meets_nothing() {
+    let unprotected = |repo: &Repo| {
+        let path = ".garita/config.yaml";
+        let text = fs::read_to_string(repo.root().join(path)).unwrap();
+        let text = text.replace("  protected: [\".urzua/config.yaml\"]\n", "");
+        repo.write(path, &text);
+    };
+    let removed = |repo: &Repo| fs::remove_file(repo.root().join(".urzua/config.yaml")).unwrap();
+    let linked = |repo: &Repo| {
+        removed(repo);
+        repo.write("docs/people.yaml", "schema_version: 2\n");
+        std::os::unix::fs::symlink(
+            "../docs/people.yaml",
+            repo.root().join(".urzua/config.yaml"),
+        )
+        .unwrap();
+    };
+    let none = |_: &Repo| {};
+    type Step<'a> = &'a dyn Fn(&Repo);
+    let cases: [(&str, Step, Step, bool); 6] = [
+        ("protected at both", &none, &none, true),
+        ("unprotected at both", &unprotected, &none, false),
+        ("unprotected since", &none, &unprotected, false),
+        ("a link to a file that is not", &linked, &none, false),
+        ("made a link since", &none, &linked, false),
+        ("no such file", &removed, &none, false),
+    ];
+    for (case, first, then, met) in cases {
+        let repo = repo();
+        repo.git(&["checkout", "-q", "--detach", "origin/main"]);
+        first(&repo);
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        let listed_at = head(&repo);
+        then(&repo);
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "--allow-empty", "-m", "then"]);
+        let tip = head(&repo);
+        repo.git(&["update-ref", "refs/remotes/origin/main", &tip]);
+        repo.git(&["checkout", "-q", "-B", "feature", &listed_at]);
+        repo.write("docs/adr/ADR-1.md", "Status: Accepted\n");
+        repo.commit_all("accept");
+        let h = head(&repo);
+        let mut req = request(&repo);
+        req.needs = Some(write_report(
+            &repo,
+            &json!({
+                "status": "fail",
+                "commit": h,
+                "findings": [{
+                    "rule": "diff.decider-required",
+                    "needs": listed(json!(["maintainer"]), &listed_at),
+                }],
+            }),
+        ));
+        let forge = Recorded::at(&h).approved_by(777, "maintainer", &h);
+        let report = needs_person_with(&req, &forge).report;
+        assert_eq!(report.status == RunStatus::Pass, met, "{case}: {report:#?}");
+        if !met {
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|f| f.message.contains("is not protected")),
+                "{case}: {report:#?}"
+            );
+        }
     }
 }
 

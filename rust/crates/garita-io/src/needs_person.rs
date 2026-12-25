@@ -7,6 +7,7 @@ use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use garita_core::ObjectId;
 use garita_core::config::{CheckForm, Config};
@@ -27,6 +28,8 @@ use crate::git;
 use crate::verdict::{self, Verdict, finding};
 
 const NEEDS_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The fields of a finding's `needs` garita understands; any other, such as a count, may ask
 /// for more than one approval from a member meets (RFC-11 open question 1).
@@ -151,13 +154,15 @@ fn judge_located(request: &Request, at: &Located, forge: &dyn Forge) -> Verdict 
     let line = OnceCell::new();
     let content = match &request.needs {
         Some(file) => content_needs(file, &pr.head_sha, &|resolved_at| {
-            listed_on_target(
+            let read_at = listed_on_target(
                 &at.tip,
                 resolved_at,
                 line.get_or_init(|| {
                     git::first_parents(&at.root, at.tip.as_str()).map_err(|e| e.to_string())
                 }),
-            )
+            )?;
+            list_protected(&at.root, at.tip.as_str())?;
+            list_protected(&at.root, read_at)
         }),
         None => unjudged(&at.root, &at.tip).map_or(Ok(Vec::new()), Err),
     };
@@ -470,20 +475,49 @@ fn logins(listed: &Value) -> Option<Vec<String>> {
     }
 }
 
-/// Whether the commit a list of logins was read from is on `line`, the target branch's own commits.
+/// The file urzua reads its groups' logins from.
+const LIST_FILE: &str = ".urzua/config.yaml";
+
+/// Refuses a list of logins in a file whose change needs no person under garita's own policy at
+/// `commit`.
+fn list_protected(root: &Path, commit: &str) -> Result<(), String> {
+    let why = |what: String| format!("{what} at {commit}, so who is on the list is not protected");
+    let id = git::resolve_commit(root, commit)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("{commit} is not a commit here"))?;
+    let deadline = Instant::now() + LIST_TIMEOUT;
+    git::Objects::new(root)
+        .file(&id, LIST_FILE, deadline)
+        .map_err(|e| why(format!("`{LIST_FILE}` cannot be read ({e})")))?
+        .ok_or_else(|| why(format!("there is no `{LIST_FILE}`")))?;
+    let text = git::show_file(root, id.as_str(), config_file::PATH)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| why(format!("there is no `{}`", config_file::PATH)))?;
+    let config = Config::parse(&text)
+        .map_err(|e| why(format!("`{}` is not valid ({e})", config_file::PATH)))?;
+    match &config.risk {
+        Some(policy) if needs(policy, &[Touched::path(LIST_FILE)]) => Ok(()),
+        _ => Err(why(format!(
+            "a change to `{LIST_FILE}` needs no person under `{}`",
+            config_file::PATH
+        ))),
+    }
+}
+
+/// The commit a list of logins was read from, when it is on `line`, the target branch's own commits.
 /// One that came in on a merged branch is not enough: a list put in and taken out there was never
 /// the target's.
-fn listed_on_target(
+fn listed_on_target<'a>(
     tip: &ObjectId,
-    resolved_at: &Value,
+    resolved_at: &'a Value,
     line: &Result<HashSet<String>, String>,
-) -> Result<(), String> {
+) -> Result<&'a str, String> {
     let at = resolved_at
         .as_str()
         .filter(|c| c.len() == tip.as_str().len() && c.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or("it names no commit the list was read from")?;
     match line {
-        Ok(line) if line.contains(&at.to_ascii_lowercase()) => Ok(()),
+        Ok(line) if line.contains(&at.to_ascii_lowercase()) => Ok(at),
         Ok(_) => Err(format!(
             "the list was read at {at}, which is not one of the target branch's own commits"
         )),

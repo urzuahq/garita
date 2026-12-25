@@ -131,6 +131,10 @@ garita reads the reviews GitHub reports for the pull request and applies these r
   branch made from a commit before that, with no time limit, unless the forge requires branches to
   be up to date. A list with no such commit, or a `logins` that is not a list of names, leaves the
   need unmet.
+- A list of logins counts only when a change to the file that holds it, `.urzua/config.yaml`, needs
+  a person under garita's own policy, both at the target tip and at `resolved_at`. So a
+  repository that names approvers lists that file under `risk.protected`, in CODEOWNERS and in
+  urzua's own gate. A link there is refused, since the file it leads to may not be protected.
 - A login is a name, not an account. When someone on the list gives up their GitHub name and
   another account takes it, that account counts until the list is changed.
 - Every unreadable state fails closed. A failed, partial or forbidden read leaves the need unmet,
