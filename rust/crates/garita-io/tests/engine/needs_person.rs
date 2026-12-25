@@ -690,13 +690,40 @@ fn a_list_not_read_from_the_target_branch_meets_nothing() {
     }
 }
 
+const PROTECTED: &str = "  protected: [\".urzua/config.yaml\"]\n";
+
+fn edit_policy(repo: &Repo, edits: &[(&str, &str)]) {
+    let path = ".garita/config.yaml";
+    let mut text = fs::read_to_string(repo.root().join(path)).unwrap();
+    for (from, to) in edits {
+        assert!(text.contains(from), "{from}");
+        text = text.replace(from, to);
+    }
+    repo.write(path, &text);
+}
+
 #[test]
 fn a_list_in_a_file_that_needs_no_person_meets_nothing() {
-    let unprotected = |repo: &Repo| {
-        let path = ".garita/config.yaml";
-        let text = fs::read_to_string(repo.root().join(path)).unwrap();
-        let text = text.replace("  protected: [\".urzua/config.yaml\"]\n", "");
-        repo.write(path, &text);
+    let unprotected = |repo: &Repo| edit_policy(repo, &[(PROTECTED, "")]);
+    let protected =
+        |repo: &Repo| edit_policy(repo, &[("  match:\n", &format!("{PROTECTED}  match:\n"))]);
+    // The class garita's own config always gets asks for nobody; the list's does.
+    let policy_open = |repo: &Repo| {
+        let guarded = "    - { name: guarded, approvals: 1 }\n";
+        edit_policy(
+            repo,
+            &[
+                (PROTECTED, ""),
+                (
+                    guarded,
+                    &format!("{guarded}    - {{ name: top, approvals: 0 }}\n"),
+                ),
+                (
+                    "  match:\n",
+                    "  match:\n    - { paths: [\".urzua/config.yaml\"], class: guarded }\n",
+                ),
+            ],
+        );
     };
     let removed = |repo: &Repo| fs::remove_file(repo.root().join(".urzua/config.yaml")).unwrap();
     let linked = |repo: &Repo| {
@@ -710,15 +737,28 @@ fn a_list_in_a_file_that_needs_no_person_meets_nothing() {
     };
     let none = |_: &Repo| {};
     type Step<'a> = &'a dyn Fn(&Repo);
-    let cases: [(&str, Step, Step, bool); 6] = [
-        ("protected at both", &none, &none, true),
-        ("unprotected at both", &unprotected, &none, false),
-        ("unprotected since", &none, &unprotected, false),
-        ("a link to a file that is not", &linked, &none, false),
-        ("made a link since", &none, &linked, false),
-        ("no such file", &removed, &none, false),
+    let set_up = Some("the list is not protected");
+    let cases: [(&str, Step, Step, Option<&str>); 8] = [
+        ("protected at both", &none, &none, None),
+        ("unprotected at both", &unprotected, &none, set_up),
+        ("unprotected since", &none, &unprotected, set_up),
+        (
+            "protected only since",
+            &unprotected,
+            &protected,
+            Some("update it from the target branch"),
+        ),
+        ("a link to a file that is not", &linked, &none, set_up),
+        ("made a link since", &none, &linked, set_up),
+        ("no such file", &removed, &none, set_up),
+        (
+            "the policy itself needs no person",
+            &policy_open,
+            &none,
+            set_up,
+        ),
     ];
-    for (case, first, then, met) in cases {
+    for (case, first, then, refused) in cases {
         let repo = repo();
         repo.git(&["checkout", "-q", "--detach", "origin/main"]);
         first(&repo);
@@ -748,13 +788,14 @@ fn a_list_in_a_file_that_needs_no_person_meets_nothing() {
         ));
         let forge = Recorded::at(&h).approved_by(777, "maintainer", &h);
         let report = needs_person_with(&req, &forge).report;
-        assert_eq!(report.status == RunStatus::Pass, met, "{case}: {report:#?}");
-        if !met {
+        assert_eq!(
+            report.status == RunStatus::Pass,
+            refused.is_none(),
+            "{case}: {report:#?}"
+        );
+        if let Some(why) = refused {
             assert!(
-                report
-                    .findings
-                    .iter()
-                    .any(|f| f.message.contains("is not protected")),
+                report.findings.iter().any(|f| f.message.contains(why)),
                 "{case}: {report:#?}"
             );
         }

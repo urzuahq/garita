@@ -3,8 +3,8 @@
 //! head's paths and policies are read from git objects in a worktree with nothing checked out,
 //! and the target branch comes from the poster's own `target`, never the triggering payload.
 
-use std::cell::OnceCell;
-use std::collections::HashSet;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -152,6 +152,7 @@ fn judge_located(request: &Request, at: &Located, forge: &dyn Forge) -> Verdict 
     }
     let mut needs = from_git(&at.root, &at.tip, &pr);
     let line = OnceCell::new();
+    let judged_lists = RefCell::default();
     let content = match &request.needs {
         Some(file) => content_needs(file, &pr.head_sha, &|resolved_at| {
             let read_at = listed_on_target(
@@ -161,8 +162,7 @@ fn judge_located(request: &Request, at: &Located, forge: &dyn Forge) -> Verdict 
                     git::first_parents(&at.root, at.tip.as_str()).map_err(|e| e.to_string())
                 }),
             )?;
-            list_protected(&at.root, at.tip.as_str())?;
-            list_protected(&at.root, read_at)
+            list_protected(&at.root, at.tip.as_str(), read_at, &judged_lists)
         }),
         None => unjudged(&at.root, &at.tip).map_or(Ok(Vec::new()), Err),
     };
@@ -439,7 +439,7 @@ fn content_needs(
         });
         if !logins.is_empty() {
             on_target(&needs["resolved_at"]).map_err(|why| {
-                format!("the needs report {shown} lists who may meet group `{group}`, but {why}")
+                format!("{why} (who may meet group `{group}`, in the needs report {shown})")
             })?;
         }
         out.push(if unknown.is_empty() {
@@ -478,30 +478,63 @@ fn logins(listed: &Value) -> Option<Vec<String>> {
 /// The file urzua reads its groups' logins from.
 const LIST_FILE: &str = ".urzua/config.yaml";
 
-/// Refuses a list of logins in a file whose change needs no person under garita's own policy at
-/// `commit`.
-fn list_protected(root: &Path, commit: &str) -> Result<(), String> {
-    let why = |what: String| format!("{what} at {commit}, so who is on the list is not protected");
-    let id = git::resolve_commit(root, commit)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("{commit} is not a commit here"))?;
-    let deadline = Instant::now() + LIST_TIMEOUT;
-    git::Objects::new(root)
-        .file(&id, LIST_FILE, deadline)
-        .map_err(|e| why(format!("`{LIST_FILE}` cannot be read ({e})")))?
-        .ok_or_else(|| why(format!("there is no `{LIST_FILE}`")))?;
-    let text = git::show_file(root, id.as_str(), config_file::PATH)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| why(format!("there is no `{}`", config_file::PATH)))?;
-    let config = Config::parse(&text)
-        .map_err(|e| why(format!("`{}` is not valid ({e})", config_file::PATH)))?;
-    match &config.risk {
-        Some(policy) if needs(policy, &[Touched::path(LIST_FILE)]) => Ok(()),
-        _ => Err(why(format!(
-            "a change to `{LIST_FILE}` needs no person under `{}`",
-            config_file::PATH
-        ))),
+/// Why the logins in [`LIST_FILE`] at `commit` don't count: a change to that file, or to garita's
+/// own policy, needs no person there. `None` when both need one.
+fn list_unprotected(root: &Path, commit: &str) -> Option<String> {
+    let read = || -> Result<Option<String>, String> {
+        let id = git::resolve_commit(root, commit)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("{commit} is not a commit here"))?;
+        let found = git::Objects::new(root)
+            .file(&id, LIST_FILE, Instant::now() + LIST_TIMEOUT)
+            .map_err(|e| format!("`{LIST_FILE}` cannot be read: {e}"))?;
+        if found.is_none() {
+            return Err(format!("there is no `{LIST_FILE}`"));
+        }
+        let text = git::show_file(root, id.as_str(), config_file::PATH)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("there is no `{}`", config_file::PATH))?;
+        let config = Config::parse(&text)
+            .map_err(|e| format!("`{}` is not valid: {e}", config_file::PATH))?;
+        Ok([LIST_FILE, config_file::PATH]
+            .into_iter()
+            .find(|path| {
+                !config
+                    .risk
+                    .as_ref()
+                    .is_some_and(|policy| needs(policy, &[Touched::path(path)]))
+            })
+            .map(|path| format!("a change to `{path}` needs no person")))
+    };
+    read().unwrap_or_else(Some)
+}
+
+/// Refuses a list of logins that is not protected at the target `tip`, or was not at `read_at`.
+/// Each commit is judged once.
+fn list_protected(
+    root: &Path,
+    tip: &str,
+    read_at: &str,
+    judged: &RefCell<HashMap<String, Option<String>>>,
+) -> Result<(), String> {
+    let why = |commit: &str| {
+        let mut judged = judged.borrow_mut();
+        judged
+            .entry(commit.to_ascii_lowercase())
+            .or_insert_with(|| list_unprotected(root, commit))
+            .clone()
+    };
+    if let Some(why) = why(tip) {
+        return Err(format!(
+            "the list is not protected: {why} at the target tip {tip}; add `{LIST_FILE}` to risk.protected there"
+        ));
     }
+    if let Some(why) = why(read_at) {
+        return Err(format!(
+            "this branch is older than the list's protection, so update it from the target branch: {why} at {read_at}"
+        ));
+    }
+    Ok(())
 }
 
 /// The commit a list of logins was read from, when it is on `line`, the target branch's own commits.
@@ -515,7 +548,7 @@ fn listed_on_target<'a>(
     let at = resolved_at
         .as_str()
         .filter(|c| c.len() == tip.as_str().len() && c.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or("it names no commit the list was read from")?;
+        .ok_or("the list names no commit it was read from")?;
     match line {
         Ok(line) if line.contains(&at.to_ascii_lowercase()) => Ok(at),
         Ok(_) => Err(format!(
