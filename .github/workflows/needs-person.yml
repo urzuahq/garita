@@ -116,7 +116,7 @@ jobs:
         with:
           name: garita
           path: ${{ runner.temp }}/garita
-      - uses: urzuahq/platform/ci/actions/install-urzua@31187667b4e3c769b1559b33d738f410adb7f0ea # v0.11.5
+      - uses: urzuahq/platform/ci/actions/install-urzua@019c62213e5d584ec55500cb858d47616bf6a99b # v0.11.6
       - name: fetch main's tip and the head
         env:
           PR: ${{ matrix.pr }}
@@ -143,7 +143,7 @@ jobs:
           needs="$RUNNER_TEMP/needs.json"
           git -c core.hooksPath=/dev/null worktree add --quiet --detach "$head" "refs/garita/pr/$PR"
           # main's urzua config, so the head cannot turn off the rules that report a group need.
-          (cd "$head" && urzua check --base origin/main \
+          (cd "$head" && urzua check --base refs/remotes/origin/main \
             --config "$GITHUB_WORKSPACE/.urzua/config.yaml") > "$needs.raw" || true
           # A report garita cannot read keeps the status failing, so a failed step leaves none.
           jq --arg c "$(git rev-parse "refs/garita/pr/$PR")" '. + {commit: $c}' "$needs.raw" \
