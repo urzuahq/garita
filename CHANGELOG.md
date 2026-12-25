@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1 (2026-12-25)
+
+### Features
+
+- `garita needs-person` counts a need's logins only when a change to `.urzua/config.yaml`, which holds them, and to `.garita/config.yaml` need a person under garita's own policy, on the target branch and at the commit the list was read from. Otherwise the need stays unmet and the finding says what to do: protect the file, or update a branch that is older than the protection. Add the file to `risk.protected`, to CODEOWNERS and to urzua's own gate.
+- `garita needs-person` meets a content-based need from the logins the need lists: one current approval of the head from a listed login, never from a bot, the change's author or the last pusher. The list counts only when the commit in the need's `resolved_at` is one of the target branch's own, not one that came in on a merged branch. A need that lists no logins is met by nobody, and garita no longer reads a GitHub team of that name. Before, any need with `logins` stayed unmet whoever approved. When a member's approval is passed over because they pushed the head, the status now says so first, with what clears it.
+
 ## 0.7.0 (2026-12-24)
 
 ### Breaking Changes
