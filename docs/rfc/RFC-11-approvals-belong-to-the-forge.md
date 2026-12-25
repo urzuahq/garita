@@ -539,7 +539,7 @@ was explained: "Okay, cool. Let's do it. It's good to dog food." The answer is r
   only `failure` until the repository sets `vars.GARITA_NEEDS_PERSON_OQ5_CONFIRMED` to `true`, a
   setting the maintainer makes.
 
-**A group is met from the logins a need lists (decision 5533, 2026-12-24).** Asked whether garita
+**A group is met from the logins a need lists (decision 5533, 2026-12-25).** Asked whether garita
 may accept an approval from the people urzua lists by name, the maintainer said yes, on these terms:
 one approval from the list is enough; the list is read from the target branch; a list that is
 missing or cannot be read keeps the status failing; and bots, the change's author and the last
