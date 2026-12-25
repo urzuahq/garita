@@ -3,6 +3,8 @@
 //! head's paths and policies are read from git objects in a worktree with nothing checked out,
 //! and the target branch comes from the poster's own `target`, never the triggering payload.
 
+use std::cell::OnceCell;
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -146,9 +148,16 @@ fn judge_located(request: &Request, at: &Located, forge: &dyn Forge) -> Verdict 
         ));
     }
     let mut needs = from_git(&at.root, &at.tip, &pr);
+    let line = OnceCell::new();
     let content = match &request.needs {
         Some(file) => content_needs(file, &pr.head_sha, &|resolved_at| {
-            listed_on_target(&at.root, &at.tip, resolved_at)
+            listed_on_target(
+                &at.tip,
+                resolved_at,
+                line.get_or_init(|| {
+                    git::first_parents(&at.root, at.tip.as_str()).map_err(|e| e.to_string())
+                }),
+            )
         }),
         None => unjudged(&at.root, &at.tip).map_or(Ok(Vec::new()), Err),
     };
@@ -461,21 +470,25 @@ fn logins(listed: &Value) -> Option<Vec<String>> {
     }
 }
 
-/// Whether the target branch itself was at the commit a list of logins was read from. A commit
-/// that came in on a merged branch is not enough: a list put in and taken out there was never the
-/// target's.
-fn listed_on_target(root: &Path, tip: &ObjectId, resolved_at: &Value) -> Result<(), String> {
+/// Whether the commit a list of logins was read from is on `line`, the target branch's own commits.
+/// One that came in on a merged branch is not enough: a list put in and taken out there was never
+/// the target's.
+fn listed_on_target(
+    tip: &ObjectId,
+    resolved_at: &Value,
+    line: &Result<HashSet<String>, String>,
+) -> Result<(), String> {
     let at = resolved_at
         .as_str()
         .filter(|c| c.len() == tip.as_str().len() && c.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or("it names no commit the list was read from")?;
-    match git::was_tip(root, at, tip.as_str()) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(format!(
-            "the list was read at {at}, which the target branch was never at"
+    match line {
+        Ok(line) if line.contains(&at.to_ascii_lowercase()) => Ok(()),
+        Ok(_) => Err(format!(
+            "the list was read at {at}, which is not one of the target branch's own commits"
         )),
         Err(e) => Err(format!(
-            "whether the target branch was at {at} cannot be read: {e}"
+            "whether {at} is one of the target branch's own commits cannot be read: {e}"
         )),
     }
 }

@@ -1,8 +1,7 @@
 //! RFC-11 §6: whether every need `garita/needs-person` covers is met. A need with no static
 //! path is never met (open question 1); a content-based need, "needs group X", is met by an
 //! approval GitHub reports at the head from a member of X (§1, decision 784): one of the logins
-//! the need lists, or of GitHub's team X when it lists none. Every read that fails leaves the need
-//! unmet.
+//! the need lists. Every read that fails leaves the need unmet.
 
 use std::collections::BTreeMap;
 

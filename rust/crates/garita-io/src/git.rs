@@ -1,5 +1,6 @@
 //! Repository facts, read by running `git` with an explicit `-C <root>`.
 
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -924,19 +925,18 @@ pub fn is_ancestor(root: &Path, ancestor: &str, descendant: &str) -> Result<bool
     }
 }
 
-/// Whether `commit`, a full id, is on the first-parent line of `tip`: what a branch now at `tip`
-/// pointed to before each of its merges.
-pub fn was_tip(root: &Path, commit: &str, tip: &str) -> Result<bool, GitError> {
+/// The ids on the first-parent line of `tip`: each merge's own side, without what it brought in.
+pub fn first_parents(root: &Path, tip: &str) -> Result<HashSet<String>, GitError> {
     let mut cmd = command(root);
     cmd.args(["rev-list", "--first-parent", "--end-of-options", tip]);
     let (desc, out) = output(cmd)?;
     if !out.status.success() {
         return Err(failed(desc, &out));
     }
-    Ok(out
-        .stdout
-        .split(|b| *b == b'\n')
-        .any(|line| line.eq_ignore_ascii_case(commit.as_bytes())))
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect())
 }
 
 /// Whether git ignores `path` (relative to `root`).

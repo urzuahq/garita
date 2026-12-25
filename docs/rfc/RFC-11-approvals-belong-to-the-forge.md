@@ -123,12 +123,14 @@ garita reads the reviews GitHub reports for the pull request and applies these r
   urzua's finding states a count. Settling counts is an open point (open question 1).
 - A list of logins counts only when it was the target branch's: the commit the need names in
   `resolved_at` must be the target tip or on its first-parent line, so a pull request cannot list
-  its own approver. A commit that came in on a merged branch does not count, since a list put in and
-  taken out there was never the target's. A rebase merge puts each commit of a pull request on that
-  line, so a repository that gates this way should merge by squash or by merge commit only. For a
-  pull request behind its target, the list is the merge base's, so a login taken off since still
-  counts until the branch is updated. A list with no such commit, or a `logins` that is not a list
-  of names, leaves the need unmet.
+  its own approver. A commit that came in on a merged branch does not count, since a list put in
+  and taken out there was never the target's. A rebase merge puts each commit of a pull request on
+  that line, so a repository that gates this way should merge by squash or by merge commit only
+  before it requires the status. For a pull request behind its target, the list is the merge
+  base's. The author picks that base, so someone taken off the list can still meet a need on a
+  branch made from a commit before that, with no time limit, unless the forge requires branches to
+  be up to date. A list with no such commit, or a `logins` that is not a list of names, leaves the
+  need unmet.
 - A login is a name, not an account. When someone on the list gives up their GitHub name and
   another account takes it, that account counts until the list is changed.
 - Every unreadable state fails closed. A failed, partial or forbidden read leaves the need unmet,
@@ -590,7 +592,8 @@ question 1 left open.
    - **The App.** A GitHub App used for nothing else, which the maintainer creates. It is
      installed on the repository with `statuses: write`, `pull_requests: read`, `contents: read`
      and organization `members: read`, and nothing on `administration`, write on `members` or the
-     custom properties, so `doctor/rules-editable-by-app` passes it. The ruleset requiring
+     custom properties (the membership read has had no use since decision 5533, and the poster no
+     longer asks for it), so `doctor/rules-editable-by-app` passes it. The ruleset requiring
      `garita/needs-person` pins it to this App's id (`integration_id`). One App and one poster per
      target branch. Until `doctor` knows this App's id, it checks only that the pin names an App
      other than GitHub Actions, so a status pinned to any other App passes that check.
