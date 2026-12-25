@@ -120,6 +120,8 @@ curl -fsSL --proto '=https' --tlsv1.2 -o garita-install.sh "https://raw.githubus
 
 [`docs/reference/install.md`](docs/reference/install.md) has the other ways to install, what the
 script verifies, and how to build from source.
+[`docs/reference/needs-person-setup.md`](docs/reference/needs-person-setup.md) is how to require a
+person's approval where a change needs one.
 
 ## What a run can trust
 
