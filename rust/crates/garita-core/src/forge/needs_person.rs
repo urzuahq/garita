@@ -50,7 +50,7 @@ pub enum Need {
     Group {
         group: String,
         from: String,
-        /// Who is in it; empty when it is a GitHub team.
+        /// Who is in it. Nobody meets a need that lists nobody.
         logins: Vec<String>,
     },
     /// "needs group X" with fields garita does not understand, such as a count.
@@ -230,22 +230,11 @@ fn approving<'a>(reviews: &'a [Review], head: &str) -> Vec<&'a Account> {
     out.into_iter().map(|(_, user)| user).collect()
 }
 
-/// Who may fill a group.
-enum Members<'a> {
-    Team(Vec<u64>),
-    Logins(&'a [String]),
-}
-
-impl Members<'_> {
-    /// GitHub's logins are the same in any ASCII case.
-    fn contains(&self, account: &Account) -> bool {
-        match self {
-            Members::Team(ids) => ids.contains(&account.id),
-            Members::Logins(logins) => logins
-                .iter()
-                .any(|l| l.eq_ignore_ascii_case(&account.login)),
-        }
-    }
+/// Whether `account` is one of `logins`. GitHub's logins are the same in any ASCII case.
+fn lists(logins: &[String], account: &Account) -> bool {
+    logins
+        .iter()
+        .any(|l| l.eq_ignore_ascii_case(&account.login))
 }
 
 fn groups_met(
@@ -273,39 +262,23 @@ fn groups_met(
         }
     };
     let approvals = approving(&reviews, &pr.head_sha);
-    let mut teams: BTreeMap<&str, Result<Vec<u64>, String>> = BTreeMap::new();
     let mut out = Vec::new();
     for (group, from, logins) in groups {
-        let team = || {
-            let (org, slug) = group.split_once('/').unwrap_or((reader.owner, group));
-            match reader.team_members(org, slug) {
-                Ok(ids) if ids.is_empty() => Err(format!("the team `{group}` has no members")),
-                Ok(ids) => Ok(ids),
-                Err(Unreadable(why)) => Err(format!("its members cannot be read: {why}")),
-            }
-        };
-        let members = if logins.is_empty() {
-            match teams.entry(group).or_insert_with(team) {
-                Ok(ids) => Members::Team(ids.clone()),
-                Err(why) => {
-                    out.push(unmet(group, from, why));
-                    continue;
-                }
-            }
-        } else {
-            Members::Logins(logins)
-        };
+        if logins.is_empty() {
+            out.push(unmet(group, from, "it lists nobody who may approve"));
+            continue;
+        }
         let mut passed_over = Vec::new();
         let mut filled = Vec::new();
         let mut pushed = None;
         for account in &approvals {
             let why = excluded(account, pr, &pusher);
-            if why == Some(PUSHER) && members.contains(account) {
+            if why == Some(PUSHER) && lists(logins, account) {
                 pushed = Some(&account.login);
             }
             match why {
                 Some(why) => passed_over.push(format!("`{}` ({why})", account.login)),
-                None if !members.contains(account) => {
+                None if !lists(logins, account) => {
                     passed_over.push(format!("`{}` (not a member)", account.login));
                 }
                 None => filled.push(format!("`{}`", account.login)),
@@ -324,7 +297,7 @@ fn groups_met(
             // The status shows only the start of the message, so what clears the need leads it.
             if let Some(login) = pushed {
                 unmet.message = format!(
-                    "`{login}` approved but pushed the head, so it does not count; push from another account, then approve again: {}",
+                    "`{login}` pushed the head, so it can't approve it: another member can, or another account pushes first: {}",
                     unmet.message
                 );
             }

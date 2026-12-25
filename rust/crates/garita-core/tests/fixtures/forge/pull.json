@@ -30,31 +30,6 @@
       "status": 200,
       "body": []
     },
-    "/orgs/acme/teams/deciders/members?per_page=100&page=1": {
-      "status": 200,
-      "body": [
-        {
-          "id": 201,
-          "login": "decider",
-          "type": "User"
-        },
-        {
-          "id": 101,
-          "login": "author",
-          "type": "User"
-        },
-        {
-          "id": 301,
-          "login": "pusher",
-          "type": "User"
-        },
-        {
-          "id": 401,
-          "login": "helper[bot]",
-          "type": "Bot"
-        }
-      ]
-    },
     "/repos/acme/widgets/activity?ref=refs%2Fheads%2Ffeature&per_page=100": {
       "status": 200,
       "body": [

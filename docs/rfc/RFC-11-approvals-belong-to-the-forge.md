@@ -117,21 +117,24 @@ garita reads the reviews GitHub reports for the pull request and applies these r
   `DISMISSED`, means that user's approval does not count. That is stricter than GitHub: a request
   for changes that is later dismissed still cancels the same user's earlier approval at the head,
   until they approve the head again.
-- A need "group X" is met only by approvals from members of X. When the need lists `logins`, they
-  are the members, compared with a reviewer's GitHub login in any ASCII case, and no team is read;
-  when it lists none, X is a GitHub team. One approval from a member of X meets the need unless
+- A need "group X" is met only by approvals from members of X: the `logins` the need lists,
+  compared with a reviewer's GitHub login in any ASCII case. A need that lists nobody is met by
+  nobody. garita reads no GitHub team for it. One approval from a member of X meets the need unless
   urzua's finding states a count. Settling counts is an open point (open question 1).
-- A list of logins counts only when it was read from the target branch: the commit the need names in
-  `resolved_at` must be the target tip or an ancestor of it, so a pull request cannot list its own
-  approver. For a pull request behind its target, that is the list at the merge base, so a login
-  taken off since still counts until the branch is updated. A list with no such commit, or a
-  `logins` that is not a list of names, leaves the need unmet.
+- A list of logins counts only when it was the target branch's: the commit the need names in
+  `resolved_at` must be the target tip or on its first-parent line, so a pull request cannot list
+  its own approver. A commit that came in on a merged branch does not count, since a list put in and
+  taken out there was never the target's. A rebase merge puts each commit of a pull request on that
+  line, so a repository that gates this way should merge by squash or by merge commit only. For a
+  pull request behind its target, the list is the merge base's, so a login taken off since still
+  counts until the branch is updated. A list with no such commit, or a `logins` that is not a list
+  of names, leaves the need unmet.
+- A login is a name, not an account. When someone on the list gives up their GitHub name and
+  another account takes it, that account counts until the list is changed.
 - Every unreadable state fails closed. A failed, partial or forbidden read leaves the need unmet,
-  so `garita/needs-person` fails. That covers the reviews API failing or paging out, the
-  membership lookup failing or being forbidden, group X being empty, unresolvable or secret, and
-  any input to an exclusion (the author, the pusher of the head, a reviewer's user type) that
-  cannot be read. The poster's token needs read-only `members` on the organization. A token that
-  lacks it is a `doctor/rulesets-unreadable` finding at `error`, naming the membership read (§3).
+  so `garita/needs-person` fails. That covers the reviews API failing or paging out, group X
+  being empty, and any input to an exclusion (the author, the pusher of the head, a reviewer's user
+  type) that cannot be read.
 
 The shape of a need, and of the report of whether it is met, aligns with agent-cli-kit's contracts
 RFC once that is merged; this record names no field.
@@ -144,7 +147,7 @@ Each exclusion has one source:
 | the pusher of the head commit | garita, from the sender of the pull request's `opened` or `synchronize` event that set the head SHA. When that cannot be read, the pusher is unknown and the need is unmet. GitHub's "approval of the most recent push" setting gates only the forge's required review and does not filter the reviews garita reads. `doctor` still checks that setting (`doctor/review-last-push-not-required`, §3) as a second layer |
 | the change's author | garita, from the pull request's author as GitHub reports it |
 | a bot: a review whose user type is `Bot` | garita, from the review's user type. Such an account never fills group X. GitHub reports a machine user as `User`, so keeping machine users out of group X is the group's own membership |
-| an account that is not a member of X | garita, from GitHub's latest review per user, which counts only when it approves the head, and the logins the need lists, or else GitHub's team membership of X |
+| an account that is not a member of X | garita, from GitHub's latest review per user, which counts only when it approves the head, and the logins the need lists |
 
 ### 2. `needs_person`
 

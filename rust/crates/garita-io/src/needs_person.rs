@@ -461,20 +461,21 @@ fn logins(listed: &Value) -> Option<Vec<String>> {
     }
 }
 
-/// Whether the commit a list of logins was read from is on the target branch, so a pull request
-/// cannot list its own approver.
+/// Whether the target branch itself was at the commit a list of logins was read from. A commit
+/// that came in on a merged branch is not enough: a list put in and taken out there was never the
+/// target's.
 fn listed_on_target(root: &Path, tip: &ObjectId, resolved_at: &Value) -> Result<(), String> {
     let at = resolved_at
         .as_str()
         .filter(|c| c.len() == tip.as_str().len() && c.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or("it names no commit the list was read from")?;
-    match git::is_ancestor(root, at, tip.as_str()) {
+    match git::was_tip(root, at, tip.as_str()) {
         Ok(true) => Ok(()),
         Ok(false) => Err(format!(
-            "the list was read at {at}, which is not on the target branch"
+            "the list was read at {at}, which the target branch was never at"
         )),
         Err(e) => Err(format!(
-            "whether {at} is on the target branch cannot be read: {e}"
+            "whether the target branch was at {at} cannot be read: {e}"
         )),
     }
 }

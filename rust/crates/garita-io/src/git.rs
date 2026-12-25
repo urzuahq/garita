@@ -924,6 +924,21 @@ pub fn is_ancestor(root: &Path, ancestor: &str, descendant: &str) -> Result<bool
     }
 }
 
+/// Whether `commit`, a full id, is on the first-parent line of `tip`: what a branch now at `tip`
+/// pointed to before each of its merges.
+pub fn was_tip(root: &Path, commit: &str, tip: &str) -> Result<bool, GitError> {
+    let mut cmd = command(root);
+    cmd.args(["rev-list", "--first-parent", "--end-of-options", tip]);
+    let (desc, out) = output(cmd)?;
+    if !out.status.success() {
+        return Err(failed(desc, &out));
+    }
+    Ok(out
+        .stdout
+        .split(|b| *b == b'\n')
+        .any(|line| line.eq_ignore_ascii_case(commit.as_bytes())))
+}
+
 /// Whether git ignores `path` (relative to `root`).
 pub fn is_ignored(root: &Path, path: &Path) -> Result<bool, GitError> {
     let mut cmd = command(root);

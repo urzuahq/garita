@@ -544,19 +544,6 @@ impl Reader<'_> {
             .collect())
     }
 
-    /// The ids of the members of the team `slug` in `org`, child teams' members included.
-    pub fn team_members(&self, org: &str, slug: &str) -> Read<Vec<u64>> {
-        let path = format!("/orgs/{}/teams/{}/members", enc(org), enc(slug));
-        self.pages(&path)?
-            .iter()
-            .map(|m| {
-                m["id"]
-                    .as_u64()
-                    .ok_or_else(|| Unreadable(format!("GET {path} gave a member with no id")))
-            })
-            .collect()
-    }
-
     /// Who pushed the pull request's head commit to its branch, from the repository's activity.
     pub fn pusher(&self, pr: &PullRequest) -> Read<Account> {
         if !pr.head_here {

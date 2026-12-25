@@ -352,6 +352,7 @@ fn the_head_runs_nothing_and_its_config_changes_nothing() {
 }
 
 fn needs_report(repo: &Repo, status: &str, commit: &str) -> PathBuf {
+    let main = repo.git(&["rev-parse", "origin/main"]).trim().to_string();
     write_report(
         repo,
         &json!({
@@ -362,7 +363,7 @@ fn needs_report(repo: &Repo, status: &str, commit: &str) -> PathBuf {
                 "severity": "info",
                 "file": "docs/adr/ADR-1.md",
                 "message": "ADR-1 Status Draft to Accepted needs deciders",
-                "needs": { "group": "deciders", "logins": [], "resolved_at": "0".repeat(40) },
+                "needs": { "group": "deciders", "logins": ["decider", "author"], "resolved_at": main },
             }],
         }),
     )
@@ -684,6 +685,70 @@ fn a_list_not_read_from_the_target_branch_meets_nothing() {
             "{case}: {report:#?}"
         );
         assert_eq!(state, "failure", "{case}");
+    }
+}
+
+#[test]
+fn a_need_that_lists_nobody_stays_unmet() {
+    for needs in [
+        json!({ "group": "deciders" }),
+        json!({ "group": "deciders", "logins": null }),
+        json!({ "group": "deciders", "logins": [] }),
+    ] {
+        let (report, state) = judged_with_needs(
+            &|main, _| {
+                let mut needs = needs.clone();
+                needs["resolved_at"] = json!(main);
+                needs
+            },
+            "decider",
+        );
+        assert_eq!(
+            rules(&report),
+            ["needs-person/group-unmet"],
+            "{needs}: {report:#?}"
+        );
+        assert_eq!(state, "failure", "{needs}");
+    }
+}
+
+#[test]
+fn a_list_from_a_commit_that_only_came_in_on_a_merged_branch_meets_nothing() {
+    let repo = repo();
+    repo.git(&["checkout", "-q", "-b", "side", "origin/main"]);
+    repo.write("docs/side.md", "one\n");
+    repo.commit_all("lists a friend");
+    let inner = head(&repo);
+    repo.write("docs/side.md", "two\n");
+    repo.commit_all("takes them off");
+    repo.git(&["checkout", "-q", "-b", "merged", "origin/main"]);
+    repo.git(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+    let merge = head(&repo);
+    repo.git(&["update-ref", "refs/remotes/origin/main", &merge]);
+    for (at, met) in [(&inner, false), (&merge, true)] {
+        repo.git(&["checkout", "-q", "-B", "feature", at]);
+        repo.write("docs/adr/ADR-1.md", "Status: Accepted\n");
+        repo.commit_all("accept");
+        let h = head(&repo);
+        let mut req = request(&repo);
+        req.needs = Some(write_report(
+            &repo,
+            &json!({
+                "status": "fail",
+                "commit": h,
+                "findings": [{
+                    "rule": "diff.decider-required",
+                    "needs": listed(json!(["friend"]), at),
+                }],
+            }),
+        ));
+        let forge = Recorded::at(&h).approved_by(777, "friend", &h);
+        let report = needs_person_with(&req, &forge).report;
+        assert_eq!(report.status == RunStatus::Pass, met, "{report:#?}");
+        assert_eq!(
+            posted_state(&forge),
+            if met { "success" } else { "failure" }
+        );
     }
 }
 
