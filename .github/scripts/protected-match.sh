@@ -24,6 +24,7 @@ urzua="${3:-.urzua/config.yaml}"
 [ -r "$urzua" ] || { echo "protected-match: cannot read $urzua" >&2; exit 2; }
 
 default_floor='.garita/**
+.urzua/config.yaml
 .github/workflows/prepare-release.yml
 .github/workflows/publish-release.yml
 .github/scripts/protected-match.sh
