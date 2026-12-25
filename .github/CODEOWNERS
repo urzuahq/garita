@@ -1,4 +1,5 @@
 /.garita/                                                                    @beauwilliams
+/.urzua/config.yaml                                                          @beauwilliams
 /.github/workflows/prepare-release.yml                                       @beauwilliams
 /.github/workflows/publish-release.yml                                       @beauwilliams
 /.github/scripts/protected-match.sh                                          @beauwilliams

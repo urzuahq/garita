@@ -171,7 +171,7 @@ authority:
   waivable: never
   gates:
     - {type: rfc, to: [Accepted], by: maintainers}
-    - paths: [".garita", ".github/workflows/prepare-release.yml", ".github/workflows/publish-release.yml", ".github/scripts/protected-match.sh", ".github/release-paths", ".github/CODEOWNERS", "knope.toml", "rust/crates/*/Cargo.toml", "rust/rust-toolchain.toml", "rust/rust-toolchain", "rust/deny.toml", "**/build.rs", ".cargo", "rust/.cargo", "Makefile", "GNUmakefile", "makefile", "scripts/install.sh", "scripts/install-test.sh", "scripts/contract-check.sh", "scripts/conform-fixture.sh"]
+    - paths: [".garita", ".urzua/config.yaml", ".github/workflows/prepare-release.yml", ".github/workflows/publish-release.yml", ".github/scripts/protected-match.sh", ".github/release-paths", ".github/CODEOWNERS", "knope.toml", "rust/crates/*/Cargo.toml", "rust/rust-toolchain.toml", "rust/rust-toolchain", "rust/deny.toml", "**/build.rs", ".cargo", "rust/.cargo", "Makefile", "GNUmakefile", "makefile", "scripts/install.sh", "scripts/install-test.sh", "scripts/contract-check.sh", "scripts/conform-fixture.sh"]
       by: maintainers
 harness:
   outside_writes: shared
