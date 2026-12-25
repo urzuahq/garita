@@ -9,7 +9,6 @@ use crate::forge::Reply;
 const PULL: &str = include_str!("../../../tests/fixtures/forge/pull.json");
 const PR: &str = "/repos/acme/widgets/pulls/7";
 const REVIEWS: &str = "/repos/acme/widgets/pulls/7/reviews?per_page=100&page=1";
-const MEMBERS: &str = "/orgs/acme/teams/deciders/members?per_page=100&page=1";
 const ACTIVITY: &str = "/repos/acme/widgets/activity?ref=refs%2Fheads%2Ffeature&per_page=100";
 const OLD: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c";
 
@@ -99,6 +98,9 @@ fn deciders() -> Vec<Need> {
     vec![Need::Group {
         group: "deciders".into(),
         from: "docs/adr/ADR-1.md moving to Accepted".into(),
+        logins: ["decider", "author", "pusher", "helper[bot]"]
+            .map(String::from)
+            .into(),
     }]
 }
 
@@ -184,6 +186,40 @@ fn an_approval_from_the_pusher_of_the_head_does_not_count() {
 }
 
 #[test]
+fn the_status_says_a_members_approval_is_passed_over_for_pushing_the_head_and_what_clears_it() {
+    let login = "p".repeat(39);
+    let mut forge = recorded();
+    forge.reviews(json!([approved(301, &login)]));
+    let mut needs = deciders();
+    if let Need::Group { logins, .. } = &mut needs[0] {
+        logins.push(login.clone());
+    }
+    let j = forge.judged(&needs);
+    let shown = format!(
+        "`{login}` pushed the head, so it can't approve it: another member can, or another account pushes first"
+    );
+    assert!(j.description.starts_with(&shown), "{}", j.description);
+    assert!(j.description.chars().count() <= DESCRIPTION_MAX);
+}
+
+#[test]
+fn a_pusher_outside_the_group_is_not_named_as_a_member() {
+    let mut forge = recorded();
+    forge.reviews(json!([approved(301, "pusher")]));
+    let j = forge.judged(&[Need::Group {
+        group: "deciders".into(),
+        from: "docs/adr/ADR-1.md moving to Accepted".into(),
+        logins: vec!["decider".into()],
+    }]);
+    assert!(!j.success);
+    assert!(
+        !j.description.contains("pushed the head"),
+        "{}",
+        j.description
+    );
+}
+
+#[test]
 fn an_approval_from_a_bot_does_not_count_though_the_bot_is_a_member() {
     let mut forge = recorded();
     forge.reviews(json!([review(
@@ -243,16 +279,8 @@ fn a_review_whose_account_cannot_be_read_fills_nothing() {
 
 #[test]
 fn every_failed_read_leaves_the_group_unmet() {
-    let cases: [(&str, u16, Value, &str); 5] = [
+    let cases: [(&str, u16, Value, &str); 2] = [
         (REVIEWS, 500, json!({}), "HTTP 500"),
-        (
-            MEMBERS,
-            404,
-            json!({ "message": "Not Found" }),
-            "members cannot be read",
-        ),
-        (MEMBERS, 200, json!([]), "has no members"),
-        (MEMBERS, 403, json!({ "message": "Forbidden" }), "HTTP 403"),
         (ACTIVITY, 200, json!([]), "no push of the head"),
     ];
     for (path, status, body, why) in cases {
@@ -282,17 +310,8 @@ fn reviews_that_page_past_the_limit_leave_the_group_unmet() {
 }
 
 #[test]
-fn a_member_and_an_approval_on_a_second_page_are_counted() {
+fn an_approval_on_a_second_page_is_counted() {
     let mut forge = recorded();
-    let others: Vec<Value> = (0..100)
-        .map(|i| json!({ "id": 5000 + i, "login": "other", "type": "User" }))
-        .collect();
-    forge.set(MEMBERS, 200, Value::Array(others));
-    forge.set(
-        &MEMBERS.replace("&page=1", "&page=2"),
-        200,
-        json!([{ "id": 201, "login": "decider", "type": "User" }]),
-    );
     let comments: Vec<Value> = (0..100)
         .map(|i| review(3000 + i, "commenter", "User", "COMMENTED", &head()))
         .collect();
@@ -377,20 +396,108 @@ fn with_no_need_it_covers_the_status_passes_and_reads_no_approvals() {
     );
 }
 
+fn listed(logins: &[&str]) -> Vec<Need> {
+    vec![Need::Group {
+        group: "maintainers".into(),
+        from: "`diff.decider-required` in `.garita/config.yaml`".into(),
+        logins: logins.iter().map(ToString::to_string).collect(),
+    }]
+}
+
 #[test]
-fn a_group_in_another_organization_is_read_there() {
+fn a_listed_login_meets_the_group_in_any_case() {
+    let mut forge = recorded();
+    forge.reviews(json!([approved(777, "Outsider")]));
+    let j = forge.judged(&listed(&["someone", "outsider"]));
+    assert!(j.success, "{j:#?}");
+    assert_eq!(rules(&j), ["needs-person/group-met"]);
+    assert!(j.findings[0].message.contains("`Outsider`"));
+}
+
+#[test]
+fn only_a_listed_login_meets_the_group_and_nobody_meets_one_that_lists_nobody() {
+    let mut forge = recorded();
+    let need = |logins: &[&str]| {
+        vec![Need::Group {
+            group: "deciders".into(),
+            from: "x".into(),
+            logins: logins.iter().map(ToString::to_string).collect(),
+        }]
+    };
+    forge.reviews(json!([approved(201, "decider")]));
+    assert!(forge.judged(&need(&["decider"])).success);
+    unmet_because(&forge.judged(&need(&[])), "it lists nobody who may approve");
+    unmet_because(
+        &forge.judged(&need(&["someone"])),
+        "`decider` (not a member)",
+    );
+    unmet_because(
+        &forge.judged(&need(&["decider2", "decid"])),
+        "(not a member)",
+    );
+}
+
+#[test]
+fn a_listed_bot_author_or_last_pusher_does_not_meet_the_group() {
+    let pr = recorded().pr();
+    let mut forge = recorded();
+    forge.reviews(json!([approved(pr.author.id, &pr.author.login)]));
+    unmet_because(&forge.judged(&listed(&[&pr.author.login])), "(the author)");
+
+    let mut forge = recorded();
+    forge.reviews(json!([review(
+        9,
+        "helper[bot]",
+        "Bot",
+        "APPROVED",
+        &head()
+    )]));
+    unmet_because(&forge.judged(&listed(&["helper[bot]"])), "(a bot)");
+
+    let forge = recorded();
+    let reader = Reader {
+        forge: &forge,
+        owner: "acme",
+        repo: "widgets",
+    };
+    let pusher = reader.pusher(&pr).unwrap();
+    let mut forge = recorded();
+    forge.reviews(json!([approved(pusher.id, &pusher.login)]));
+    unmet_because(
+        &forge.judged(&listed(&[&pusher.login])),
+        "(the pusher of the head)",
+    );
+}
+
+#[test]
+fn a_listed_login_needs_a_current_approval_of_the_head() {
+    for (state, commit) in [
+        ("APPROVED", OLD.to_string()),
+        ("DISMISSED", head()),
+        ("CHANGES_REQUESTED", head()),
+        ("COMMENTED", head()),
+    ] {
+        let mut forge = recorded();
+        forge.reviews(json!([review(201, "decider", "User", state, &commit)]));
+        unmet_because(
+            &forge.judged(&listed(&["decider"])),
+            "no approval at the head",
+        );
+    }
+}
+
+#[test]
+fn each_group_named_must_be_met() {
     let mut forge = recorded();
     forge.reviews(json!([approved(201, "decider")]));
-    let members = forge.get[MEMBERS].clone();
-    forge.get.insert(
-        "/orgs/example/teams/leads/members?per_page=100&page=1".into(),
-        members,
+    let mut needs = listed(&["decider"]);
+    needs.extend(listed(&["someone"]));
+    let j = forge.judged(&needs);
+    assert!(!j.success, "{j:#?}");
+    assert_eq!(
+        rules(&j),
+        ["needs-person/group-met", "needs-person/group-unmet"]
     );
-    let need = Need::Group {
-        group: "example/leads".into(),
-        from: "x".into(),
-    };
-    assert!(forge.judged(&[need]).success);
 }
 
 #[test]

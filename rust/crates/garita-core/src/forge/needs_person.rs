@@ -1,7 +1,7 @@
 //! RFC-11 §6: whether every need `garita/needs-person` covers is met. A need with no static
 //! path is never met (open question 1); a content-based need, "needs group X", is met by an
-//! approval GitHub reports at the head from a member of X (§1, decision 784). Every read that
-//! fails leaves the need unmet.
+//! approval GitHub reports at the head from a member of X (§1, decision 784): one of the logins
+//! the need lists. Every read that fails leaves the need unmet.
 
 use std::collections::BTreeMap;
 
@@ -26,6 +26,8 @@ pub const RULES: [&str; 10] = [
 /// GitHub's limit on a commit status's description.
 const DESCRIPTION_MAX: usize = 140;
 
+const PUSHER: &str = "the pusher of the head";
+
 /// One need the status covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Need {
@@ -47,6 +49,8 @@ pub enum Need {
     Group {
         group: String,
         from: String,
+        /// Who is in it. Nobody meets a need that lists nobody.
+        logins: Vec<String>,
     },
     /// "needs group X" with fields garita does not understand, such as a count.
     GroupUnsupported {
@@ -87,7 +91,7 @@ impl Need {
                     "the merge base's policy puts the change in class `{class}`, which needs a person, and the target tip's does not, so the forge's rules checked against the tip may not cover it"
                 ),
             ),
-            Need::Group { group, from } => (
+            Need::Group { group, from, .. } => (
                 "needs-person/group-unmet",
                 format!("{from} needs group `{group}`"),
             ),
@@ -146,7 +150,11 @@ pub fn judge(
     let mut groups = Vec::new();
     for need in needs {
         match need {
-            Need::Group { group, from } => groups.push((group.as_str(), from.as_str())),
+            Need::Group {
+                group,
+                from,
+                logins,
+            } => groups.push((group.as_str(), from.as_str(), logins.as_slice())),
             other => {
                 let (rule, message) = other.unmet();
                 findings.push(finding(Severity::Error, rule, message));
@@ -191,7 +199,7 @@ fn excluded(account: &Account, pr: &PullRequest, pusher: &Account) -> Option<&'s
     } else if account.id == pr.author.id {
         Some("the author")
     } else if account.id == pusher.id {
-        Some("the pusher of the head")
+        Some(PUSHER)
     } else {
         None
     }
@@ -221,7 +229,18 @@ fn approving<'a>(reviews: &'a [Review], head: &str) -> Vec<&'a Account> {
     out.into_iter().map(|(_, user)| user).collect()
 }
 
-fn groups_met(reader: &Reader<'_>, pr: &PullRequest, groups: &[(&str, &str)]) -> Vec<Finding> {
+/// Whether `account` is one of `logins`. GitHub's logins are the same in any ASCII case.
+fn lists(logins: &[String], account: &Account) -> bool {
+    logins
+        .iter()
+        .any(|l| l.eq_ignore_ascii_case(&account.login))
+}
+
+fn groups_met(
+    reader: &Reader<'_>,
+    pr: &PullRequest,
+    groups: &[(&str, &str, &[String])],
+) -> Vec<Finding> {
     let unmet = |group: &str, from: &str, why: &str| {
         finding(
             Severity::Error,
@@ -237,35 +256,28 @@ fn groups_met(reader: &Reader<'_>, pr: &PullRequest, groups: &[(&str, &str)]) ->
         Err(Unreadable(why)) => {
             return groups
                 .iter()
-                .map(|(g, from)| unmet(g, from, &why))
+                .map(|(g, from, _)| unmet(g, from, &why))
                 .collect();
         }
     };
     let approvals = approving(&reviews, &pr.head_sha);
-    let mut members: BTreeMap<&str, Result<Vec<u64>, String>> = BTreeMap::new();
     let mut out = Vec::new();
-    for (group, from) in groups {
-        let team = members.entry(group).or_insert_with(|| {
-            let (org, slug) = group.split_once('/').unwrap_or((reader.owner, group));
-            match reader.team_members(org, slug) {
-                Ok(ids) if ids.is_empty() => Err(format!("the team `{group}` has no members")),
-                Ok(ids) => Ok(ids),
-                Err(Unreadable(why)) => Err(format!("its members cannot be read: {why}")),
-            }
-        });
-        let team = match team {
-            Ok(ids) => ids,
-            Err(why) => {
-                out.push(unmet(group, from, why));
-                continue;
-            }
-        };
+    for (group, from, logins) in groups {
+        if logins.is_empty() {
+            out.push(unmet(group, from, "it lists nobody who may approve"));
+            continue;
+        }
         let mut passed_over = Vec::new();
         let mut filled = Vec::new();
+        let mut pushed = None;
         for account in &approvals {
-            match excluded(account, pr, &pusher) {
+            let why = excluded(account, pr, &pusher);
+            if why == Some(PUSHER) && lists(logins, account) {
+                pushed = Some(&account.login);
+            }
+            match why {
                 Some(why) => passed_over.push(format!("`{}` ({why})", account.login)),
-                None if !team.contains(&account.id) => {
+                None if !lists(logins, account) => {
                     passed_over.push(format!("`{}` (not a member)", account.login));
                 }
                 None => filled.push(format!("`{}`", account.login)),
@@ -280,7 +292,15 @@ fn groups_met(reader: &Reader<'_>, pr: &PullRequest, groups: &[(&str, &str)]) ->
                     passed_over.join(", ")
                 )
             };
-            out.push(unmet(group, from, &why));
+            let mut unmet = unmet(group, from, &why);
+            // The status shows only the start of the message, so what clears the need leads it.
+            if let Some(login) = pushed {
+                unmet.message = format!(
+                    "`{login}` pushed the head, so it can't approve it: another member can, or another account pushes first: {}",
+                    unmet.message
+                );
+            }
+            out.push(unmet);
         } else {
             out.push(finding(
                 Severity::Info,

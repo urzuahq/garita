@@ -157,7 +157,6 @@ jobs:
           permission-statuses: write
           permission-pull-requests: read
           permission-contents: read
-          permission-members: read
       - name: judge and post
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}

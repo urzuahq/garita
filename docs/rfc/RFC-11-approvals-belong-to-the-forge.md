@@ -117,15 +117,26 @@ garita reads the reviews GitHub reports for the pull request and applies these r
   `DISMISSED`, means that user's approval does not count. That is stricter than GitHub: a request
   for changes that is later dismissed still cancels the same user's earlier approval at the head,
   until they approve the head again.
-- A need "group X" is met only by approvals from members of X, from GitHub's team membership.
-  One approval from a member of X meets the need unless urzua's finding states a count. Settling
-  counts is an open point (open question 1).
+- A need "group X" is met only by approvals from members of X: the `logins` the need lists,
+  compared with a reviewer's GitHub login in any ASCII case. A need that lists nobody is met by
+  nobody. garita reads no GitHub team for it. One approval from a member of X meets the need unless
+  urzua's finding states a count. Settling counts is an open point (open question 1).
+- A list of logins counts only when it was the target branch's: the commit the need names in
+  `resolved_at` must be the target tip or on its first-parent line, so a pull request cannot list
+  its own approver. A commit that came in on a merged branch does not count, since a list put in
+  and taken out there was never the target's. A rebase merge puts each commit of a pull request on
+  that line, so a repository that gates this way should merge by squash or by merge commit only
+  before it requires the status. For a pull request behind its target, the list is the merge
+  base's. The author picks that base, so someone taken off the list can still meet a need on a
+  branch made from a commit before that, with no time limit, unless the forge requires branches to
+  be up to date. A list with no such commit, or a `logins` that is not a list of names, leaves the
+  need unmet.
+- A login is a name, not an account. When someone on the list gives up their GitHub name and
+  another account takes it, that account counts until the list is changed.
 - Every unreadable state fails closed. A failed, partial or forbidden read leaves the need unmet,
-  so `garita/needs-person` fails. That covers the reviews API failing or paging out, the
-  membership lookup failing or being forbidden, group X being empty, unresolvable or secret, and
-  any input to an exclusion (the author, the pusher of the head, a reviewer's user type) that
-  cannot be read. The poster's token needs read-only `members` on the organization. A token that
-  lacks it is a `doctor/rulesets-unreadable` finding at `error`, naming the membership read (§3).
+  so `garita/needs-person` fails. That covers the reviews API failing or paging out, group X
+  being empty, and any input to an exclusion (the author, the pusher of the head, a reviewer's user
+  type) that cannot be read.
 
 The shape of a need, and of the report of whether it is met, aligns with agent-cli-kit's contracts
 RFC once that is merged; this record names no field.
@@ -138,7 +149,7 @@ Each exclusion has one source:
 | the pusher of the head commit | garita, from the sender of the pull request's `opened` or `synchronize` event that set the head SHA. When that cannot be read, the pusher is unknown and the need is unmet. GitHub's "approval of the most recent push" setting gates only the forge's required review and does not filter the reviews garita reads. `doctor` still checks that setting (`doctor/review-last-push-not-required`, §3) as a second layer |
 | the change's author | garita, from the pull request's author as GitHub reports it |
 | a bot: a review whose user type is `Bot` | garita, from the review's user type. Such an account never fills group X. GitHub reports a machine user as `User`, so keeping machine users out of group X is the group's own membership |
-| an account that is not a member of X | garita, from GitHub's latest review per user, which counts only when it approves the head, and GitHub's team membership of X |
+| an account that is not a member of X | garita, from GitHub's latest review per user, which counts only when it approves the head, and the logins the need lists |
 
 ### 2. `needs_person`
 
@@ -533,6 +544,13 @@ was explained: "Okay, cool. Let's do it. It's good to dog food." The answer is r
   only `failure` until the repository sets `vars.GARITA_NEEDS_PERSON_OQ5_CONFIRMED` to `true`, a
   setting the maintainer makes.
 
+**A group is met from the logins a need lists (decision 5533, 2026-12-25).** Asked whether garita
+may accept an approval from the people urzua lists by name, the maintainer said yes, on these terms:
+one approval from the list is enough; the list is read from the target branch; a list that is
+missing or cannot be read keeps the status failing; and bots, the change's author and the last
+pusher never count. It answers how a need's `logins` map to the forge's accounts, which open
+question 1 left open.
+
 ## Open questions
 
 1. **Needs with no static path.** Decision 784 settles that a content-based need passes on GitHub's
@@ -548,9 +566,6 @@ was explained: "Okay, cool. Let's do it. It's good to dog food." The answer is r
    - How many members of group X must approve a content-based need. Until settled, one approval from
      a member of X meets it, and a need whose finding carries a field garita does not understand,
      such as a count, stays unmet.
-   - How the `logins` of urzua's finding map to the forge's accounts. Until settled, garita reads
-     group X as a GitHub team, and a need with a non-empty `logins` fails closed: it stays unmet as
-     `needs-person/group-unmet`, naming `logins`, whoever approves.
 2. **Per-path required reviewers.** Whether the forge's per-path `required_reviewers` rules are
    available on the plans of all five of the organization's repositories, and how their
    `file_patterns` match paths. Until both are settled, any class with `approvals` of 2 or more is
@@ -577,7 +592,8 @@ was explained: "Okay, cool. Let's do it. It's good to dog food." The answer is r
    - **The App.** A GitHub App used for nothing else, which the maintainer creates. It is
      installed on the repository with `statuses: write`, `pull_requests: read`, `contents: read`
      and organization `members: read`, and nothing on `administration`, write on `members` or the
-     custom properties, so `doctor/rules-editable-by-app` passes it. The ruleset requiring
+     custom properties (the membership read has had no use since decision 5533, and the poster no
+     longer asks for it), so `doctor/rules-editable-by-app` passes it. The ruleset requiring
      `garita/needs-person` pins it to this App's id (`integration_id`). One App and one poster per
      target branch. Until `doctor` knows this App's id, it checks only that the pin names an App
      other than GitHub Actions, so a status pinned to any other App passes that check.
@@ -646,17 +662,16 @@ was explained: "Okay, cool. Let's do it. It's good to dog food." The answer is r
      group fails the status. When the target tip's policy declares a native check, the only kind
      whose findings carry a group (urzua emits "needs group X", §1), leaving the report out fails
      the status too, since its needs went unjudged. A need with a field garita does not understand,
-     such as a count, or with a non-empty `logins`, stays unmet while open question 1 is open.
+     such as a count, stays unmet while open question 1 is open.
      Otherwise the status covers only the needs with no static path.
-   - **Not met yet: content-based needs from urzua (open, not decided).** Two gaps keep every
-     content-based need unmet in production, and the status fails closed meanwhile. urzua 0.4.20
-     emits `diff.decider-required` with no `needs.group` unless it is given `--actors`, and garita
-     refuses a decider finding with no group, so a record moving to its success status fails the
-     status until a bypass by an actor in `risk.people` clears it. And urzua's deciders are a list
-     of logins in its config, while garita reads a group as a GitHub team, and a need with a
-     non-empty `logins` stays unmet (open question 1). Meeting such a need
-     needs either urzua emitting `needs.group` as a team slug, or garita meeting a group from a
-     list of logins; which is not decided.
+   - **Not met yet: content-based needs from urzua (decided, waits on urzua).** urzua's deciders
+     are a list of logins in its config, and garita meets a group from such a list (§1, decision
+     5533). Up to 0.5.2 urzua emits `diff.decider-required` with no `needs`, and garita refuses a
+     decider finding with no group, so a gated path, or a record moving to its success status, fails
+     the status whoever approves (BUG-18). A later urzua names the group and its logins on that
+     finding. The poster then needs that version, and must run it with the config at the head's own
+     path: urzua names no group for a config outside the repository it checks, and takes the
+     decider table from the merge base whatever the head's config says.
    - **What `doctor` still cannot verify:** a key kept outside Actions, that the posting job runs no
      code from the head, and that no other place holds the key. It keeps reporting those as
      `doctor/status-unpinned` at `warning`.
