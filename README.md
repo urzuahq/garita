@@ -81,14 +81,14 @@ and macOS on Apple Silicon.
   and does not overwrite a hook it did not write unless you pass `--replace`. `garita doctor` says whether the gate will run on
   this machine.
 - The `risk` section of the config is the policy: the repository's own risk classes and the paths
-  each covers. `.garita/` and the GitHub workflows are always in the highest class. `garita run`
-  compares two policies: the one at the merge base, the last commit the change's branch shares with
-  the target branch, and the one on the target branch now. So a change can't loosen the policy it is
-  judged by, and an old branch can't escape a newer one. It reports the stricter class, how many
-  approvals it needs, and whether the checks it requires passed. Upper and lower case, or another
-  Unicode spelling of a path, can't lower its class. In CI, pass the pull request's target branch as
-  `--base`; without it garita guesses. `garita risk [--base <ref>]` prints the class alone: it runs
-  no check and writes nothing.
+  each covers. `.garita/` is always in the highest class, and so are the GitHub workflows unless
+  `risk.release_builtin` lets them go. `garita run` compares two policies: the one at the merge
+  base, the last commit the change's branch shares with the target branch, and the one on the target
+  branch now. So a change can't loosen the policy it is judged by, and an old branch can't escape a
+  newer one. It reports the stricter class, how many approvals it needs, and whether the checks it
+  requires passed. Upper and lower case, or another Unicode spelling of a path, can't lower its
+  class. In CI, pass the pull request's target branch as `--base`; without it garita guesses.
+  `garita risk [--base <ref>]` prints the class alone: it runs no check and writes nothing.
   A submodule is one path, its folder. Cover it with a pattern that matches the folder:
   `vendor/x`, `vendor/x/**` or `vendor/*`, but not `vendor/x/*`, `vendor/x/src/**` or `**/*.rs`.
   List `.gitmodules` too, since a change of the submodule's URL touches only that file.
