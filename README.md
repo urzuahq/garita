@@ -5,24 +5,24 @@
 
 garita decides how much review each change needs, from the paths it touches. Every change runs its
 checks, and garita says whether a person must approve it too. Holding it until they do is GitHub's
-part. garita's own policy and your CI config always fall in the highest class you declare. Next,
-being tested: a risk score that lets routine agent changes through, with its misses published.
+part. Next, being tested: a risk score that lets routine agent changes through, with its misses
+published.
 
 When agents write most of the code, asking a person to review every change is the bottleneck.
 garita sizes review by risk instead. A **risk class** is a level you declare in
 `.garita/config.yaml`, with the number of approvals a change in it needs, and you map paths to
-classes. You list the classes from lowest to highest; only that order ranks them. A **routine**
-path, such as docs, is in a class with no approvals: a change there needs only its checks. A
-**protected path**, such as a workflow that gates merges or the release config, is in a class that
-needs an approval: garita reports that a person is needed. A change takes the highest class of any
-path it touches.
+classes. You list the classes from lowest to highest; their names mean nothing to garita. A
+**routine** path, such as docs, is in a class with no approvals: a change there needs only its
+checks. A **protected path**, such as a workflow that gates merges or the release config, is in a
+class that needs an approval: garita's report says `needs_person: true`. A change takes the highest
+class of any path it touches.
 
-GitHub holds the pull request, through CODEOWNERS, branch protection or the
-[`garita/needs-person` check](docs/reference/needs-person-setup.md). If GitHub requires none of
-them, the change can be merged without the approval. garita runs the checks that cover the paths a
-change touches, from linters and tests to [urzua](https://github.com/urzuahq/urzua), which checks a
-repository's records, at the narrowest scope that covers the risk. Agents, git hooks and CI all get the same machine-first verdict: a
-`status`, typed `findings` and a `next_action`.
+GitHub holds the pull request, through CODEOWNERS, branch protection or the [`garita/needs-person`
+check](docs/reference/needs-person-setup.md). If GitHub requires none of them, the change can be
+merged without the approval. garita runs the checks that cover the paths a change touches, from
+linters and tests to [urzua](https://github.com/urzuahq/urzua), which checks a repository's records,
+at the narrowest scope that covers the risk. Agents, git hooks and CI all get the same machine-first
+verdict: a `status`, typed `findings` and a `next_action`.
 [decision-agent-kit](https://github.com/urzuahq/decision-agent-kit) provides the decision-model
 checks garita can run, such as whether an agent's turn is really done.
 
@@ -36,9 +36,9 @@ and macOS on Apple Silicon.
 - `garita run` works: it reads `.garita/config.yaml`, resolves the scope from git, runs the checks
   with no shell, reports any that took longer than the time you allow, saves a record of the run
   under `.garita/receipts` and prints one JSON verdict. It exits 0 when nothing blocks, 1 when
-  something does, and 2 when it could not run. A failed check or a finding at `error` blocks; a
-  warning does not. Nor does a missing approval: garita does not look for one itself, so it
-  reports `needs_person: true` and still exits 0.
+  something does, and 2 when it could not run. A failed check or a finding at `error` blocks. A
+  warning does not, and neither does a missing approval: garita does not look for one itself, so
+  it reports `needs_person: true` and still exits 0.
 - Built-in adapters read oxlint, oxfmt, tsc, cargo and Vitest output, and any other command
   through its exit code. A task run through turbo is read from turbo's own run summary.
 - The `cargo` parser reads `cargo clippy`, `check`, `build` and `test` with
@@ -80,25 +80,27 @@ and macOS on Apple Silicon.
 - `garita hooks install` writes the `pre-commit` and `pre-push` hooks into the directory git uses,
   and does not overwrite a hook it did not write unless you pass `--replace`. `garita doctor` says whether the gate will run on
   this machine.
-- A `risk` section in the config names the repository's own risk classes and the paths each covers.
-  `garita run` reads them in two places: at the merge base, the last commit the change's branch
-  shares with the target branch, and at the target branch as it is now. So a change can't loosen
-  the rules it is judged by, and an old branch can't escape newer ones. It reports the stricter
-  class, how many approvals it needs, and whether the checks it requires passed. Upper and lower case, or
-  another Unicode spelling of a path, can't lower its class. In CI, pass the pull request's target
-  branch as `--base`; without it garita guesses. `garita risk [--base <ref>]` prints the class
-  alone: it runs no check and writes nothing.
+- The `risk` section of the config is the policy: the repository's own risk classes and the paths
+  each covers. `.garita/` and the GitHub workflows are always in the highest class. `garita run`
+  compares two policies: the one at the merge base, the last commit the change's branch shares with
+  the target branch, and the one on the target branch now. So a change can't loosen the policy it is
+  judged by, and an old branch can't escape a newer one. It reports the stricter class, how many
+  approvals it needs, and whether the checks it requires passed. Upper and lower case, or another
+  Unicode spelling of a path, can't lower its class. In CI, pass the pull request's target branch as
+  `--base`; without it garita guesses. `garita risk [--base <ref>]` prints the class alone: it runs
+  no check and writes nothing.
   A submodule is one path, its folder. Cover it with a pattern that matches the folder:
   `vendor/x`, `vendor/x/**` or `vendor/*`, but not `vendor/x/*`, `vendor/x/src/**` or `**/*.rs`.
   List `.gitmodules` too, since a change of the submodule's URL touches only that file.
-- `garita run --base <ref> --actors <file>` passes `--actors=<absolute path>` to each native
-  check that takes it, such as urzua's, so the check can see the pull request's author and
-  approvers from a file the CI host wrote, and can fail when an approval is missing. garita never
-  reads the file. It only checks that it is a regular file outside the work tree, not reached
-  through a symlink inside it, since the change could have committed one there. Without `--base`
-  the flag is ignored; when no check used the file, the run reports an `actors-unused` info
-  finding. A change can add checks that rewrite the file, so in CI write it where the run's checks
-  cannot, or let urzua judge who approved in a job the change cannot influence.
+- `garita run --base <ref> --actors <file>` passes `--actors=<absolute path>` to each native check
+  that takes it, such as urzua's, so the check can see the pull request's author and approvers from
+  a file the CI host wrote. Such a check may fail over a missing approval, and then the run exits 1;
+  garita itself never reads the file. It only checks that it is a regular file outside the work
+  tree, not reached through a symlink inside it, since the change could have committed one there.
+  Without `--base` the flag is ignored; when no check used the file, the run reports an
+  `actors-unused` info finding. A change can add checks that rewrite the file, so in CI write it
+  where the run's checks cannot, or let urzua judge who approved in a job the change cannot
+  influence.
 - `garita policy` answers, per path, whether an agent may write there in session (`allow`) or not
   (`refuse`), from the policy at the fetched target ref (`--base origin/main`, or its full commit id);
   nothing in the working tree or on HEAD changes its answer. With `--offline` it reads the ref
