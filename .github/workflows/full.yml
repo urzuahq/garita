@@ -57,11 +57,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: urzuahq/platform/ci/actions/ci-gate@1fd7ead8283645a52c410cc7f71c5c889ec21521 # v0.11.8
         with:
-          persist-credentials: false
-          sparse-checkout: .github/scripts
-      - name: fail unless every job succeeded
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: .github/scripts/ci-gate.sh
+          needs: ${{ toJSON(needs) }}
