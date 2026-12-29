@@ -1,0 +1,2984 @@
+{
+ "cards": [
+  {
+   "card_size": "1 min, terminal",
+   "cited_decisions": [],
+   "features": null,
+   "files": [],
+   "id": 133,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": null,
+   "repo": null,
+   "since": "2026-11-28T23:31:42+00:00",
+   "size": null,
+   "title": "Apply urzua's acceptance patch from a terminal"
+  },
+  {
+   "card_size": "1 min, terminal",
+   "cited_decisions": [],
+   "features": null,
+   "files": [],
+   "id": 134,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": null,
+   "repo": null,
+   "since": "2026-11-28T23:31:43+00:00",
+   "size": null,
+   "title": "Apply urzua's CI concurrency patch from a terminal"
+  },
+  {
+   "card_size": "3 min, terminal",
+   "cited_decisions": [],
+   "features": null,
+   "files": [],
+   "id": 367,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 3.0,
+   "minutes_assumed": false,
+   "patch_sha256": null,
+   "repo": null,
+   "since": "2026-11-29T21:08:58+00:00",
+   "size": null,
+   "title": "Apply urzua's CI lint-fixes patch and open the PR (patch 1 of 3)"
+  },
+  {
+   "card_size": "5 min, terminal",
+   "cited_decisions": [],
+   "features": null,
+   "files": [],
+   "id": 441,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 5.0,
+   "minutes_assumed": false,
+   "patch_sha256": null,
+   "repo": null,
+   "since": "2026-11-29T23:22:01+00:00",
+   "size": null,
+   "title": "Apply urzua's shared-CI patch and open the PR (patch 2 of 3)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [
+    936
+   ],
+   "features": null,
+   "files": [],
+   "id": 951,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": null,
+   "repo": null,
+   "since": "2026-12-02T10:22:05+00:00",
+   "size": null,
+   "title": "Apply patch 5 and open the records-move PR (decision 936: edit)"
+  },
+  {
+   "card_size": "1 tap",
+   "cited_decisions": [],
+   "features": null,
+   "files": [],
+   "id": 1037,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 0.5,
+   "minutes_assumed": false,
+   "patch_sha256": null,
+   "repo": null,
+   "since": "2026-12-02T13:06:59+00:00",
+   "size": null,
+   "title": "Merge urzuahq.github.io#29: Docs: urzua v0.4.19 reference and How the guardrails work; page Apply on (MILE-1, MILE-14 partial)"
+  },
+  {
+   "card_size": "2 min",
+   "cited_decisions": [
+    1064
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_protected",
+     "raises_approvals"
+    ],
+    "batch_twin": 0.075,
+    "categories": [
+     "codeowners",
+     "garita_config",
+     "urzua_config"
+    ],
+    "cites": [
+     1064
+    ],
+    "cites_answered": [
+     1064
+    ],
+    "covering_decisions": [
+     1064
+    ],
+    "files": [
+     ".github/CODEOWNERS",
+     ".garita/config.yaml",
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk.classes",
+     ".urzua/config.yaml:authority.paths"
+    ],
+    "lines_added": 16,
+    "lines_removed": 22,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "lowers_approvals",
+     "removes_protected"
+    ]
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS",
+    ".urzua/config.yaml"
+   ],
+   "id": 1077,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 2.0,
+   "minutes_assumed": false,
+   "patch_sha256": "cd3e8b374ad8a1303dedde37a287e5c5f054f31c48b2a2a5d6da3e5c7711212c",
+   "repo": "urzuahq.github.io",
+   "since": "2026-12-02T22:12:32+00:00",
+   "size": {
+    "added": 16,
+    "removed": 22
+   },
+   "title": "Apply on urzuahq.github.io: guarded merges without you, protected stays yours (decision 1064)"
+  },
+  {
+   "card_size": "1 tap",
+   "cited_decisions": [
+    1064
+   ],
+   "features": null,
+   "files": [],
+   "id": 1083,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 0.5,
+   "minutes_assumed": false,
+   "patch_sha256": null,
+   "repo": null,
+   "since": "2026-12-02T22:15:34+00:00",
+   "size": null,
+   "title": "Merge decision-agent-kit#82: chore: turn on the page Apply button"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": null,
+   "files": [],
+   "id": 1093,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": null,
+   "repo": null,
+   "since": "2026-12-02T22:40:24+00:00",
+   "size": null,
+   "title": "Merge platform#29 on GitHub: turns on the page's Apply button"
+  },
+  {
+   "card_size": "2 min",
+   "cited_decisions": [
+    1064
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_protected",
+     "raises_approvals"
+    ],
+    "batch_twin": 0.096,
+    "categories": [
+     "codeowners",
+     "garita_config",
+     "urzua_config"
+    ],
+    "cites": [
+     1064
+    ],
+    "cites_answered": [
+     1064
+    ],
+    "covering_decisions": [
+     1064
+    ],
+    "files": [
+     ".garita/config.yaml",
+     ".github/CODEOWNERS",
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk.class",
+     ".garita/config.yaml:risk.paths",
+     ".garita/config.yaml:schema_version.risk.classes",
+     ".urzua/config.yaml:authority.paths"
+    ],
+    "lines_added": 32,
+    "lines_removed": 48,
+    "near_dup": 0.033,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "lowers_approvals",
+     "removes_protected"
+    ]
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS",
+    ".urzua/config.yaml"
+   ],
+   "id": 1111,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 2.0,
+   "minutes_assumed": false,
+   "patch_sha256": "78b54e380bb829a3452dd58cb5eb9c8165580744846531d54de9a5ec96023de6",
+   "repo": "decision-agent-kit",
+   "since": "2026-12-07T03:12:37+00:00",
+   "size": {
+    "added": 32,
+    "removed": 48
+   },
+   "title": "Apply decision-agent-kit: guarded auto-merges, protected stays yours (decision 1064)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [
+    1064
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_gate",
+     "adds_protected",
+     "raises_approvals",
+     "tightens_check"
+    ],
+    "batch_twin": 0.075,
+    "categories": [
+     "ci_workflow",
+     "codeowners",
+     "garita_config",
+     "urzua_config"
+    ],
+    "cites": [
+     1064
+    ],
+    "cites_answered": [
+     1064
+    ],
+    "covering_decisions": [
+     1064
+    ],
+    "files": [
+     ".garita/config.yaml",
+     ".github/CODEOWNERS",
+     ".github/workflows/ci.yml",
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk",
+     ".garita/config.yaml:risk.classes",
+     ".github/workflows/ci.yml:jobs.with.actors",
+     ".urzua/config.yaml:embodiment.rules.diff.decider-required",
+     ".urzua/config.yaml:rules.authority.deciders",
+     ".urzua/config.yaml:rules.authority.evidence",
+     ".urzua/config.yaml:rules.authority.gates"
+    ],
+    "lines_added": 36,
+    "lines_removed": 16,
+    "near_dup": 0.075,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "lowers_approvals",
+     "removes_protected"
+    ]
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS",
+    ".github/workflows/ci.yml",
+    ".urzua/config.yaml"
+   ],
+   "id": 1118,
+   "label": "rework",
+   "label_why": "its protected list missed ci/actions/homebrew-bump, which pushes with a write credential; todo 1253 added it the same day (platform #33)",
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "dfcc1d0aeac4907bb2f767c2a89f34f9f380b2bab02ed07e25c1bf5305ee0f23",
+   "repo": "platform",
+   "since": "2026-12-07T13:28:52+00:00",
+   "size": {
+    "added": 36,
+    "removed": 16
+   },
+   "title": "Apply platform: guarded auto-merges, protected stays yours (decision 1064)"
+  },
+  {
+   "card_size": "3 min",
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [
+     "adds_protected"
+    ],
+    "batch_twin": 0.0,
+    "categories": [
+     "codeowners",
+     "garita_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".github/CODEOWNERS",
+     ".garita/config.yaml"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk"
+    ],
+    "lines_added": 4,
+    "lines_removed": 0,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS"
+   ],
+   "id": 1161,
+   "label": "rework",
+   "label_why": "landed twice: site #39, then #40, an empty commit from the same todo and patch hash",
+   "minutes": 3.0,
+   "minutes_assumed": false,
+   "patch_sha256": "b188192a5c53c0445e846acf3192984a5c4e09e9e372c6a7fcac14b0327952dc",
+   "repo": "urzuahq.github.io",
+   "since": "2026-12-07T13:47:36+00:00",
+   "size": {
+    "added": 4,
+    "removed": 0
+   },
+   "title": "Apply on urzuahq.github.io: protect the docs search scripts (with site#35)"
+  },
+  {
+   "card_size": "1 min",
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [
+     "tightens_check"
+    ],
+    "batch_twin": 0.077,
+    "categories": [
+     "urzua_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".urzua/config.yaml:embodiment.rules.diff.decider-required"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "near_dup": 0.033,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".urzua/config.yaml"
+   ],
+   "id": 1188,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": "3ccf9d3c114b7a517e3e4f32551e487d07219385adfba8ffe59eae4024cdc98d",
+   "repo": "urzuahq.github.io",
+   "since": "2026-12-07T13:58:37+00:00",
+   "size": {
+    "added": 1,
+    "removed": 1
+   },
+   "title": "Apply with ADR-3: diff.decider-required {level: error, require_evidence: true}"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": null,
+   "files": [],
+   "id": 1330,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": null,
+   "repo": null,
+   "since": "2026-12-07T18:38:58+00:00",
+   "size": null,
+   "title": "Merge release PR #711 (urzua 0.4.20): nested record dirs, field_formats, check --stdin-path --at, faster stdin-path, serde_json advisory fix. All checks green. Caveat: BUG-259 is not fixed yet, so the 0.4.20 x86_64 Linux binary will again need glibc 2.39 (the bullseye build fix waits on the Apply chain after 1138). Merging #726 first refreshes this PR to a new head."
+  },
+  {
+   "card_size": "1 min",
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.333,
+    "categories": [
+     "orch_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".orch/config.yml"
+    ],
+    "keys": [
+     ".orch/config.yml:page.accept.date",
+     ".orch/config.yml:page.accept.from"
+    ],
+    "lines_added": 2,
+    "lines_removed": 0,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".orch/config.yml"
+   ],
+   "id": 1345,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": "b5a60a20468e7f0dd20af5ff50e75fa9fe6c615dd8ac0ac04dfc165a20d1421c",
+   "repo": "agent-cli-kit",
+   "since": "2026-12-07T18:59:45+00:00",
+   "size": {
+    "added": 2,
+    "removed": 0
+   },
+   "title": "Apply: let Accept take RFCs from Draft or Discussion (agent-cli-kit .orch/config.yml)"
+  },
+  {
+   "card_size": "1 min, then a Merge",
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.167,
+    "categories": [
+     "orch_config",
+     "urzua_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".orch/config.yml",
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".orch/config.yml:page.accept.date",
+     ".urzua/config.yaml:record_types.known_fields"
+    ],
+    "lines_added": 8,
+    "lines_removed": 2,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".orch/config.yml",
+    ".urzua/config.yaml"
+   ],
+   "id": 1347,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": "bab79ce1efb64cf1c86d4c9fa47429fbad55c7c3fd3022f7faa6f9c279a5a214",
+   "repo": "decision-agent-kit",
+   "since": "2026-12-07T19:00:08+00:00",
+   "size": {
+    "added": 8,
+    "removed": 2
+   },
+   "title": "Apply decision-agent-kit: the Accept button writes Accepted-on"
+  },
+  {
+   "card_size": "1 min, then approve and Merge",
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [
+     "adds_gate"
+    ],
+    "batch_twin": 0.056,
+    "categories": [
+     "ci_script",
+     "ci_workflow"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".github/release-paths",
+     ".github/workflows/ci.yml"
+    ],
+    "keys": [
+     ".github/workflows/ci.yml:jobs.changeset",
+     ".github/workflows/ci.yml:jobs.changeset.if",
+     ".github/workflows/ci.yml:jobs.changeset.permissions",
+     ".github/workflows/ci.yml:jobs.changeset.runs-on",
+     ".github/workflows/ci.yml:jobs.changeset.steps",
+     ".github/workflows/ci.yml:jobs.changeset.timeout-minutes",
+     ".github/workflows/ci.yml:jobs.ci.needs",
+     ".github/workflows/ci.yml:jobs.with.allow-skipped"
+    ],
+    "lines_added": 25,
+    "lines_removed": 1,
+    "near_dup": 0.029,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".github/release-paths",
+    ".github/workflows/ci.yml"
+   ],
+   "id": 1396,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": "fd5465667e3ce69d2bc6f35c54d7952000607fc698a56bb5e0cb18e58176981e",
+   "repo": "decision-agent-kit",
+   "since": "2026-12-07T20:05:52+00:00",
+   "size": {
+    "added": 25,
+    "removed": 1
+   },
+   "title": "Apply decision-agent-kit: the changeset gate (ADR-14)"
+  },
+  {
+   "card_size": "1 min",
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.0,
+    "categories": [
+     "record_template"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".urzua/templates/bug.md",
+     ".urzua/templates/milestone.md"
+    ],
+    "keys": [],
+    "lines_added": 2,
+    "lines_removed": 0,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".urzua/templates/bug.md",
+    ".urzua/templates/milestone.md"
+   ],
+   "id": 1431,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": "7570dcb4a7d95abd51da3a2ce2aa8b48f6b361eba8f4f2b90a916975a08be42e",
+   "repo": "urzua",
+   "since": "2026-12-07T22:14:57+00:00",
+   "size": {
+    "added": 2,
+    "removed": 0
+   },
+   "title": "Apply the BUG-260 template lines to urzua#738 (milestone and bug scaffolds gain Implements)"
+  },
+  {
+   "card_size": "1 min",
+   "cited_decisions": [
+    296
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_gate"
+    ],
+    "batch_twin": 0.0,
+    "categories": [
+     "urzua_config"
+    ],
+    "cites": [
+     296
+    ],
+    "cites_answered": [
+     296
+    ],
+    "covering_decisions": [],
+    "files": [
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".urzua/config.yaml:rules.evidence.accepted-uncited",
+     ".urzua/config.yaml:rules.evidence.accepted-uncited.level",
+     ".urzua/config.yaml:rules.evidence.accepted-uncited.tiers",
+     ".urzua/config.yaml:rules.evidence.accepted-uncited.types"
+    ],
+    "lines_added": 7,
+    "lines_removed": 0,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".urzua/config.yaml"
+   ],
+   "id": 1504,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": "8aec5e3325f699b3674e96506805097f4b71a7edd9856cf38511cec2b7bba0f4",
+   "repo": "urzua",
+   "since": "2026-12-08T05:45:55+00:00",
+   "size": {
+    "added": 7,
+    "removed": 0
+   },
+   "title": "Apply MILE-378's config line: declare evidence.accepted-uncited at info"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.25,
+    "categories": [
+     "orch_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".orch/config.yml"
+    ],
+    "keys": [
+     ".orch/config.yml:page.from"
+    ],
+    "lines_added": 2,
+    "lines_removed": 0,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".orch/config.yml"
+   ],
+   "id": 1541,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "d4f41b35fc2efbba5445014ac900afdd6a68a33c2a0f0976fa1bdce20eb386f1",
+   "repo": "urzua",
+   "since": "2026-12-08T07:33:55+00:00",
+   "size": {
+    "added": 2,
+    "removed": 0
+   },
+   "title": "Apply: orch Accept cards work for urzua RFCs (page.accept.from)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": null,
+   "files": [],
+   "id": 1548,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": null,
+   "repo": null,
+   "since": "2026-12-08T12:13:20+00:00",
+   "size": null,
+   "title": "Approve and merge urzua#749 on GitHub (orch accept.from, your Apply 1541)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.0,
+    "categories": [
+     "urzua_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".urzua/config.yaml:record_types.known_fields"
+    ],
+    "lines_added": 2,
+    "lines_removed": 0,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".urzua/config.yaml"
+   ],
+   "id": 1562,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "7f8e326817f6a85c6ecbd48879ee9b2590a462251c3f20c871ffa88a18c6445f",
+   "repo": "urzua",
+   "since": "2026-12-08T12:20:59+00:00",
+   "size": {
+    "added": 2,
+    "removed": 0
+   },
+   "title": "Apply: declare Deciders on urzua RFCs so the Accept cards work"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.0,
+    "categories": [
+     "generated_agent"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".claude/commands/adr.md",
+     ".claude/commands/amend.md",
+     ".claude/commands/bug.md",
+     ".claude/commands/condition.md",
+     ".claude/commands/done.md",
+     ".claude/commands/milestone.md",
+     ".claude/commands/repin.md",
+     ".claude/commands/reverify.md",
+     ".claude/commands/rfc.md",
+     ".claude/commands/spec.md",
+     ".claude/commands/waiver.md",
+     ".urzua/harness.lock",
+     "AGENTS.md",
+     "plugins/claude-code/commands/amend.md",
+     "plugins/claude-code/commands/done.md",
+     "plugins/claude-code/commands/repin.md",
+     "plugins/claude-code/commands/reverify.md"
+    ],
+    "keys": [
+     ".urzua/harness.lock:files"
+    ],
+    "lines_added": 93,
+    "lines_removed": 42,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": true,
+    "weakens": []
+   },
+   "files": [
+    ".claude/commands/adr.md",
+    ".claude/commands/amend.md",
+    ".claude/commands/bug.md",
+    ".claude/commands/condition.md",
+    ".claude/commands/done.md",
+    ".claude/commands/milestone.md",
+    ".claude/commands/repin.md",
+    ".claude/commands/reverify.md",
+    ".claude/commands/rfc.md",
+    ".claude/commands/spec.md",
+    ".claude/commands/waiver.md",
+    ".urzua/harness.lock",
+    "AGENTS.md",
+    "plugins/claude-code/commands/amend.md",
+    "plugins/claude-code/commands/done.md",
+    "plugins/claude-code/commands/repin.md",
+    "plugins/claude-code/commands/reverify.md"
+   ],
+   "id": 1565,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "a1178f7b8f0b6d0dc64675511906ad66e694fb5fce1d4153daf40e515c83fa39",
+   "repo": "urzua",
+   "since": "2026-12-08T12:42:49+00:00",
+   "size": {
+    "added": 93,
+    "removed": 42
+   },
+   "title": "Apply to urzua#751: commands and AGENTS.md read harness record's one JSON report (MILE-366 item 5)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": null,
+   "files": [],
+   "id": 1568,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": null,
+   "repo": null,
+   "since": "2026-12-08T12:48:32+00:00",
+   "size": null,
+   "title": "Approve and merge urzua#752 on GitHub (Deciders on RFCs, your Apply 1562)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.011,
+    "categories": [
+     "code",
+     "generated_agent",
+     "git_hooks"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".claude/settings.json",
+     ".git-hooks/pre-commit",
+     ".git-hooks/pre-push",
+     ".urzua/harness.lock",
+     "AGENTS.md",
+     "plugins/claude-code/hooks/hooks.json",
+     "rust/crates/urzua-cli/tests/check_integration.rs"
+    ],
+    "keys": [
+     ".claude/settings.json:hooks.command",
+     ".urzua/harness.lock:hash",
+     "plugins/claude-code/hooks/hooks.json:hooks.command"
+    ],
+    "lines_added": 173,
+    "lines_removed": 78,
+    "near_dup": 0.011,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".claude/settings.json",
+    ".git-hooks/pre-commit",
+    ".git-hooks/pre-push",
+    ".urzua/harness.lock",
+    "AGENTS.md",
+    "plugins/claude-code/hooks/hooks.json",
+    "rust/crates/urzua-cli/tests/check_integration.rs"
+   ],
+   "id": 1609,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "fd87fb47481397b0c0f3d69e6f133429c8c3b8ea186ff05f6e37ae9f7fcb9c92",
+   "repo": "urzua",
+   "since": "2026-12-08T13:50:06+00:00",
+   "size": {
+    "added": 173,
+    "removed": 78
+   },
+   "title": "Apply the MILE-368 hook files to #754"
+  },
+  {
+   "card_size": "1 min",
+   "cited_decisions": [
+    1582
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_gate"
+    ],
+    "batch_twin": 1.0,
+    "categories": [
+     "orch_config"
+    ],
+    "cites": [
+     1582
+    ],
+    "cites_answered": [
+     1582
+    ],
+    "covering_decisions": [],
+    "files": [
+     ".orch/config.yml"
+    ],
+    "keys": [
+     ".orch/config.yml:page.gates",
+     ".orch/config.yml:page.gates.coderabbit"
+    ],
+    "lines_added": 4,
+    "lines_removed": 0,
+    "near_dup": 0.031,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".orch/config.yml"
+   ],
+   "id": 1624,
+   "label": "rework",
+   "label_why": "redone by 1692 on the same branch after decision 1582 split the CodeRabbit gate by class",
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": "5d9412df641014a9b93576f1075ff9ff5900bf85eddc9657627dc0e736b7429a",
+   "repo": "agent-cli-kit",
+   "since": "2026-12-08T13:54:37+00:00",
+   "size": {
+    "added": 4,
+    "removed": 0
+   },
+   "title": "Apply: CodeRabbit gate in agent-cli-kit .orch/config.yml"
+  },
+  {
+   "card_size": "1 min, then approve and Merge",
+   "cited_decisions": [
+    1582
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_gate"
+    ],
+    "batch_twin": 0.333,
+    "categories": [
+     "orch_config"
+    ],
+    "cites": [
+     1582
+    ],
+    "cites_answered": [
+     1582
+    ],
+    "covering_decisions": [],
+    "files": [
+     ".orch/config.yml"
+    ],
+    "keys": [
+     ".orch/config.yml:page.gates",
+     ".orch/config.yml:page.gates.coderabbit"
+    ],
+    "lines_added": 4,
+    "lines_removed": 0,
+    "near_dup": 0.031,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".orch/config.yml"
+   ],
+   "id": 1628,
+   "label": "rework",
+   "label_why": "redone by 1689 on the same branch after decision 1582",
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": "ed275e4fa4671ad7caa0d4a31aa4c5d0925e95e2f1f6d20f17be6af45aac4b68",
+   "repo": "decision-agent-kit",
+   "since": "2026-12-08T13:54:45+00:00",
+   "size": {
+    "added": 4,
+    "removed": 0
+   },
+   "title": "Apply decision-agent-kit: the CodeRabbit gate (kit decision 0006)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [
+     "adds_gate"
+    ],
+    "batch_twin": 1.0,
+    "categories": [
+     "orch_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".orch/config.yml"
+    ],
+    "keys": [
+     ".orch/config.yml:page.gates",
+     ".orch/config.yml:page.gates.coderabbit"
+    ],
+    "lines_added": 4,
+    "lines_removed": 0,
+    "near_dup": 0.031,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".orch/config.yml"
+   ],
+   "id": 1642,
+   "label": "rework",
+   "label_why": "redone by 1690 on the same branch after decision 1582",
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "8f256033ab1b41a76835d8ac2e2ae6c325147142e3f6d2fba114de182083a3de",
+   "repo": "urzua",
+   "since": "2026-12-08T13:58:35+00:00",
+   "size": {
+    "added": 4,
+    "removed": 0
+   },
+   "title": "Apply: CodeRabbit gate on auto for urzua (.orch/config.yml)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [
+     "adds_gate"
+    ],
+    "batch_twin": 0.052,
+    "categories": [
+     "ci_script",
+     "ci_workflow"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".github/scripts/base-authority-gate.sh",
+     ".github/scripts/base-authority-gate.test.sh",
+     ".github/workflows/ci.yml"
+    ],
+    "keys": [
+     ".github/scripts/base-authority-gate.test.sh:rules_executed",
+     ".github/workflows/ci.yml:jobs.authority-base",
+     ".github/workflows/ci.yml:jobs.authority-base.if",
+     ".github/workflows/ci.yml:jobs.authority-base.name",
+     ".github/workflows/ci.yml:jobs.authority-base.permissions",
+     ".github/workflows/ci.yml:jobs.authority-base.runs-on",
+     ".github/workflows/ci.yml:jobs.authority-base.steps",
+     ".github/workflows/ci.yml:jobs.authority-base.timeout-minutes",
+     ".github/workflows/ci.yml:jobs.ci.needs",
+     ".github/workflows/ci.yml:jobs.with.allow-skipped"
+    ],
+    "lines_added": 232,
+    "lines_removed": 3,
+    "near_dup": 0.052,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".github/scripts/base-authority-gate.sh",
+    ".github/scripts/base-authority-gate.test.sh",
+    ".github/workflows/ci.yml"
+   ],
+   "id": 1681,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "44f0eeb55d227472adb3593fbd620e383c23332d776d1216baa8dffc8623decd",
+   "repo": "urzua",
+   "since": "2026-12-08T14:19:30+00:00",
+   "size": {
+    "added": 232,
+    "removed": 3
+   },
+   "title": "Apply: the approval gate is judged by the base branch's urzua (#757, BUG-265)"
+  },
+  {
+   "card_size": "1 min",
+   "cited_decisions": [
+    1582
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_gate",
+     "tightens_check"
+    ],
+    "batch_twin": 0.6,
+    "categories": [
+     "orch_config"
+    ],
+    "cites": [
+     1582
+    ],
+    "cites_answered": [
+     1582
+    ],
+    "covering_decisions": [
+     1582
+    ],
+    "files": [
+     ".orch/config.yml"
+    ],
+    "keys": [
+     ".orch/config.yml:page.gates.coderabbit",
+     ".orch/config.yml:page.gates.coderabbit-strict"
+    ],
+    "lines_added": 3,
+    "lines_removed": 1,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "gate_off"
+    ]
+   },
+   "files": [
+    ".orch/config.yml"
+   ],
+   "id": 1689,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": "a0d440301a018ce9016fa928aa03fa983ab4226dd0cd2be7462d4ad9b21b2a1b",
+   "repo": "decision-agent-kit",
+   "since": "2026-12-08T14:20:19+00:00",
+   "size": {
+    "added": 3,
+    "removed": 1
+   },
+   "title": "Apply decision-agent-kit: CodeRabbit gate per decision 1582 (strict on protected and guarded)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [
+    1582
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_gate",
+     "tightens_check"
+    ],
+    "batch_twin": 0.75,
+    "categories": [
+     "orch_config"
+    ],
+    "cites": [
+     1582
+    ],
+    "cites_answered": [
+     1582
+    ],
+    "covering_decisions": [
+     1582
+    ],
+    "files": [
+     ".orch/config.yml"
+    ],
+    "keys": [
+     ".orch/config.yml:page.gates.coderabbit",
+     ".orch/config.yml:page.gates.coderabbit-strict"
+    ],
+    "lines_added": 9,
+    "lines_removed": 0,
+    "near_dup": 0.222,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "gate_off"
+    ]
+   },
+   "files": [
+    ".orch/config.yml"
+   ],
+   "id": 1690,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "390e8eddabe02e1abb64ee2f59c9619d3617289fdaf8d23ac6fe7f472425797e",
+   "repo": "urzua",
+   "since": "2026-12-08T14:20:20+00:00",
+   "size": {
+    "added": 9,
+    "removed": 0
+   },
+   "title": "Apply: two CodeRabbit gates per decision 1582 (#756)"
+  },
+  {
+   "card_size": "1 min",
+   "cited_decisions": [
+    1582
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_gate",
+     "tightens_check"
+    ],
+    "batch_twin": 0.875,
+    "categories": [
+     "orch_config"
+    ],
+    "cites": [
+     1582
+    ],
+    "cites_answered": [
+     1582
+    ],
+    "covering_decisions": [
+     1582
+    ],
+    "files": [
+     ".orch/config.yml"
+    ],
+    "keys": [
+     ".orch/config.yml:page.gates.coderabbit",
+     ".orch/config.yml:page.gates.coderabbit-strict"
+    ],
+    "lines_added": 7,
+    "lines_removed": 0,
+    "near_dup": 0.222,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "gate_off"
+    ]
+   },
+   "files": [
+    ".orch/config.yml"
+   ],
+   "id": 1692,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": "90cfc1f1cc1902cde062fa1090113f9f4517fce9924ab026038d7bf8f418dc67",
+   "repo": "agent-cli-kit",
+   "since": "2026-12-08T14:20:22+00:00",
+   "size": {
+    "added": 7,
+    "removed": 0
+   },
+   "title": "Apply: split the CodeRabbit gate by class (agent-cli-kit#58)"
+  },
+  {
+   "card_size": "1 tap",
+   "cited_decisions": [
+    1582
+   ],
+   "features": null,
+   "files": [],
+   "id": 1821,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 0.5,
+   "minutes_assumed": false,
+   "patch_sha256": null,
+   "repo": null,
+   "since": "2026-12-08T15:20:25+00:00",
+   "size": null,
+   "title": "Merge urzua#756: Apply: CodeRabbit gate on auto for urzua (.orch/config.yml)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [
+     "adds_gate",
+     "adds_protected",
+     "raises_approvals",
+     "tightens_check"
+    ],
+    "batch_twin": 0.182,
+    "categories": [
+     "garita_config",
+     "orch_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".garita/config.yaml",
+     ".orch/config.yml"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk",
+     ".garita/config.yaml:risk.classes",
+     ".garita/config.yaml:risk.default",
+     ".garita/config.yaml:risk.match",
+     ".garita/config.yaml:risk.protected",
+     ".garita/config.yaml:schema_version",
+     ".orch/config.yml:gates",
+     ".orch/config.yml:gates.coderabbit",
+     ".orch/config.yml:gates.coderabbit-strict",
+     ".orch/config.yml:gates.coderabbit-strict.result",
+     ".orch/config.yml:gates.coderabbit-strict.trigger",
+     ".orch/config.yml:gates.coderabbit-strict.unavailable",
+     ".orch/config.yml:gates.coderabbit-strict.when",
+     ".orch/config.yml:gates.coderabbit.result",
+     ".orch/config.yml:gates.coderabbit.trigger",
+     ".orch/config.yml:gates.coderabbit.unavailable",
+     ".orch/config.yml:gates.coderabbit.when",
+     ".orch/config.yml:page",
+     ".orch/config.yml:page.apply",
+     ".orch/config.yml:page.merge"
+    ],
+    "lines_added": 35,
+    "lines_removed": 0,
+    "near_dup": 0.182,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "gate_off"
+    ]
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".orch/config.yml"
+   ],
+   "id": 1925,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "7cc46d6f83f0323e85dba19ff39884457fe501fdd0dfbd56362e1f07a5bf4b41",
+   "repo": "podio",
+   "since": "2026-12-09T12:25:39+00:00",
+   "size": {
+    "added": 35,
+    "removed": 0
+   },
+   "title": "Apply: podio's risk classes and page settings (.garita/config.yaml, .orch/config.yml)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.333,
+    "categories": [
+     "orch_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".orch/config.yml"
+    ],
+    "keys": [
+     ".orch/config.yml:page",
+     ".orch/config.yml:page.accept.from"
+    ],
+    "lines_added": 1,
+    "lines_removed": 1,
+    "near_dup": 0.333,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".orch/config.yml"
+   ],
+   "id": 1943,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "aaa96e3833bd1e1bfff1d582c4b6e3421b7ec60055e73f63a08ca5c95b1d5ce7",
+   "repo": "garita",
+   "since": "2026-12-09T12:44:51+00:00",
+   "size": {
+    "added": 1,
+    "removed": 1
+   },
+   "title": "Apply: let the page accept garita RFCs from Draft or Discussion"
+  },
+  {
+   "card_size": "1 min",
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [
+     "adds_gate"
+    ],
+    "batch_twin": 0.031,
+    "categories": [
+     "ci_workflow"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".github/workflows/rerun-on-review.yml"
+    ],
+    "keys": [
+     ".github/workflows/rerun-on-review.yml:jobs",
+     ".github/workflows/rerun-on-review.yml:jobs.ACTION",
+     ".github/workflows/rerun-on-review.yml:jobs.REVIEWER",
+     ".github/workflows/rerun-on-review.yml:jobs.REVIEW_ID",
+     ".github/workflows/rerun-on-review.yml:jobs.STATE",
+     ".github/workflows/rerun-on-review.yml:jobs.run"
+    ],
+    "lines_added": 25,
+    "lines_removed": 2,
+    "near_dup": 0.031,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".github/workflows/rerun-on-review.yml"
+   ],
+   "id": 1960,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": "06a03cd0ab5ce91686c9dc82de6e5a7f847d67461afe2e3f1fbd097705118fff",
+   "repo": "urzua",
+   "since": "2026-12-09T12:47:49+00:00",
+   "size": {
+    "added": 25,
+    "removed": 2
+   },
+   "title": "Apply: rerun-on-review skips repeat approvals (urzua)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [
+     "adds_gate",
+     "adds_protected",
+     "tightens_check"
+    ],
+    "batch_twin": 0.036,
+    "categories": [
+     "codeowners",
+     "garita_config",
+     "record_template",
+     "urzua_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".garita/config.yaml",
+     ".github/CODEOWNERS",
+     ".urzua/config.yaml",
+     ".urzua/templates/adr.md",
+     ".urzua/templates/milestone.md",
+     ".urzua/templates/rfc.md"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk",
+     ".urzua/config.yaml:authority",
+     ".urzua/config.yaml:authority.by",
+     ".urzua/config.yaml:authority.decider_table",
+     ".urzua/config.yaml:authority.deciders",
+     ".urzua/config.yaml:authority.deciders.maintainers",
+     ".urzua/config.yaml:authority.evidence",
+     ".urzua/config.yaml:authority.gates",
+     ".urzua/config.yaml:authority.paths",
+     ".urzua/config.yaml:authority.to",
+     ".urzua/config.yaml:authority.type",
+     ".urzua/config.yaml:authority.waivable",
+     ".urzua/config.yaml:harness",
+     ".urzua/config.yaml:harness.outside_writes",
+     ".urzua/config.yaml:record_types",
+     ".urzua/config.yaml:record_types.adr",
+     ".urzua/config.yaml:record_types.adr.dir",
+     ".urzua/config.yaml:record_types.adr.header_shape",
+     ".urzua/config.yaml:record_types.adr.known_fields",
+     ".urzua/config.yaml:record_types.adr.prefix",
+     ".urzua/config.yaml:record_types.adr.relation_fields",
+     ".urzua/config.yaml:record_types.adr.required_fields",
+     ".urzua/config.yaml:record_types.adr.statuses",
+     ".urzua/config.yaml:record_types.milestone",
+     ".urzua/config.yaml:record_types.milestone.dir",
+     ".urzua/config.yaml:record_types.milestone.header_shape",
+     ".urzua/config.yaml:record_types.milestone.known_fields",
+     ".urzua/config.yaml:record_types.milestone.narrative_fields",
+     ".urzua/config.yaml:record_types.milestone.pointer_fields",
+     ".urzua/config.yaml:record_types.milestone.prefix",
+     ".urzua/config.yaml:record_types.milestone.required_fields",
+     ".urzua/config.yaml:record_types.milestone.revision_log",
+     ".urzua/config.yaml:record_types.milestone.sections",
+     ".urzua/config.yaml:record_types.milestone.statuses",
+     ".urzua/config.yaml:record_types.rfc",
+     ".urzua/config.yaml:record_types.rfc.dir",
+     ".urzua/config.yaml:record_types.rfc.header_shape",
+     ".urzua/config.yaml:record_types.rfc.known_fields",
+     ".urzua/config.yaml:record_types.rfc.prefix",
+     ".urzua/config.yaml:record_types.rfc.relation_fields",
+     ".urzua/config.yaml:record_types.rfc.required_fields",
+     ".urzua/config.yaml:record_types.rfc.statuses",
+     ".urzua/config.yaml:rules",
+     ".urzua/config.yaml:rules.config.companion-declaration-missing",
+     ".urzua/config.yaml:rules.config.header-none-has-no-required-fields",
+     ".urzua/config.yaml:rules.config.pointer-declaration-missing",
+     ".urzua/config.yaml:rules.config.pointer-field-not-known",
+     ".urzua/config.yaml:rules.config.pointer-narrative-overlap",
+     ".urzua/config.yaml:rules.config.relation-field-not-known",
+     ".urzua/config.yaml:rules.config.schema-version-outdated",
+     ".urzua/config.yaml:rules.config.scope-matches-nothing",
+     ".urzua/config.yaml:rules.diff.decider-required",
+     ".urzua/config.yaml:rules.diff.decider-required.level",
+     ".urzua/config.yaml:rules.diff.decider-required.require_evidence",
+     ".urzua/config.yaml:rules.filename.identity-pattern",
+     ".urzua/config.yaml:rules.filename.title-consistency",
+     ".urzua/config.yaml:rules.header.case-variant-key",
+     ".urzua/config.yaml:rules.header.required-fields",
+     ".urzua/config.yaml:rules.identity.collision",
+     ".urzua/config.yaml:rules.identity.open-pr-collision",
+     ".urzua/config.yaml:rules.section.required",
+     ".urzua/config.yaml:rules.status.transition-allowed",
+     ".urzua/config.yaml:rules.status.undeclared-value",
+     ".urzua/config.yaml:rules.type.dir-matches-nothing",
+     ".urzua/config.yaml:rules.type.record-outside-declared-dir",
+     ".urzua/config.yaml:schema_version",
+     ".urzua/templates/adr.md:Author",
+     ".urzua/templates/adr.md:Date",
+     ".urzua/templates/adr.md:Deciders",
+     ".urzua/templates/adr.md:Stable-Id",
+     ".urzua/templates/adr.md:Status",
+     ".urzua/templates/rfc.md:Author",
+     ".urzua/templates/rfc.md:Date",
+     ".urzua/templates/rfc.md:Stable-Id",
+     ".urzua/templates/rfc.md:Status"
+    ],
+    "lines_added": 354,
+    "lines_removed": 0,
+    "near_dup": 0.036,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS",
+    ".urzua/config.yaml",
+    ".urzua/templates/adr.md",
+    ".urzua/templates/milestone.md",
+    ".urzua/templates/rfc.md"
+   ],
+   "id": 2014,
+   "label": "skipped",
+   "label_why": "superseded by 2015, which adds the Accept button",
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "8a53c662a4c473aaa752700f94148beb9d6e54f14d314b613f279bdac0ab3276",
+   "repo": "podio",
+   "since": "2026-12-09T13:15:17+00:00",
+   "size": {
+    "added": 354,
+    "removed": 0
+   },
+   "title": "Apply: podio's urzua record types (ADR, RFC, milestone) and who may accept them"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [
+     "adds_gate",
+     "adds_protected",
+     "tightens_check"
+    ],
+    "batch_twin": 0.036,
+    "categories": [
+     "codeowners",
+     "garita_config",
+     "orch_config",
+     "record_template",
+     "urzua_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".garita/config.yaml",
+     ".github/CODEOWNERS",
+     ".orch/config.yml",
+     ".urzua/config.yaml",
+     ".urzua/templates/adr.md",
+     ".urzua/templates/milestone.md",
+     ".urzua/templates/rfc.md"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk",
+     ".orch/config.yml:page.accept",
+     ".orch/config.yml:page.accept.check",
+     ".urzua/config.yaml:authority",
+     ".urzua/config.yaml:authority.by",
+     ".urzua/config.yaml:authority.decider_table",
+     ".urzua/config.yaml:authority.deciders",
+     ".urzua/config.yaml:authority.deciders.maintainers",
+     ".urzua/config.yaml:authority.evidence",
+     ".urzua/config.yaml:authority.gates",
+     ".urzua/config.yaml:authority.paths",
+     ".urzua/config.yaml:authority.to",
+     ".urzua/config.yaml:authority.type",
+     ".urzua/config.yaml:authority.waivable",
+     ".urzua/config.yaml:harness",
+     ".urzua/config.yaml:harness.outside_writes",
+     ".urzua/config.yaml:record_types",
+     ".urzua/config.yaml:record_types.adr",
+     ".urzua/config.yaml:record_types.adr.dir",
+     ".urzua/config.yaml:record_types.adr.header_shape",
+     ".urzua/config.yaml:record_types.adr.known_fields",
+     ".urzua/config.yaml:record_types.adr.prefix",
+     ".urzua/config.yaml:record_types.adr.relation_fields",
+     ".urzua/config.yaml:record_types.adr.required_fields",
+     ".urzua/config.yaml:record_types.adr.statuses",
+     ".urzua/config.yaml:record_types.milestone",
+     ".urzua/config.yaml:record_types.milestone.dir",
+     ".urzua/config.yaml:record_types.milestone.header_shape",
+     ".urzua/config.yaml:record_types.milestone.known_fields",
+     ".urzua/config.yaml:record_types.milestone.narrative_fields",
+     ".urzua/config.yaml:record_types.milestone.pointer_fields",
+     ".urzua/config.yaml:record_types.milestone.prefix",
+     ".urzua/config.yaml:record_types.milestone.required_fields",
+     ".urzua/config.yaml:record_types.milestone.revision_log",
+     ".urzua/config.yaml:record_types.milestone.sections",
+     ".urzua/config.yaml:record_types.milestone.statuses",
+     ".urzua/config.yaml:record_types.rfc",
+     ".urzua/config.yaml:record_types.rfc.dir",
+     ".urzua/config.yaml:record_types.rfc.header_shape",
+     ".urzua/config.yaml:record_types.rfc.known_fields",
+     ".urzua/config.yaml:record_types.rfc.prefix",
+     ".urzua/config.yaml:record_types.rfc.relation_fields",
+     ".urzua/config.yaml:record_types.rfc.required_fields",
+     ".urzua/config.yaml:record_types.rfc.statuses",
+     ".urzua/config.yaml:rules",
+     ".urzua/config.yaml:rules.config.companion-declaration-missing",
+     ".urzua/config.yaml:rules.config.header-none-has-no-required-fields",
+     ".urzua/config.yaml:rules.config.pointer-declaration-missing",
+     ".urzua/config.yaml:rules.config.pointer-field-not-known",
+     ".urzua/config.yaml:rules.config.pointer-narrative-overlap",
+     ".urzua/config.yaml:rules.config.relation-field-not-known",
+     ".urzua/config.yaml:rules.config.schema-version-outdated",
+     ".urzua/config.yaml:rules.config.scope-matches-nothing",
+     ".urzua/config.yaml:rules.diff.decider-required",
+     ".urzua/config.yaml:rules.diff.decider-required.level",
+     ".urzua/config.yaml:rules.diff.decider-required.require_evidence",
+     ".urzua/config.yaml:rules.filename.identity-pattern",
+     ".urzua/config.yaml:rules.filename.title-consistency",
+     ".urzua/config.yaml:rules.header.case-variant-key",
+     ".urzua/config.yaml:rules.header.required-fields",
+     ".urzua/config.yaml:rules.identity.collision",
+     ".urzua/config.yaml:rules.identity.open-pr-collision",
+     ".urzua/config.yaml:rules.section.required",
+     ".urzua/config.yaml:rules.status.transition-allowed",
+     ".urzua/config.yaml:rules.status.undeclared-value",
+     ".urzua/config.yaml:rules.type.dir-matches-nothing",
+     ".urzua/config.yaml:rules.type.record-outside-declared-dir",
+     ".urzua/config.yaml:schema_version",
+     ".urzua/templates/adr.md:Author",
+     ".urzua/templates/adr.md:Date",
+     ".urzua/templates/adr.md:Deciders",
+     ".urzua/templates/adr.md:Stable-Id",
+     ".urzua/templates/adr.md:Status",
+     ".urzua/templates/rfc.md:Author",
+     ".urzua/templates/rfc.md:Date",
+     ".urzua/templates/rfc.md:Stable-Id",
+     ".urzua/templates/rfc.md:Status"
+    ],
+    "lines_added": 356,
+    "lines_removed": 0,
+    "near_dup": 0.036,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS",
+    ".orch/config.yml",
+    ".urzua/config.yaml",
+    ".urzua/templates/adr.md",
+    ".urzua/templates/milestone.md",
+    ".urzua/templates/rfc.md"
+   ],
+   "id": 2015,
+   "label": "rework",
+   "label_why": "amended by 2021 on the same branch: Accepted, Deciders and the Draft start were missing (podio#9)",
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "8172b2edfd26b3179e28f7c8fe3cdef245ba79b89ea6c774fa26e7c16fdbaa31",
+   "repo": "podio",
+   "since": "2026-12-09T13:15:30+00:00",
+   "size": {
+    "added": 356,
+    "removed": 0
+   },
+   "title": "Apply: podio's urzua record types (ADR, RFC, milestone), who may accept them, and the Accept button"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.25,
+    "categories": [
+     "orch_config",
+     "urzua_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".orch/config.yml",
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".orch/config.yml:page.accept.from",
+     ".urzua/config.yaml:record_types.known_fields"
+    ],
+    "lines_added": 3,
+    "lines_removed": 2,
+    "near_dup": 0.25,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".orch/config.yml",
+    ".urzua/config.yaml"
+   ],
+   "id": 2021,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "07f1c07007071a82ac5432fef3ba8f24eb63c92402c634e5beeee9b4e9ebb9e9",
+   "repo": "podio",
+   "since": "2026-12-09T13:19:46+00:00",
+   "size": {
+    "added": 3,
+    "removed": 2
+   },
+   "title": "Apply: let podio's Accept button accept RFCs and write its fields (podio#9)"
+  },
+  {
+   "card_size": "1 min",
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.25,
+    "categories": [
+     "urzua_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".urzua/config.yaml:record_types",
+     ".urzua/config.yaml:record_types.schedule",
+     ".urzua/config.yaml:record_types.schedule.estimate",
+     ".urzua/config.yaml:record_types.schedule.priority",
+     ".urzua/config.yaml:record_types.schedule.priority_order",
+     ".urzua/config.yaml:record_types.schedule.target"
+    ],
+    "lines_added": 12,
+    "lines_removed": 0,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".urzua/config.yaml"
+   ],
+   "id": 2107,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": "6610df672aedbd71139df6f39f0b989091558fb41db40a1b7eba309f38b7d9e1",
+   "repo": "urzua",
+   "since": "2026-12-09T15:27:44+00:00",
+   "size": {
+    "added": 12,
+    "removed": 0
+   },
+   "title": "Apply: milestones declare Target, Estimate and Priority (urzua, MILE-410)"
+  },
+  {
+   "card_size": "2 min",
+   "cited_decisions": [
+    2162,
+    2163
+   ],
+   "features": {
+    "adds_guard": [
+     "tightens_check"
+    ],
+    "batch_twin": 0.053,
+    "categories": [
+     "urzua_config"
+    ],
+    "cites": [
+     2162,
+     2163
+    ],
+    "cites_answered": [
+     2162,
+     2163
+    ],
+    "covering_decisions": [],
+    "files": [
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".urzua/config.yaml:record_types.command",
+     ".urzua/config.yaml:record_types.command.dir",
+     ".urzua/config.yaml:record_types.command.extra_dirs",
+     ".urzua/config.yaml:record_types.command.header_shape",
+     ".urzua/config.yaml:record_types.command.identity",
+     ".urzua/config.yaml:record_types.command.known_fields",
+     ".urzua/config.yaml:record_types.command.narrative_fields",
+     ".urzua/config.yaml:record_types.command.pointer_fields",
+     ".urzua/config.yaml:record_types.command.prefix",
+     ".urzua/config.yaml:record_types.command.required_fields",
+     ".urzua/config.yaml:record_types.command.spec",
+     ".urzua/config.yaml:rules.filename.title-consistency"
+    ],
+    "lines_added": 16,
+    "lines_removed": 1,
+    "near_dup": 0.053,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".urzua/config.yaml"
+   ],
+   "id": 2186,
+   "label": "rework",
+   "label_why": "incomplete: 2297 added the generated /command file and harness.lock entry the PR's test needed (urzua#784)",
+   "minutes": 2.0,
+   "minutes_assumed": false,
+   "patch_sha256": "c95a206ef46ce448e71ecb256c2307cb9aded0047aa73f64c48e85d694356be1",
+   "repo": "urzua",
+   "since": "2026-12-09T18:49:47+00:00",
+   "size": {
+    "added": 16,
+    "removed": 1
+   },
+   "title": "Apply: declare this repo's agent commands as the command record type (MILE-402 items 7-8)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.004,
+    "categories": [
+     "generated_agent"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".claude/commands/command.md",
+     ".urzua/harness.lock"
+    ],
+    "keys": [
+     ".claude/commands/command.md:argument-hint",
+     ".claude/commands/command.md:description"
+    ],
+    "lines_added": 50,
+    "lines_removed": 0,
+    "near_dup": 0.004,
+    "near_dup_of": null,
+    "regenerated": true,
+    "weakens": []
+   },
+   "files": [
+    ".claude/commands/command.md",
+    ".urzua/harness.lock"
+   ],
+   "id": 2297,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "879c2ea996ae5f5a63cb74ca02bb1ac121eb1c5def0902b2b3ac9fa4c0f0019e",
+   "repo": "urzua",
+   "since": "2026-12-09T20:06:08+00:00",
+   "size": {
+    "added": 50,
+    "removed": 0
+   },
+   "title": "Apply to urzua#784: generate /command drafting command and harness.lock entry"
+  },
+  {
+   "card_size": "1 tap",
+   "cited_decisions": [
+    2023
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_gate"
+    ],
+    "batch_twin": 0.0,
+    "categories": [
+     "urzua_config"
+    ],
+    "cites": [
+     2023
+    ],
+    "cites_answered": [
+     2023
+    ],
+    "covering_decisions": [],
+    "files": [
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".urzua/config.yaml:rules.trailers"
+    ],
+    "lines_added": 3,
+    "lines_removed": 0,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".urzua/config.yaml"
+   ],
+   "id": 2325,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 0.5,
+   "minutes_assumed": false,
+   "patch_sha256": "e59403b9e49d5744c0fd4bad43984d8881d50a8bb5c4773b9aa6b11a9d3a193c",
+   "repo": "urzua",
+   "since": "2026-12-09T20:54:08+00:00",
+   "size": {
+    "added": 3,
+    "removed": 0
+   },
+   "title": "Apply to urzua: turn on Closes: commit trailers as claims (MILE-412/413)"
+  },
+  {
+   "card_size": "1 min",
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.526,
+    "categories": [
+     "urzua_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".urzua/config.yaml:authority.relation_pairs",
+     ".urzua/config.yaml:authority.relation_pairs.acyclic",
+     ".urzua/config.yaml:authority.relation_pairs.cross_type",
+     ".urzua/config.yaml:authority.relation_pairs.forward",
+     ".urzua/config.yaml:authority.relation_pairs.inverse",
+     ".urzua/config.yaml:authority.relation_pairs.name",
+     ".urzua/config.yaml:authority.relation_pairs.reciprocity",
+     ".urzua/config.yaml:authority.roadmap",
+     ".urzua/config.yaml:authority.roadmap.pairs",
+     ".urzua/config.yaml:authority.roadmap.work_types",
+     ".urzua/config.yaml:record_types.known_fields",
+     ".urzua/config.yaml:record_types.schedule",
+     ".urzua/config.yaml:record_types.schedule.estimate",
+     ".urzua/config.yaml:record_types.schedule.priority",
+     ".urzua/config.yaml:record_types.schedule.priority_order",
+     ".urzua/config.yaml:record_types.schedule.target"
+    ],
+    "lines_added": 16,
+    "lines_removed": 1,
+    "near_dup": 0.25,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".urzua/config.yaml"
+   ],
+   "id": 2362,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": "40a4d27c5500f13cef3285029b52f29c37b883b477ae41d6c8dfb2152325df90",
+   "repo": "agent-cli-kit",
+   "since": "2026-12-09T21:20:45+00:00",
+   "size": {
+    "added": 16,
+    "removed": 1
+   },
+   "title": "Apply: roadmap sequencing and milestone schedule (agent-cli-kit .urzua/config.yaml)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.292,
+    "categories": [
+     "urzua_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".urzua/config.yaml:authority.relation_pairs",
+     ".urzua/config.yaml:authority.relation_pairs.acyclic",
+     ".urzua/config.yaml:authority.relation_pairs.cross_type",
+     ".urzua/config.yaml:authority.relation_pairs.forward",
+     ".urzua/config.yaml:authority.relation_pairs.inverse",
+     ".urzua/config.yaml:authority.relation_pairs.name",
+     ".urzua/config.yaml:authority.relation_pairs.reciprocity",
+     ".urzua/config.yaml:authority.roadmap",
+     ".urzua/config.yaml:authority.roadmap.pairs",
+     ".urzua/config.yaml:authority.roadmap.work_types",
+     ".urzua/config.yaml:record_types.known_fields",
+     ".urzua/config.yaml:record_types.narrative_fields",
+     ".urzua/config.yaml:record_types.pointer_fields",
+     ".urzua/config.yaml:record_types.schedule",
+     ".urzua/config.yaml:record_types.schedule.estimate",
+     ".urzua/config.yaml:record_types.schedule.priority",
+     ".urzua/config.yaml:record_types.schedule.priority_order",
+     ".urzua/config.yaml:record_types.schedule.target"
+    ],
+    "lines_added": 18,
+    "lines_removed": 1,
+    "near_dup": 0.038,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".urzua/config.yaml"
+   ],
+   "id": 2364,
+   "label": "rework",
+   "label_why": "amended by 2503: CI's urzua v0.4.20 rejected the schedule block",
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "13348de50ea11be67b906b03374f6309196e86f8594a40be812c78c197e026db",
+   "repo": "platform",
+   "since": "2026-12-09T21:21:01+00:00",
+   "size": {
+    "added": 18,
+    "removed": 1
+   },
+   "title": "Apply platform's roadmap config (sequencing pair, milestone schedule)"
+  },
+  {
+   "card_size": "1 min",
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.5,
+    "categories": [
+     "urzua_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".urzua/config.yaml:record_types.known_fields",
+     ".urzua/config.yaml:record_types.pointer_fields",
+     ".urzua/config.yaml:record_types.relation_pairs",
+     ".urzua/config.yaml:record_types.relation_pairs.acyclic",
+     ".urzua/config.yaml:record_types.relation_pairs.cross_type",
+     ".urzua/config.yaml:record_types.relation_pairs.forward",
+     ".urzua/config.yaml:record_types.relation_pairs.inverse",
+     ".urzua/config.yaml:record_types.relation_pairs.name",
+     ".urzua/config.yaml:record_types.relation_pairs.reciprocity",
+     ".urzua/config.yaml:record_types.roadmap",
+     ".urzua/config.yaml:record_types.roadmap.group_by",
+     ".urzua/config.yaml:record_types.roadmap.pairs",
+     ".urzua/config.yaml:record_types.roadmap.work_types"
+    ],
+    "lines_added": 13,
+    "lines_removed": 2,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".urzua/config.yaml"
+   ],
+   "id": 2365,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": false,
+   "patch_sha256": "b359cce4478d3a47e2883ad0b92524be6c59cb290001bfd87960380c4f9816f3",
+   "repo": "garita",
+   "since": "2026-12-09T21:21:03+00:00",
+   "size": {
+    "added": 13,
+    "removed": 2
+   },
+   "title": "Apply garita roadmap config (sequencing relation)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.526,
+    "categories": [
+     "urzua_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".urzua/config.yaml:record_types",
+     ".urzua/config.yaml:record_types.relation_pairs",
+     ".urzua/config.yaml:record_types.relation_pairs.acyclic",
+     ".urzua/config.yaml:record_types.relation_pairs.cross_type",
+     ".urzua/config.yaml:record_types.relation_pairs.forward",
+     ".urzua/config.yaml:record_types.relation_pairs.inverse",
+     ".urzua/config.yaml:record_types.relation_pairs.name",
+     ".urzua/config.yaml:record_types.relation_pairs.reciprocity",
+     ".urzua/config.yaml:record_types.roadmap",
+     ".urzua/config.yaml:record_types.roadmap.pairs",
+     ".urzua/config.yaml:record_types.roadmap.work_types"
+    ],
+    "lines_added": 15,
+    "lines_removed": 0,
+    "near_dup": 0.009,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".urzua/config.yaml"
+   ],
+   "id": 2369,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "2aa5ce6adc9b83c023bf6f8d6b87cffa05c7f20a7957ba344deb9061b78a26f7",
+   "repo": "urzuahq.github.io",
+   "since": "2026-12-09T21:21:12+00:00",
+   "size": {
+    "added": 15,
+    "removed": 0
+   },
+   "title": "Apply: org roadmap reads the site's milestones (sequencing relation in .urzua/config.yaml)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [
+    2403,
+    1064
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_protected"
+    ],
+    "batch_twin": 0.083,
+    "categories": [
+     "codeowners",
+     "garita_config",
+     "urzua_config"
+    ],
+    "cites": [
+     2403,
+     1064
+    ],
+    "cites_answered": [
+     2403,
+     1064
+    ],
+    "covering_decisions": [
+     2403,
+     1064
+    ],
+    "files": [
+     ".garita/config.yaml",
+     ".github/CODEOWNERS",
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk.protected",
+     ".urzua/config.yaml:authority.paths"
+    ],
+    "lines_added": 35,
+    "lines_removed": 19,
+    "near_dup": 0.039,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "removes_protected"
+    ]
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS",
+    ".urzua/config.yaml"
+   ],
+   "id": 2417,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "38d178280efb8ba820832187b691c8eb1810ba3ca49507e03216711d9d3aa8d1",
+   "repo": "platform",
+   "since": "2026-12-09T21:42:51+00:00",
+   "size": {
+    "added": 35,
+    "removed": 19
+   },
+   "title": "Apply platform's protected paths sized by RFC-56"
+  },
+  {
+   "card_size": "3 min",
+   "cited_decisions": [
+    2403
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_protected"
+    ],
+    "batch_twin": 0.081,
+    "categories": [
+     "code",
+     "codeowners",
+     "garita_config",
+     "urzua_config"
+    ],
+    "cites": [
+     2403
+    ],
+    "cites_answered": [
+     2403
+    ],
+    "covering_decisions": [
+     2403
+    ],
+    "files": [
+     ".garita/config.yaml",
+     ".github/CODEOWNERS",
+     ".urzua/config.yaml",
+     "Makefile",
+     "scripts/check_accepted_protected.py"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk.protected",
+     ".urzua/config.yaml:authority.gates.paths",
+     "Makefile:check"
+    ],
+    "lines_added": 13,
+    "lines_removed": 69,
+    "near_dup": 0.014,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "removes_protected"
+    ]
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS",
+    ".urzua/config.yaml",
+    "Makefile",
+    "scripts/check_accepted_protected.py"
+   ],
+   "id": 2418,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 3.0,
+   "minutes_assumed": false,
+   "patch_sha256": "9de109af27bbb2880f09edb141c12ca5a2edfc701b2f8f359e36221a9bce04a2",
+   "repo": "agent-cli-kit",
+   "since": "2026-12-09T21:42:55+00:00",
+   "size": {
+    "added": 13,
+    "removed": 69
+   },
+   "title": "Apply: size agent-cli-kit's protected paths by RFC-56"
+  },
+  {
+   "card_size": "3 min",
+   "cited_decisions": [
+    2403
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_protected"
+    ],
+    "batch_twin": 0.08,
+    "categories": [
+     "codeowners",
+     "garita_config"
+    ],
+    "cites": [
+     2403
+    ],
+    "cites_answered": [
+     2403
+    ],
+    "covering_decisions": [
+     2403
+    ],
+    "files": [
+     ".garita/config.yaml",
+     ".github/CODEOWNERS"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk"
+    ],
+    "lines_added": 2,
+    "lines_removed": 20,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "removes_protected"
+    ]
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS"
+   ],
+   "id": 2421,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 3.0,
+   "minutes_assumed": false,
+   "patch_sha256": "614f19cdf3d0ed53522021c074cc9fc31d01311094a312ba7bced4896a338d7d",
+   "repo": "garita",
+   "since": "2026-12-09T21:43:09+00:00",
+   "size": {
+    "added": 2,
+    "removed": 20
+   },
+   "title": "Apply garita's RFC-56 protected-path list"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [
+     "adds_protected"
+    ],
+    "batch_twin": 0.048,
+    "categories": [
+     "garita_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".garita/config.yaml"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk"
+    ],
+    "lines_added": 1,
+    "lines_removed": 0,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".garita/config.yaml"
+   ],
+   "id": 2424,
+   "label": "skipped",
+   "label_why": "duplicate of 2427",
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "3766f8fdbd9d71036ba9a4f777aee07a334cf82055bd8c49aae519cb87689b9e",
+   "repo": ".github",
+   "since": "2026-12-09T21:43:21+00:00",
+   "size": {
+    "added": 1,
+    "removed": 0
+   },
+   "title": "Apply: add .podio to urzuahq/.github's protected paths, with a matching CODEOWNERS (RFC-56)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [
+    1064
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_protected"
+    ],
+    "batch_twin": 0.146,
+    "categories": [
+     "codeowners",
+     "garita_config"
+    ],
+    "cites": [
+     1064
+    ],
+    "cites_answered": [
+     1064
+    ],
+    "covering_decisions": [
+     1064
+    ],
+    "files": [
+     ".garita/config.yaml",
+     ".github/CODEOWNERS"
+    ],
+    "keys": [
+     ".garita/config.yaml:schema_version.risk.match",
+     ".garita/config.yaml:schema_version.risk.protected"
+    ],
+    "lines_added": 35,
+    "lines_removed": 28,
+    "near_dup": 0.096,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "removes_protected"
+    ]
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS"
+   ],
+   "id": 2426,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "c4655a5b7d5bb253b67cc86e4113bfb31ea70ea064762b28f6697229784d1847",
+   "repo": "urzuahq.github.io",
+   "since": "2026-12-09T21:43:33+00:00",
+   "size": {
+    "added": 35,
+    "removed": 28
+   },
+   "title": "Apply: size the site's protected paths by RFC-56 (.garita and CODEOWNERS)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [
+     "adds_protected"
+    ],
+    "batch_twin": 0.121,
+    "categories": [
+     "codeowners",
+     "garita_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".garita/config.yaml",
+     ".github/CODEOWNERS"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk"
+    ],
+    "lines_added": 7,
+    "lines_removed": 0,
+    "near_dup": 0.056,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS"
+   ],
+   "id": 2427,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "47a27d1815c6695c07a7541f9fdde430c1403f378a089e10d9521ed3b5d7ff2a",
+   "repo": ".github",
+   "since": "2026-12-09T21:43:36+00:00",
+   "size": {
+    "added": 7,
+    "removed": 0
+   },
+   "title": "Apply: add .podio to urzuahq/.github's protected paths, with a matching CODEOWNERS (RFC-56)"
+  },
+  {
+   "card_size": "2 min",
+   "cited_decisions": [
+    2403,
+    1064
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_protected"
+    ],
+    "batch_twin": 0.146,
+    "categories": [
+     "codeowners",
+     "garita_config",
+     "urzua_config"
+    ],
+    "cites": [
+     2403,
+     1064
+    ],
+    "cites_answered": [
+     2403,
+     1064
+    ],
+    "covering_decisions": [
+     2403,
+     1064
+    ],
+    "files": [
+     ".garita/config.yaml",
+     ".github/CODEOWNERS",
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk",
+     ".garita/config.yaml:risk.paths",
+     ".urzua/config.yaml:authority.paths"
+    ],
+    "lines_added": 36,
+    "lines_removed": 21,
+    "near_dup": 0.03,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "removes_protected"
+    ]
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS",
+    ".urzua/config.yaml"
+   ],
+   "id": 2429,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 2.0,
+   "minutes_assumed": false,
+   "patch_sha256": "dc57e59eb5a1b647298196360d8cd798dd59ce3bc7fb1f3266f35fab1efba744",
+   "repo": "decision-agent-kit",
+   "since": "2026-12-09T21:43:44+00:00",
+   "size": {
+    "added": 36,
+    "removed": 21
+   },
+   "title": "Apply decision-agent-kit: protected paths sized by RFC-56 (decision 2403)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [
+    2403
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_protected"
+    ],
+    "batch_twin": 0.129,
+    "categories": [
+     "codeowners",
+     "garita_config",
+     "urzua_config"
+    ],
+    "cites": [
+     2403
+    ],
+    "cites_answered": [
+     2403
+    ],
+    "covering_decisions": [
+     2403
+    ],
+    "files": [
+     ".garita/config.yaml",
+     ".github/CODEOWNERS",
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk.match",
+     ".garita/config.yaml:risk.protected",
+     ".urzua/config.yaml:authority"
+    ],
+    "lines_added": 21,
+    "lines_removed": 20,
+    "near_dup": 0.028,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "removes_protected"
+    ]
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS",
+    ".urzua/config.yaml"
+   ],
+   "id": 2431,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "a5e42140c94d719cab854aaa197267539438bb48bb63b849eed20c90675c34cb",
+   "repo": "podio",
+   "since": "2026-12-09T21:44:26+00:00",
+   "size": {
+    "added": 21,
+    "removed": 20
+   },
+   "title": "Apply podio: protected paths sized by RFC-56 (decision 2403)"
+  },
+  {
+   "card_size": "5 min",
+   "cited_decisions": [
+    2403,
+    1064
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_protected"
+    ],
+    "batch_twin": 0.058,
+    "categories": [
+     "codeowners",
+     "garita_config",
+     "generated_agent",
+     "urzua_config"
+    ],
+    "cites": [
+     2403,
+     1064
+    ],
+    "cites_answered": [
+     2403,
+     1064
+    ],
+    "covering_decisions": [
+     2403,
+     1064
+    ],
+    "files": [
+     ".garita/config.yaml",
+     ".github/CODEOWNERS",
+     ".urzua/config.yaml",
+     "AGENTS.md"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk.protected",
+     ".urzua/config.yaml:authority.paths"
+    ],
+    "lines_added": 62,
+    "lines_removed": 62,
+    "near_dup": 0.053,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "removes_protected"
+    ]
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS",
+    ".urzua/config.yaml",
+    "AGENTS.md"
+   ],
+   "id": 2438,
+   "label": "skipped",
+   "label_why": "replaced by 2442, which keeps .git-hooks protected after central's review",
+   "minutes": 5.0,
+   "minutes_assumed": false,
+   "patch_sha256": "d276f8b8dfb3666cf39309225203852785ef43b6140e3b24bd075df7ed185194",
+   "repo": "urzua",
+   "since": "2026-12-09T21:49:53+00:00",
+   "size": {
+    "added": 62,
+    "removed": 62
+   },
+   "title": "Apply to urzua: protected-path list sized by RFC-56 (decision 2403)"
+  },
+  {
+   "card_size": "5 min",
+   "cited_decisions": [
+    2403,
+    1064
+   ],
+   "features": {
+    "adds_guard": [
+     "adds_protected"
+    ],
+    "batch_twin": 0.057,
+    "categories": [
+     "codeowners",
+     "garita_config",
+     "generated_agent",
+     "urzua_config"
+    ],
+    "cites": [
+     2403,
+     1064
+    ],
+    "cites_answered": [
+     2403,
+     1064
+    ],
+    "covering_decisions": [
+     2403,
+     1064
+    ],
+    "files": [
+     ".garita/config.yaml",
+     ".github/CODEOWNERS",
+     ".urzua/config.yaml",
+     "AGENTS.md"
+    ],
+    "keys": [
+     ".garita/config.yaml:risk.protected",
+     ".urzua/config.yaml:authority.paths"
+    ],
+    "lines_added": 66,
+    "lines_removed": 62,
+    "near_dup": 0.052,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "removes_protected"
+    ]
+   },
+   "files": [
+    ".garita/config.yaml",
+    ".github/CODEOWNERS",
+    ".urzua/config.yaml",
+    "AGENTS.md"
+   ],
+   "id": 2442,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 5.0,
+   "minutes_assumed": false,
+   "patch_sha256": "079bfe90b672dbac45e870d48172dd0730a34c601e0920412ed1398555471d9e",
+   "repo": "urzua",
+   "since": "2026-12-09T21:50:57+00:00",
+   "size": {
+    "added": 66,
+    "removed": 62
+   },
+   "title": "Apply to urzua: protected-path list sized by RFC-56 (decision 2403)"
+  },
+  {
+   "card_size": "5 min",
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.009,
+    "categories": [
+     "code",
+     "git_hooks",
+     "urzua_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".urzua/config.yaml",
+     ".git-hooks/pre-commit",
+     ".git-hooks/pre-push",
+     "rust/crates/urzua-cli/tests/check_integration.rs"
+    ],
+    "keys": [
+     ".urzua/config.yaml:harness.protected-paths",
+     ".urzua/config.yaml:harness.protected-paths.enabled",
+     ".urzua/config.yaml:harness.protected-paths.on_unjudged",
+     ".urzua/config.yaml:harness.protected-paths.refuse_at_edit"
+    ],
+    "lines_added": 64,
+    "lines_removed": 40,
+    "near_dup": 0.009,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": [
+     "gate_off"
+    ]
+   },
+   "files": [
+    ".git-hooks/pre-commit",
+    ".git-hooks/pre-push",
+    ".urzua/config.yaml",
+    "rust/crates/urzua-cli/tests/check_integration.rs"
+   ],
+   "id": 2484,
+   "label": "rework",
+   "label_why": "amended by 2507: the hook settings, plugin hooks, harness lock and AGENTS.md it implies were stale (urzua#795)",
+   "minutes": 5.0,
+   "minutes_assumed": false,
+   "patch_sha256": "7ad06da687b4ceae72f3b88353048b2341296b155294d714e4c5b03d1280db38",
+   "repo": "urzua",
+   "since": "2026-12-09T22:13:19+00:00",
+   "size": {
+    "added": 64,
+    "removed": 40
+   },
+   "title": "Apply to urzua#795: this repo turns on ADR-114 (config + git hooks)"
+  },
+  {
+   "card_size": null,
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.0,
+    "categories": [
+     "urzua_config"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".urzua/config.yaml"
+    ],
+    "keys": [
+     ".urzua/config.yaml:record_types.schedule",
+     ".urzua/config.yaml:record_types.schedule.estimate",
+     ".urzua/config.yaml:record_types.schedule.priority",
+     ".urzua/config.yaml:record_types.schedule.priority_order",
+     ".urzua/config.yaml:record_types.schedule.target"
+    ],
+    "lines_added": 0,
+    "lines_removed": 5,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": false,
+    "weakens": []
+   },
+   "files": [
+    ".urzua/config.yaml"
+   ],
+   "id": 2503,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 1.0,
+   "minutes_assumed": true,
+   "patch_sha256": "9980b6dfcbc4229cc4f6617955ac18bbc20e0ecc5593a7f88ef94f2165d91297",
+   "repo": "platform",
+   "since": "2026-12-10T00:14:26+00:00",
+   "size": {
+    "added": 0,
+    "removed": 5
+   },
+   "title": "Apply: drop the schedule block from platform#51 until urzua accepts it"
+  },
+  {
+   "card_size": "5 min",
+   "cited_decisions": [],
+   "features": {
+    "adds_guard": [],
+    "batch_twin": 0.0,
+    "categories": [
+     "generated_agent"
+    ],
+    "cites": [],
+    "cites_answered": [],
+    "covering_decisions": [],
+    "files": [
+     ".claude/settings.json",
+     ".urzua/harness.lock",
+     "AGENTS.md",
+     "plugins/claude-code/hooks/hooks.json"
+    ],
+    "keys": [
+     ".claude/settings.json:hooks.command",
+     ".urzua/harness.lock:blocks.hash",
+     ".urzua/harness.lock:hash",
+     "plugins/claude-code/hooks/hooks.json:hooks.command"
+    ],
+    "lines_added": 23,
+    "lines_removed": 15,
+    "near_dup": 0.0,
+    "near_dup_of": null,
+    "regenerated": true,
+    "weakens": []
+   },
+   "files": [
+    ".claude/settings.json",
+    ".urzua/harness.lock",
+    "AGENTS.md",
+    "plugins/claude-code/hooks/hooks.json"
+   ],
+   "id": 2507,
+   "label": "ok",
+   "label_why": null,
+   "minutes": 5.0,
+   "minutes_assumed": false,
+   "patch_sha256": "9310729368159fc6fcca6d9a99b2432e654381aad524e0e2beeade0fc8fdd4c8",
+   "repo": "urzua",
+   "since": "2026-12-10T00:17:04+00:00",
+   "size": {
+    "added": 23,
+    "removed": 15
+   },
+   "title": "Apply to urzua#795: regenerate the hook settings, plugin hooks, harness lock and AGENTS.md for ADR-114"
+  }
+ ],
+ "source": "podio todos and decisions export, 2026-12-10"
+}
