@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   rust:
-    uses: urzuahq/platform/.github/workflows/rust.yml@42d0e598bc4e2b1dddd66a6006f15da9d2e3df77 # v0.11.4
+    uses: urzuahq/platform/.github/workflows/rust.yml@1fd7ead8283645a52c410cc7f71c5c889ec21521 # v0.11.8
     permissions:
       contents: read
     with:
@@ -53,16 +53,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref }}
-      - uses: urzuahq/platform/ci/actions/install-knope@42d0e598bc4e2b1dddd66a6006f15da9d2e3df77 # v0.11.4
+      - uses: urzuahq/platform/ci/actions/install-knope@1fd7ead8283645a52c410cc7f71c5c889ec21521 # v0.11.8
       - name: knope.toml is valid
         run: knope --validate
-      - uses: urzuahq/platform/ci/actions/workflow-lint@42d0e598bc4e2b1dddd66a6006f15da9d2e3df77 # v0.11.4
+      - uses: urzuahq/platform/ci/actions/workflow-lint@1fd7ead8283645a52c410cc7f71c5c889ec21521 # v0.11.8
       - name: release invariants planted-violation cases
         run: .github/scripts/release-invariants.test.sh
       - name: the release guard tolerates only a true no-release (planted-violation cases)
         run: .github/scripts/release-guard.test.sh
-      - name: the aggregate gate fails closed (planted-violation cases)
-        run: .github/scripts/ci-gate.test.sh
       - name: the leak guard fails closed (planted-violation cases)
         run: .github/scripts/test-no-leak.test.sh
       - name: the docs-only classifier counts every path (planted cases)
@@ -121,7 +119,7 @@ jobs:
         run: |
           scripts/conform-fixture.sh rust/target/debug/garita "$RUNNER_TEMP/garita-fixture"
           echo "$RUNNER_TEMP/garita-fixture/bin" >> "$GITHUB_PATH"
-      - uses: urzuahq/platform/ci/actions/agent-cli-contract@42d0e598bc4e2b1dddd66a6006f15da9d2e3df77 # v0.11.4
+      - uses: urzuahq/platform/ci/actions/agent-cli-contract@1fd7ead8283645a52c410cc7f71c5c889ec21521 # v0.11.8
         with:
           binary: rust/target/debug/garita
           schemas-dir: rust/crates/garita-core/tests/contract
@@ -137,12 +135,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: urzuahq/platform/ci/actions/ci-gate@1fd7ead8283645a52c410cc7f71c5c889ec21521 # v0.11.8
         with:
-          persist-credentials: false
-          ref: ${{ inputs.ref }}
-          sparse-checkout: .github/scripts
-      - name: every check job succeeded
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: .github/scripts/ci-gate.sh
+          needs: ${{ toJSON(needs) }}
