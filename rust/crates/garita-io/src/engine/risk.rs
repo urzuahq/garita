@@ -2,13 +2,14 @@
 //! (RFC-3 §3).
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use garita_core::ObjectId;
 use garita_core::config::Config;
 use garita_core::report::{
     Finding, Report, RequiredCheck, Risk, RunContext, RunError, Severity, Trigger,
 };
-use garita_core::risk::RiskPolicy;
+use garita_core::risk::{RiskPolicy, Touched};
 
 use super::checks;
 use super::finding::run_finding;
@@ -301,6 +302,14 @@ fn judged_by(
 ) -> Result<Judged, String> {
     let touched = git::touched_since(root, &at.merge_base, staged)
         .map_err(|e| format!("could not list the paths the change touches: {e}"))?;
+    // A newly added symlink to a directory opens every file under it up at the link's own path, so
+    // the policy judges the link by the patterns those exposed paths match, not only by the link
+    // entry itself.
+    let for_match: Vec<Touched> = touched
+        .iter()
+        .cloned()
+        .chain(exposed_by_symlinks(root, staged, &touched))
+        .collect();
     let mut findings = Vec::new();
     let mut judge_by = |config: &Config| {
         let policy = config
@@ -313,7 +322,7 @@ fn judged_by(
                 findings.push(finding);
             }
         }
-        policy.report(policy.escalate(policy.match_change(&touched), &found))
+        policy.report(policy.escalate(policy.match_change(&for_match), &found))
     };
     let mut risk = judge_by(&base);
     if let Some(tip) = &tip {
@@ -361,4 +370,82 @@ pub(crate) fn stricter(order: &RiskPolicy, tip: Risk, base: Risk) -> Result<Risk
 
 fn short(id: &ObjectId) -> &str {
     id.as_str().get(..12).unwrap_or(id.as_str())
+}
+
+const SYMLINK_DEADLINE: Duration = Duration::from_secs(60);
+
+/// The paths an added or changed symlink among `touched` exposes: when a link points at a directory
+/// inside the repository, every file under that directory is reachable through the link's own path,
+/// so each such file, re-rooted at the link, is returned for the policy to match as well as the link
+/// itself. Best effort: a read that fails exposes nothing, since the link entry is still judged.
+fn exposed_by_symlinks(root: &Path, staged: bool, touched: &[Touched]) -> Vec<Touched> {
+    use std::collections::HashSet;
+    let changed: HashSet<&str> = touched.iter().map(|t| t.path.as_str()).collect();
+    let tree = if staged {
+        git::tree_of_index(root)
+    } else {
+        match git::resolve_commit(root, "HEAD") {
+            Ok(Some(head)) => git::tree_of_commit(root, head.as_str()),
+            _ => return Vec::new(),
+        }
+    };
+    let Ok(tree) = tree else {
+        return Vec::new();
+    };
+    let Ok(entries) = git::ls_tree(root, &tree, Instant::now() + SYMLINK_DEADLINE) else {
+        return Vec::new();
+    };
+    let files: Vec<String> = entries
+        .iter()
+        .map(|e| String::from_utf8_lossy(&e.path).replace('\\', "/"))
+        .collect();
+    let mut out = Vec::new();
+    for entry in &entries {
+        if entry.kind != git::EntryKind::Symlink {
+            continue;
+        }
+        let link = String::from_utf8_lossy(&entry.path).replace('\\', "/");
+        if !changed.contains(link.as_str()) {
+            continue;
+        }
+        let Ok(Some(target)) = git::show_file(root, tree.as_str(), &link) else {
+            continue;
+        };
+        let Some(dir) = resolve_symlink_dir(&link, target.trim()) else {
+            continue;
+        };
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        for file in &files {
+            if let Some(rel) = file.strip_prefix(&prefix) {
+                if !rel.is_empty() && rel != link {
+                    out.push(Touched::path(&format!("{link}/{rel}")));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The repository-relative directory a symlink at `link` resolving to `target` points to, kept
+/// inside the repository; `None` for an absolute target or one that climbs above the root.
+fn resolve_symlink_dir(link: &str, target: &str) -> Option<String> {
+    if target.is_empty() || target.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = link.split('/').collect();
+    parts.pop();
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    Some(parts.join("/"))
 }

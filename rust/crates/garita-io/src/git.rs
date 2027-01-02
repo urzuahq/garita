@@ -35,10 +35,22 @@ pub enum GitError {
     NotARepository,
     #[error("`{0}` does not name a commit in this repository")]
     RefNotFound(String),
+    /// A bare name several ref namespaces hold at once, such as a pushed tag and a remote-tracking
+    /// branch of the same name: git would read the tag, so it is refused rather than resolved.
+    #[error(
+        "`{name}` is ambiguous; it names {refs}. Name the full ref, such as refs/remotes/origin/main"
+    )]
+    Ambiguous { name: String, refs: String },
     #[error("this is a shallow clone, so the merge base with `{0}` is not here")]
     Shallow(String),
     #[error("`{0}` shares no history with HEAD")]
     NoMergeBase(String),
+    /// HEAD and the base share more than one merge base (a criss-cross history), so no single
+    /// commit the change was cut from can be read; refused rather than resolved to one.
+    #[error(
+        "HEAD and `{0}` have more than one merge base, so which commits the change added cannot be read"
+    )]
+    ManyMergeBases(String),
     #[error("`git {args}` failed ({status}): {stderr}")]
     Failed {
         args: String,
@@ -584,8 +596,61 @@ pub fn merge_base(root: &Path, base: &str) -> Result<ObjectId, GitError> {
     tip_and_merge_base(root, base).map(|(_, merge_base)| merge_base)
 }
 
+/// Whether a single ref holds `full` (a fully-qualified `refs/...` name).
+fn ref_exists(root: &Path, full: &str) -> Result<bool, GitError> {
+    let mut cmd = command(root);
+    cmd.args(["show-ref", "--verify", "--quiet", full]);
+    let (desc, out) = output(cmd)?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(failed(desc, &out)),
+    }
+}
+
+/// The full refs a name resolves to, in git's own precedence order. A name already under `refs/`
+/// is checked as the one ref it is. For any other name, every namespace git would try is checked,
+/// so a bare name several hold at once (a tag and a remote-tracking branch, say) yields more than
+/// one. A name no ref holds, such as a raw object id, yields none.
+pub fn matching_refs(root: &Path, name: &str) -> Result<Vec<String>, GitError> {
+    let candidates: Vec<String> = if name.starts_with("refs/") {
+        vec![name.to_string()]
+    } else {
+        [
+            format!("refs/{name}"),
+            format!("refs/tags/{name}"),
+            format!("refs/heads/{name}"),
+            format!("refs/remotes/{name}"),
+            format!("refs/remotes/{name}/HEAD"),
+        ]
+        .into()
+    };
+    let mut found = Vec::new();
+    for candidate in candidates {
+        if ref_exists(root, &candidate)? {
+            found.push(candidate);
+        }
+    }
+    Ok(found)
+}
+
+/// Refuses `base` when it is a bare name that more than one ref namespace holds: git would resolve
+/// it to the highest-precedence match (a tag over a remote-tracking branch), so the only safe
+/// reading is to refuse it and have the caller name the full ref.
+fn ensure_unambiguous(root: &Path, base: &str) -> Result<(), GitError> {
+    let refs = matching_refs(root, base)?;
+    if refs.len() > 1 {
+        return Err(GitError::Ambiguous {
+            name: base.to_string(),
+            refs: refs.join(", "),
+        });
+    }
+    Ok(())
+}
+
 /// The commit `base` names and its merge base with HEAD, both from one reading of `base`.
 pub fn tip_and_merge_base(root: &Path, base: &str) -> Result<(ObjectId, ObjectId), GitError> {
+    ensure_unambiguous(root, base)?;
     let spec = format!("{base}^{{commit}}");
     let mut verify = command(root);
     verify.args([
@@ -601,7 +666,13 @@ pub fn tip_and_merge_base(root: &Path, base: &str) -> Result<(ObjectId, ObjectId
     }
     let tip = object_id("rev-parse", &out.stdout)?;
     let mut cmd = command(root);
-    cmd.args(["merge-base", "HEAD", "--end-of-options", tip.as_str()]);
+    cmd.args([
+        "merge-base",
+        "--all",
+        "HEAD",
+        "--end-of-options",
+        tip.as_str(),
+    ]);
     let (desc, out) = output(cmd)?;
     if !out.status.success() {
         if is_shallow(root)? {
@@ -612,7 +683,17 @@ pub fn tip_and_merge_base(root: &Path, base: &str) -> Result<(ObjectId, ObjectId
             _ => Err(failed(desc, &out)),
         };
     }
-    Ok((tip, object_id("merge-base", &out.stdout)?))
+    // More than one merge base (a criss-cross history) leaves no single commit the change was cut
+    // from, so which paths it added cannot be read reliably: refuse rather than pick one of them.
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut bases = stdout.lines().filter(|l| !l.trim().is_empty());
+    let first = bases
+        .next()
+        .ok_or_else(|| GitError::NoMergeBase(base.to_string()))?;
+    if bases.next().is_some() {
+        return Err(GitError::ManyMergeBases(base.to_string()));
+    }
+    Ok((tip, object_id("merge-base", first.as_bytes())?))
 }
 
 /// A worktree at a commit with nothing checked out, so its HEAD names the commit and no file of

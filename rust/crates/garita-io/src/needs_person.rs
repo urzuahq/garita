@@ -62,10 +62,32 @@ struct Located {
     hostname: Option<String>,
 }
 
+/// The single branch ref `target` names, never a bare name git would read as a pushed tag of the
+/// same name: the target is a branch, so a tag standing in for it, or an ambiguous name, is refused.
+fn branch_ref(root: &Path, target: &str) -> Result<String, RunError> {
+    match git::matching_refs(root, target)
+        .map_err(|e| RunError::environment(e.to_string()))?
+        .as_slice()
+    {
+        [] => Err(RunError::usage(format!(
+            "the target `{target}` names no ref; fetch it first"
+        ))),
+        [one] if one.starts_with("refs/tags/") => Err(RunError::usage(format!(
+            "the target `{target}` names the tag `{one}`, not a branch; name the branch, such as refs/remotes/origin/main"
+        ))),
+        [one] => Ok(one.clone()),
+        many => Err(RunError::usage(format!(
+            "the target `{target}` is ambiguous; it names {}. Name the full ref, such as refs/remotes/origin/main",
+            many.join(", ")
+        ))),
+    }
+}
+
 fn locate(request: &Request) -> Result<Located, RunError> {
     let root = git::root(&request.dir).map_err(|e| RunError::environment(e.to_string()))?;
     let target = &request.target;
-    let tip = match git::resolve_commit(&root, target) {
+    let full = branch_ref(&root, target)?;
+    let tip = match git::resolve_commit(&root, &full) {
         Ok(Some(tip)) => tip,
         Ok(None) => {
             return Err(RunError::usage(format!(
@@ -75,7 +97,7 @@ fn locate(request: &Request) -> Result<Located, RunError> {
         Err(e) => return Err(RunError::environment(e.to_string())),
     };
     let (remote, branch) =
-        split_ref(&root, target).map_err(|e| RunError::environment(e.to_string()))?;
+        split_ref(&root, &full).map_err(|e| RunError::environment(e.to_string()))?;
     let Some(branch) = branch else {
         return Err(RunError::usage(format!(
             "the target `{target}` names no branch; name it, such as origin/main"
@@ -383,9 +405,12 @@ fn content_needs(
     let report: Value = serde_json::from_str(&text)
         .map_err(|e| format!("the needs report {shown} is not JSON: {e}"))?;
     let status = report["status"].as_str().unwrap_or_default();
+    // The status is the tool's own word (RFC-13 §5); garita takes only `not-run` (and a missing or
+    // errored status) as "did not complete", never enforcing a vocabulary on it.
     if status.is_empty() || status == "not-run" || !report["error"].is_null() {
         return Err(format!(
-            "the needs report {shown} has status `{status}`, so its findings may be missing"
+            "the needs report {shown} has status `{}`, so its findings may be missing",
+            escape(status)
         ));
     }
     match report["commit"].as_str() {
@@ -407,12 +432,8 @@ fn content_needs(
     let mut out = Vec::new();
     for f in findings {
         let Some(needs) = f.get("needs").filter(|n| !n.is_null()) else {
-            let rule = f["rule"].as_str().unwrap_or_default();
-            if rule.rsplit('/').next() == Some(DECIDER_RULE) {
-                return Err(format!(
-                    "the needs report {shown} has a `{rule}` finding that names no group, so \
-                     there is no group whose approvals could meet it"
-                ));
+            if let Some(need) = need_without_group(f, &shown)? {
+                out.push(need);
             }
             continue;
         };
@@ -423,15 +444,15 @@ fn content_needs(
         let rule = f["rule"].as_str().unwrap_or("?");
         let place = f["file"]
             .as_str()
-            .map_or_else(String::new, |p| format!(" in `{p}`"));
-        let from = format!("`{rule}`{place}");
-        let group = group.to_string();
+            .map_or_else(String::new, |p| format!(" in `{}`", escape(p)));
+        let from = format!("`{}`{place}", escape(rule));
+        let group = escape(group);
         let mut unknown: Vec<String> = needs
             .as_object()
             .into_iter()
             .flat_map(|o| o.keys())
             .filter(|k| !NEED_FIELDS.contains(&k.as_str()))
-            .cloned()
+            .map(|k| escape(k))
             .collect();
         let logins = logins(&needs["logins"]).unwrap_or_else(|| {
             unknown.push("logins".to_string());
@@ -457,6 +478,49 @@ fn content_needs(
         });
     }
     Ok(out)
+}
+
+/// Renders an untrusted name from the needs report for a message or status line: the backslash and
+/// any control character become visible escapes, so a crafted name cannot hide text or forge
+/// structure in what garita prints.
+fn escape(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            c if c.is_control() => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The need a finding with no `needs` object implies: `Err` for a decider finding that names no
+/// group (approvals could never meet it), an unreadable-record need for any other error finding (a
+/// record the check could not read needs a person, never a silent pass), or `None` to skip it.
+fn need_without_group(f: &Value, shown: &dyn std::fmt::Display) -> Result<Option<Need>, String> {
+    let rule = f["rule"].as_str().unwrap_or_default();
+    if rule.rsplit('/').next() == Some(DECIDER_RULE) {
+        return Err(format!(
+            "the needs report {shown} has a `{}` finding that names no group, so there is no \
+             group whose approvals could meet it",
+            escape(rule)
+        ));
+    }
+    if f["severity"].as_str() != Some("error") {
+        return Ok(None);
+    }
+    let place = f["file"]
+        .as_str()
+        .map_or_else(String::new, |p| format!(" in `{}`", escape(p)));
+    let message = f["message"]
+        .as_str()
+        .unwrap_or("a record could not be read");
+    Ok(Some(Need::Unreadable(format!(
+        "a record `{}`{place} could not be read: {}",
+        escape(rule),
+        escape(message)
+    ))))
 }
 
 /// The logins a need lists: none when it has no list, `None` when it is not a list of names.

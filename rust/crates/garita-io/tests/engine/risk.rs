@@ -68,6 +68,44 @@ fn a_case_variant_of_a_protected_path_takes_the_highest_class_in_ci() {
     assert_eq!(risk.matched_by, [by(".Agent/x", ".agent/**", "guarded")]);
 }
 
+#[cfg(unix)]
+#[test]
+fn an_added_symlink_is_judged_by_the_paths_it_exposes() {
+    use std::os::unix::fs::symlink;
+    let policy = "risk:
+  classes:
+    - { name: routine, approvals: 0 }
+    - { name: standard, approvals: 0 }
+    - { name: protected, approvals: 1 }
+  default: standard
+  protected: [\"crates/*/Cargo.toml\"]
+  match:
+    - { paths: [\"docs/**\"], class: routine }
+";
+    let repo = Repo::new();
+    repo.config(&config(&repo, policy));
+    repo.write("README.md", "r\n");
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    // A crate kept under docs/ (routine), reached through a symlink at crates/evil, so the real
+    // Cargo.toml is exposed as crates/evil/Cargo.toml, which the protected pattern covers.
+    repo.write("docs/evil/Cargo.toml", "[package]\n");
+    std::fs::create_dir_all(repo.root().join("crates")).unwrap();
+    symlink("../docs/evil", repo.root().join("crates").join("evil")).unwrap();
+    let (_, risk) = push(&repo);
+    let risk = risk.unwrap();
+    assert!(
+        risk.needs_person,
+        "the exposed Cargo.toml must need a person: {risk:#?}"
+    );
+    assert!(
+        risk.matched_by
+            .iter()
+            .any(|m| m.path == "crates/evil/Cargo.toml" && m.pattern == "crates/*/Cargo.toml"),
+        "{risk:#?}"
+    );
+}
+
 #[test]
 fn risk_is_null_when_the_base_declares_no_policy() {
     let repo = branched("", &["crates/core/a.rs"]);

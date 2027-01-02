@@ -480,6 +480,54 @@ fn a_decider_finding_that_names_no_group_keeps_the_status_failing() {
 }
 
 #[test]
+fn a_record_the_check_could_not_read_needs_a_person() {
+    let repo = repo_with(NATIVE);
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("docs");
+    let h = head(&repo);
+    let mut req = request(&repo);
+    // An error finding with no group means a record the check could not read. It must count as
+    // needing a person, never a silent pass.
+    req.needs = Some(write_report(
+        &repo,
+        &json!({
+            "status": "findings-present",
+            "commit": h,
+            "blocking": true,
+            "findings": [{
+                "rule": "record.unreadable",
+                "severity": "error",
+                "file": "docs/rfc/RFC-2.md",
+                "message": "duplicate key `Status`",
+            }],
+        }),
+    ));
+    let forge = Recorded::at(&h).approved_by(201, "decider", &h);
+    let report = needs_person_with(&req, &forge).report;
+    assert_eq!(report.status, RunStatus::Fail, "{report:#?}");
+    assert!(
+        rules(&report).contains(&"needs-person/class-unreadable"),
+        "{report:#?}"
+    );
+    assert_eq!(posted_state(&forge), "failure");
+}
+
+#[test]
+fn a_target_shadowed_by_a_pushed_tag_does_not_run() {
+    let repo = repo();
+    repo.write("src/lib.rs", "fn lib() { 1; }\n");
+    repo.commit_all("lib");
+    let h = head(&repo);
+    // `origin/main` now names both the remote-tracking branch and this tag; git would read the
+    // tag, so the target is refused rather than judged against a pushable ref.
+    repo.git(&["tag", "origin/main", "HEAD"]);
+    let forge = Recorded::at(&h);
+    let report = judged(&repo, &forge);
+    assert_eq!(report.status, RunStatus::NotRun, "{report:#?}");
+    assert!(forge.posted.borrow().is_empty());
+}
+
+#[test]
 fn a_target_policy_with_a_native_check_and_no_needs_report_keeps_the_status_failing() {
     let repo = repo_with(NATIVE);
     repo.write("docs/a.md", "a\n");
