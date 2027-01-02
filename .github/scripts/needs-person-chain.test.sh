@@ -62,7 +62,7 @@ need(found("pull_request_target") == "prs=[3]", "a push to a pull request does n
 post = poster["jobs"]["post"]
 need(post["needs"] == ["prs", "build"] and "if" not in post, "the poster may skip what it found")
 judge = next(s for s in post["steps"] if s.get("name") == "judge and post")
-need('needs-person --pr "$PR" --target origin/main' in judge["run"],
+need('needs-person --pr "$PR" --target refs/remotes/origin/main' in judge["run"],
      "the judge step does not take the target from its own flag")
 EOF
 

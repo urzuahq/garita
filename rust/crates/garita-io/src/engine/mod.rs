@@ -6,6 +6,7 @@ mod exec;
 pub(crate) mod finding;
 mod judge;
 mod judge_query;
+mod links;
 pub(crate) mod native;
 mod plan;
 mod policy;

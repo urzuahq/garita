@@ -41,8 +41,8 @@ jobs:
         run: |
           verdict=false
           if [ "$EVENT" = pull_request ] \
-            && git show "origin/$BASE_REF:.github/scripts/docs-only.sh" >"$RUNNER_TEMP/docs-only.sh" \
-            && got="$(bash "$RUNNER_TEMP/docs-only.sh" "origin/$BASE_REF" "$HEAD_SHA")" \
+            && git show "refs/remotes/origin/$BASE_REF:.github/scripts/docs-only.sh" >"$RUNNER_TEMP/docs-only.sh" \
+            && got="$(bash "$RUNNER_TEMP/docs-only.sh" "refs/remotes/origin/$BASE_REF" "$HEAD_SHA")" \
             && [ "$got" = true ]; then
             verdict=true
           fi

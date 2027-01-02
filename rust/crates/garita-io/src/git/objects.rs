@@ -42,6 +42,14 @@ impl Objects {
         if rev.starts_with('-') {
             return Err(unexpected("rev-parse", format!("{rev} starts with -")));
         }
+        // git would read a tag that holds the whole name when the ref itself is not here.
+        if rev.starts_with("refs/") {
+            let mut cmd = command(&self.root);
+            cmd.args(["show-ref", "--verify", "--hash", rev]);
+            if super::trimmed(&run_until_codes(cmd, deadline, &[0, 1, 128])?).is_empty() {
+                return Ok(None);
+            }
+        }
         let spec = format!("{rev}^{{commit}}");
         let mut cmd = command(&self.root);
         cmd.args(["rev-parse", "--verify", "--quiet", &spec]);

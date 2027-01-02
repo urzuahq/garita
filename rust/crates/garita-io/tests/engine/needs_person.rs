@@ -479,6 +479,83 @@ fn a_decider_finding_that_names_no_group_keeps_the_status_failing() {
     }
 }
 
+/// What one error finding with no `needs` does to the status of a change to a document.
+fn with_finding(finding: &Value) -> (Report, String) {
+    let repo = repo_with(NATIVE);
+    repo.write("docs/a.md", "a\n");
+    repo.commit_all("docs");
+    let h = head(&repo);
+    let mut req = request(&repo);
+    req.needs = Some(write_report(
+        &repo,
+        &json!({ "status": "findings-present", "commit": h, "findings": [finding] }),
+    ));
+    let forge = Recorded::at(&h).approved_by(201, "decider", &h);
+    let report = needs_person_with(&req, &forge).report;
+    let state = posted_state(&forge).to_string();
+    (report, state)
+}
+
+#[test]
+fn a_record_urzua_could_not_read_needs_a_person() {
+    for finding in [
+        json!({ "rule": "header.required-fields", "severity": "error", "file": "docs/rfc/RFC-2.md",
+            "message": "no header-shaped region found -- YAML parse error: duplicate entry with key \"Status\"" }),
+        json!({ "rule": "identity.record-symlink-escapes", "severity": "warning", "file": "docs/rfc/RFC-2.md",
+            "message": "is a symlink" }),
+    ] {
+        let (report, state) = with_finding(&finding);
+        assert!(
+            rules(&report).contains(&"needs-person/class-unreadable"),
+            "{report:#?}"
+        );
+        assert_eq!(state, "failure");
+    }
+}
+
+#[test]
+fn a_finding_on_a_record_urzua_read_asks_for_nobody() {
+    for finding in [
+        json!({ "rule": "section.required", "severity": "error", "file": "docs/rfc/RFC-2.md",
+            "message": "required section `## Motivation` is missing" }),
+        json!({ "rule": "header.required-fields", "severity": "error", "file": "docs/rfc/RFC-2.md",
+            "message": "missing required header field 'Date'",
+            "suggested_action": { "kind": "edit-field", "op": "set" } }),
+    ] {
+        let (report, state) = with_finding(&finding);
+        assert_eq!(
+            rules(&report),
+            ["needs-person/forge-reviews"],
+            "{report:#?}"
+        );
+        assert_eq!(state, "success");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_folder_keeps_the_status_failing() {
+    let repo = repo();
+    std::os::unix::fs::symlink("../src", repo.root().join("docs/src")).unwrap();
+    repo.commit_all("link");
+    assert_fails_with(&repo, "needs-person/escalation");
+}
+
+#[test]
+fn a_target_shadowed_by_a_pushed_tag_does_not_run() {
+    let repo = repo();
+    repo.write("src/lib.rs", "fn lib() { 1; }\n");
+    repo.commit_all("lib");
+    let h = head(&repo);
+    // `origin/main` now names both the remote-tracking branch and this tag; git would read the
+    // tag, so the target is refused rather than judged against a pushable ref.
+    repo.git(&["tag", "origin/main", "HEAD"]);
+    let forge = Recorded::at(&h);
+    let report = judged(&repo, &forge);
+    assert_eq!(report.status, RunStatus::NotRun, "{report:#?}");
+    assert!(forge.posted.borrow().is_empty());
+}
+
 #[test]
 fn a_target_policy_with_a_native_check_and_no_needs_report_keeps_the_status_failing() {
     let repo = repo_with(NATIVE);

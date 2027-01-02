@@ -21,7 +21,7 @@ mod tree;
 
 pub use isolated::{Isolated, autocrlf, object_format, objects_dir, version};
 pub use objects::{Objects, top_level};
-pub use tree::{EntryKind, TreeEntry, cat_blobs, diff_files, ls_tree};
+pub use tree::{EntryKind, TreeEntry, cat_blobs, diff_files, ls_modes, ls_tree};
 
 const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
@@ -35,10 +35,27 @@ pub enum GitError {
     NotARepository,
     #[error("`{0}` does not name a commit in this repository")]
     RefNotFound(String),
+    /// A bare name several ref namespaces hold at once, such as a pushed tag and a remote-tracking
+    /// branch of the same name: git would read the tag, so it is refused rather than resolved.
+    #[error(
+        "`{name}` is ambiguous; it names {refs}. Name the full ref, such as refs/remotes/origin/main"
+    )]
+    Ambiguous { name: String, refs: String },
+    /// A tag or local branch has the name of a branch of a remote that is not here under that name.
+    #[error(
+        "`{name}` is only `{found}` here, which can't stand in for a remote's branch; fetch the branch and name it, such as refs/remotes/origin/main, or name `{found}` itself"
+    )]
+    StandIn { name: String, found: String },
     #[error("this is a shallow clone, so the merge base with `{0}` is not here")]
     Shallow(String),
     #[error("`{0}` shares no history with HEAD")]
     NoMergeBase(String),
+    /// HEAD and the base share more than one merge base (a criss-cross history), so no single
+    /// commit the change was cut from can be read; refused rather than resolved to one.
+    #[error(
+        "HEAD and `{0}` have more than one merge base, so which commits the change added cannot be read; merge `{0}` into the branch, or rebase the branch on it, and run again"
+    )]
+    ManyMergeBases(String),
     #[error("`git {args}` failed ({status}): {stderr}")]
     Failed {
         args: String,
@@ -584,24 +601,135 @@ pub fn merge_base(root: &Path, base: &str) -> Result<ObjectId, GitError> {
     tip_and_merge_base(root, base).map(|(_, merge_base)| merge_base)
 }
 
+/// Whether a single ref holds `full` (a fully-qualified `refs/...` name).
+fn ref_exists(root: &Path, full: &str) -> Result<bool, GitError> {
+    let mut cmd = command(root);
+    cmd.args(["show-ref", "--verify", "--quiet", full]);
+    let (desc, out) = output(cmd)?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(failed(desc, &out)),
+    }
+}
+
+/// The full refs a name resolves to, in git's own precedence order. A name already under `refs/`
+/// is checked as the one ref it is. For any other name, every namespace git would try is checked,
+/// so a bare name several hold at once (a tag and a remote-tracking branch, say) yields more than
+/// one. A name no ref holds, such as a raw object id, yields none.
+pub fn matching_refs(root: &Path, name: &str) -> Result<Vec<String>, GitError> {
+    if name.starts_with("refs/") {
+        return Ok(if ref_exists(root, name)? {
+            vec![name.to_string()]
+        } else {
+            Vec::new()
+        });
+    }
+    let candidates = [
+        format!("refs/{name}"),
+        format!("refs/tags/{name}"),
+        format!("refs/heads/{name}"),
+        format!("refs/remotes/{name}"),
+        format!("refs/remotes/{name}/HEAD"),
+    ];
+    let mut args = vec!["for-each-ref", "--format=%(refname)", "--"];
+    args.extend(candidates.iter().map(String::as_str));
+    let out = run(root, args)?;
+    let held: HashSet<String> = String::from_utf8_lossy(&out)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    Ok(candidates
+        .into_iter()
+        .filter(|c| held.contains(c))
+        .collect())
+}
+
+/// `rev` with the name it starts from replaced by the one full ref that holds it, so git can't
+/// read another: `None` when it is a full ref that isn't here. A name several refs hold, and a tag
+/// or local branch that has the place of a remote's branch, are refused.
+fn exact(root: &Path, rev: &str) -> Result<Option<String>, GitError> {
+    let end = [rev.find(['^', '~', ':']), rev.find("@{")]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(rev.len());
+    let (name, suffix) = rev.split_at(end);
+    let as_written = || Ok(Some(rev.to_string()));
+    if name.is_empty() || matches!(name, "@" | "HEAD") || name.parse::<ObjectId>().is_ok() {
+        return as_written();
+    }
+    let refs = matching_refs(root, name)?;
+    let ambiguous = |refs: String| GitError::Ambiguous {
+        name: name.to_string(),
+        refs,
+    };
+    let one = match refs.as_slice() {
+        [] if name.starts_with("refs/") => return Ok(None),
+        [] => return as_written(),
+        [one] => one,
+        many => return Err(ambiguous(many.join(", "))),
+    };
+    if name.starts_with("refs/") {
+        return as_written();
+    }
+    if !one.starts_with("refs/remotes/") && takes_a_branchs_place(root, name, one)? {
+        return Err(GitError::StandIn {
+            name: name.to_string(),
+            found: one.clone(),
+        });
+    }
+    let hex = (4..40).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_hexdigit());
+    if hex && !run(root, ["rev-parse", &format!("--disambiguate={name}")])?.is_empty() {
+        return Err(ambiguous(format!("{one} and the short id of an object")));
+    }
+    // git reads `@{upstream}` and its like only after a branch's short name.
+    let dated = suffix.strip_prefix("@{").and_then(|s| s.chars().next());
+    if dated.is_some_and(|c| !c.is_ascii_digit()) {
+        return as_written();
+    }
+    Ok(Some(format!("{one}{suffix}")))
+}
+
+/// Whether `name`, held by the tag or local branch `one` alone, is how a remote's branch or a
+/// local one is named.
+fn takes_a_branchs_place(root: &Path, name: &str, one: &str) -> Result<bool, GitError> {
+    let first = name.split_once('/').map(|(first, _)| first);
+    let remotes = remotes(root)?;
+    if first.is_some_and(|f| remotes.iter().any(|r| r == f)) {
+        return Ok(true);
+    }
+    if !one.starts_with("refs/tags/") || first == Some("tags") {
+        return Ok(false);
+    }
+    if matches!(first, Some("heads" | "remotes")) {
+        return Ok(true);
+    }
+    for remote in &remotes {
+        if ref_exists(root, &format!("refs/remotes/{remote}/{name}"))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The commit `base` names and its merge base with HEAD, both from one reading of `base`.
 pub fn tip_and_merge_base(root: &Path, base: &str) -> Result<(ObjectId, ObjectId), GitError> {
-    let spec = format!("{base}^{{commit}}");
-    let mut verify = command(root);
-    verify.args([
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        "--end-of-options",
-        &spec,
-    ]);
-    let out = output(verify)?.1;
-    if !out.status.success() {
-        return Err(GitError::RefNotFound(base.to_string()));
-    }
-    let tip = object_id("rev-parse", &out.stdout)?;
+    let tip = match resolve_commit(root, base) {
+        Ok(Some(tip)) => tip,
+        Ok(None) | Err(GitError::Failed { .. }) => {
+            return Err(GitError::RefNotFound(base.to_string()));
+        }
+        Err(e) => return Err(e),
+    };
     let mut cmd = command(root);
-    cmd.args(["merge-base", "HEAD", "--end-of-options", tip.as_str()]);
+    cmd.args([
+        "merge-base",
+        "--all",
+        "HEAD",
+        "--end-of-options",
+        tip.as_str(),
+    ]);
     let (desc, out) = output(cmd)?;
     if !out.status.success() {
         if is_shallow(root)? {
@@ -612,7 +740,17 @@ pub fn tip_and_merge_base(root: &Path, base: &str) -> Result<(ObjectId, ObjectId
             _ => Err(failed(desc, &out)),
         };
     }
-    Ok((tip, object_id("merge-base", &out.stdout)?))
+    // More than one merge base (a criss-cross history) leaves no single commit the change was cut
+    // from, so which paths it added cannot be read reliably: refuse rather than pick one of them.
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut bases = stdout.lines().filter(|l| !l.trim().is_empty());
+    let first = bases
+        .next()
+        .ok_or_else(|| GitError::NoMergeBase(base.to_string()))?;
+    if bases.next().is_some() {
+        return Err(GitError::ManyMergeBases(base.to_string()));
+    }
+    Ok((tip, object_id("merge-base", first.as_bytes())?))
 }
 
 /// A worktree at a commit with nothing checked out, so its HEAD names the commit and no file of
@@ -664,9 +802,12 @@ impl Drop for Unchecked {
     }
 }
 
-/// Every tracked file in the index, once each.
-/// The commit `rev` names, or `None` when it names none.
+/// The commit `rev` names, or `None` when it names none. A full ref is that ref or nothing, and a
+/// short name only the one ref that holds it.
 pub fn resolve_commit(root: &Path, rev: &str) -> Result<Option<ObjectId>, GitError> {
+    let Some(rev) = exact(root, rev)? else {
+        return Ok(None);
+    };
     let spec = format!("{rev}^{{commit}}");
     let mut cmd = command(root);
     cmd.args([

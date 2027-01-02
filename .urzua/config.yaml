@@ -153,7 +153,7 @@ rules:
   type.dir-matches-nothing: warn
   identity.collision: warn
   identity.open-pr-collision: warn
-  type.record-outside-declared-dir: warn
+  type.record-outside-declared-dir: error
   config.companion-declaration-missing: warn
   config.pointer-declaration-missing: warn
   config.pointer-field-not-known: warn

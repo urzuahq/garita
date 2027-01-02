@@ -160,6 +160,15 @@ fi
 fresh; (cd "$r" && g checkout -q --orphan lone && printf 'x\n' >docs/rfc/a.md && g add -A && g commit -qm lone)
 expect "exit 2" "no merge base" "$r" main lone
 
+fresh; printf 'b\n' >"$r/docs/rfc/b.md"; commit "$r"
+(cd "$r" && g checkout -q main && printf 'c\n' >docs/rfc/c.md && g add -A && g commit -qm main && g tag m \
+  && g merge -q --no-ff -m x pr && g checkout -q pr && g merge -q --no-ff -m y m)
+expect "exit 2" "several merge bases" "$r"
+
+fresh; printf 'more\n' >>"$r/docs/rfc/a.md"; commit "$r"
+(cd "$r" && g update-ref refs/tags/refs/remotes/origin/main main)
+expect "exit 2" "a tag named as the full ref that is missing" "$r" refs/remotes/origin/main
+
 fresh
 expect "exit 2" "a base that is not a commit" "$r" nope pr
 expect "exit 2" "a head that is not a commit" "$r" main nope

@@ -44,6 +44,21 @@ pub fn ls_tree(
     entries(&run_until(cmd, deadline)?)
 }
 
+/// Every entry of `tree`, recursively: its mode as git writes it, its object and its path.
+pub fn ls_modes(
+    root: &Path,
+    tree: &ObjectId,
+    deadline: Instant,
+) -> Result<Vec<(String, String, Vec<u8>)>, GitError> {
+    let mut cmd = command(root);
+    cmd.args(["ls-tree", "-r", "-z", "--full-tree", tree.as_str()]);
+    run_until(cmd, deadline)?
+        .split(|b| *b == 0)
+        .filter(|line| !line.is_empty())
+        .map(fields)
+        .collect()
+}
+
 /// The entries `git ls-tree -r -z` printed.
 pub(super) fn entries(out: &[u8]) -> Result<Vec<TreeEntry>, GitError> {
     out.split(|b| *b == 0)
@@ -52,11 +67,15 @@ pub(super) fn entries(out: &[u8]) -> Result<Vec<TreeEntry>, GitError> {
         .collect()
 }
 
-fn entry(line: &[u8]) -> Result<TreeEntry, GitError> {
-    let unexpected = || GitError::Unexpected {
+fn unexpected(line: &[u8]) -> GitError {
+    GitError::Unexpected {
         args: "ls-tree".to_string(),
         output: String::from_utf8_lossy(line).into_owned(),
-    };
+    }
+}
+
+fn fields(line: &[u8]) -> Result<(String, String, Vec<u8>), GitError> {
+    let unexpected = || unexpected(line);
     let tab = line
         .iter()
         .position(|b| *b == b'\t')
@@ -70,21 +89,22 @@ fn entry(line: &[u8]) -> Result<TreeEntry, GitError> {
     else {
         return Err(unexpected());
     };
-    let kind = match mode {
+    if path.is_empty() || oid.parse::<ObjectId>().is_err() {
+        return Err(unexpected());
+    }
+    Ok((mode.to_string(), oid.to_string(), path.to_vec()))
+}
+
+fn entry(line: &[u8]) -> Result<TreeEntry, GitError> {
+    let (mode, oid, path) = fields(line)?;
+    let kind = match mode.as_str() {
         "100644" => EntryKind::File { executable: false },
         "100755" => EntryKind::File { executable: true },
         "120000" => EntryKind::Symlink,
         "160000" => EntryKind::Gitlink,
-        _ => return Err(unexpected()),
+        _ => return Err(unexpected(line)),
     };
-    if path.is_empty() || oid.parse::<ObjectId>().is_err() {
-        return Err(unexpected());
-    }
-    Ok(TreeEntry {
-        kind,
-        oid: oid.to_string(),
-        path: path.to_vec(),
-    })
+    Ok(TreeEntry { kind, oid, path })
 }
 
 /// Streams each blob in `oids` to `sink` in order, killing git once `deadline` passes. A blob

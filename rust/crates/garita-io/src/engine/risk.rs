@@ -5,13 +5,15 @@ use std::path::Path;
 
 use garita_core::ObjectId;
 use garita_core::config::Config;
+use garita_core::forge::needs_person::shown;
 use garita_core::report::{
     Finding, Report, RequiredCheck, Risk, RunContext, RunError, Severity, Trigger,
 };
-use garita_core::risk::RiskPolicy;
+use garita_core::risk::{LINK_RULE, RiskPolicy};
 
 use super::checks;
 use super::finding::run_finding;
+use super::links;
 use super::scope;
 use super::session::requires_error;
 use super::weakening;
@@ -301,7 +303,25 @@ fn judged_by(
 ) -> Result<Judged, String> {
     let touched = git::touched_since(root, &at.merge_base, staged)
         .map_err(|e| format!("could not list the paths the change touches: {e}"))?;
-    let mut findings = Vec::new();
+    let opened = links::unread(root, &at.merge_base, at.tip.as_ref(), staged)
+        .map_err(|e| format!("could not read the change's symbolic links: {e}"))?;
+    let paths: Vec<String> = opened.iter().map(|o| o.path.clone()).collect();
+    let mut findings: Vec<Finding> = opened
+        .iter()
+        .map(|link| {
+            let path = shown(&link.path);
+            let message = if link.submodule {
+                format!(
+                    "the submodule `{path}` puts another repository's files at its path, so a person must read which commit it names"
+                )
+            } else {
+                format!(
+                    "the symbolic link `{path}` does not lead in one step to a file of this repository, so a person must read where it leads"
+                )
+            };
+            run_finding(Severity::Info, LINK_RULE, message)
+        })
+        .collect();
     let mut judge_by = |config: &Config| {
         let policy = config
             .risk
@@ -313,7 +333,8 @@ fn judged_by(
                 findings.push(finding);
             }
         }
-        policy.report(policy.escalate(policy.match_change(&touched), &found))
+        let matched = policy.escalate(policy.match_change(&touched), &found);
+        policy.report(policy.raise_links(matched, &paths))
     };
     let mut risk = judge_by(&base);
     if let Some(tip) = &tip {

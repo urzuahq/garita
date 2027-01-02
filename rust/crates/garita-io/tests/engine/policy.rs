@@ -270,6 +270,18 @@ fn base_a_fetched_ref_name_is_read_and_answered_by_its_commit() {
 }
 
 #[test]
+fn a_tag_that_holds_the_whole_ref_name_never_answers_for_a_missing_ref() {
+    let f = Fixture::new(POLICY);
+    f.git(&["update-ref", "refs/tags/refs/remotes/origin/main", "HEAD"]);
+    let report = engine::policy(&PolicyRequest {
+        base: "origin/main".to_string(),
+        ..f.request(&["src/a.rs", "docs/a.md"])
+    });
+    assert_eq!(report.status, RunStatus::NotRun, "{report:?}");
+    assert!(report.policy.is_none(), "{report:?}");
+}
+
+#[test]
 fn base_head_a_local_branch_or_any_other_revision_is_a_usage_error() {
     let f = Fixture::new(POLICY);
     let main = f.main();

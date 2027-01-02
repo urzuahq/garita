@@ -22,11 +22,18 @@ base="$1"
 head="$2"
 
 for rev in "$base" "$head"; do
+  # git would read a tag that holds the whole name when the ref itself is missing.
+  case "$rev" in
+    refs/*) git show-ref --verify --quiet "$rev" \
+      || { echo "docs-only: $rev is not a ref" >&2; exit 2; } ;;
+  esac
   git rev-parse --verify --quiet "$rev^{commit}" >/dev/null \
     || { echo "docs-only: $rev is not a commit" >&2; exit 2; }
 done
-mb="$(git merge-base "$base" "$head")" \
+mb="$(git merge-base --all "$base" "$head")" \
   || { echo "docs-only: $base and $head have no merge base" >&2; exit 2; }
+# With several, a diff from any one of them can leave out what the others changed.
+case "$mb" in *$'\n'*) echo "docs-only: $base and $head have several merge bases; merge $base into the branch" >&2; exit 2 ;; esac
 
 # Kinds of file that are documentation. Not docs/** whole: specs (*.tla,
 # *.qnt) and the config template live under docs/. Not *.md at any depth: a

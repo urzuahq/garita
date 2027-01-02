@@ -416,6 +416,115 @@ fn unrelated_history_has_no_merge_base() {
 }
 
 #[test]
+fn a_bare_base_that_names_both_a_tag_and_a_remote_branch_is_refused() {
+    let tmp = branched();
+    let r = tmp.path();
+    let main = g::resolve_commit(r, "main").unwrap().unwrap();
+    git(
+        r,
+        &["update-ref", "refs/remotes/origin/main", main.as_str()],
+    );
+    // A pushed tag of the same name git would read before the remote-tracking branch.
+    git(r, &["tag", "origin/main", "HEAD"]);
+    assert_eq!(
+        g::matching_refs(r, "origin/main").unwrap(),
+        ["refs/tags/origin/main", "refs/remotes/origin/main"]
+    );
+    assert!(matches!(
+        g::tip_and_merge_base(r, "origin/main"),
+        Err(GitError::Ambiguous { .. })
+    ));
+    // The full remote ref is unambiguous and resolves to the branch, not the tag.
+    let (tip, _) = g::tip_and_merge_base(r, "refs/remotes/origin/main").unwrap();
+    assert_eq!(tip, main);
+}
+
+#[test]
+fn a_tag_never_stands_in_for_a_remote_branch() {
+    let tmp = branched();
+    let r = tmp.path();
+    let full = "refs/remotes/origin/main";
+    let main = g::resolve_commit(r, "main").unwrap().unwrap();
+    git(r, &["remote", "add", "origin", "https://example.com/a.git"]);
+    git(r, &["update-ref", full, main.as_str()]);
+    git(r, &["tag", "origin/main", "HEAD"]);
+    for suffix in ["^0", "~0", "^{commit}"] {
+        let base = format!("origin/main{suffix}");
+        assert!(
+            matches!(g::resolve_commit(r, &base), Err(GitError::Ambiguous { .. })),
+            "{base}"
+        );
+    }
+    git(r, &["update-ref", "-d", full]);
+    assert!(matches!(
+        g::resolve_commit(r, "origin/main"),
+        Err(GitError::StandIn { .. })
+    ));
+    // A tag whose own name is the full ref: git reads it when the ref is missing.
+    git(
+        r,
+        &["update-ref", "refs/tags/refs/remotes/origin/main", "HEAD"],
+    );
+    assert_eq!(g::resolve_commit(r, full).unwrap(), None);
+    assert!(matches!(
+        g::tip_and_merge_base(r, full),
+        Err(GitError::RefNotFound(_))
+    ));
+}
+
+#[test]
+fn a_bare_tag_is_refused_only_where_a_remote_has_that_branch() {
+    let tmp = branched();
+    let r = tmp.path();
+    let main = g::resolve_commit(r, "main").unwrap().unwrap();
+    git(r, &["remote", "add", "origin", "https://example.com/a.git"]);
+    git(r, &["tag", "v1", "main"]);
+    for base in ["v1", "tags/v1", "refs/tags/v1", "main~0", main.as_str()] {
+        assert_eq!(
+            g::resolve_commit(r, base).unwrap(),
+            Some(main.clone()),
+            "{base}"
+        );
+    }
+    git(r, &["update-ref", "refs/remotes/origin/v1", "HEAD"]);
+    assert!(matches!(
+        g::resolve_commit(r, "v1"),
+        Err(GitError::StandIn { .. })
+    ));
+    let short = &main.as_str()[..8];
+    git(r, &["tag", short, "HEAD"]);
+    assert!(matches!(
+        g::resolve_commit(r, short),
+        Err(GitError::Ambiguous { .. })
+    ));
+}
+
+#[test]
+fn more_than_one_merge_base_is_refused() {
+    let tmp = TempDir::new();
+    let r = tmp.path();
+    init(r);
+    write(r, "a.txt", "a\n");
+    commit_all(r, "A");
+    git(r, &["switch", "-q", "-c", "x"]);
+    write(r, "b.txt", "b\n");
+    commit_all(r, "B");
+    git(r, &["switch", "-q", "-c", "y", "main"]);
+    write(r, "c.txt", "c\n");
+    commit_all(r, "C");
+    // A criss-cross: D and E each merge B and C, so HEAD and the base share two merge bases.
+    git(r, &["switch", "-q", "-c", "d", "x"]);
+    git(r, &["merge", "--no-ff", "--no-edit", "y"]);
+    git(r, &["switch", "-q", "-c", "e", "y"]);
+    git(r, &["merge", "--no-ff", "--no-edit", "x"]);
+    git(r, &["switch", "-q", "d"]);
+    assert!(matches!(
+        g::tip_and_merge_base(r, "e"),
+        Err(GitError::ManyMergeBases(_))
+    ));
+}
+
+#[test]
 fn hooks_dir_follows_core_hooks_path() {
     let tmp = messy();
     let r = tmp.path();
