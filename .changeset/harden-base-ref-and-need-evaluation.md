@@ -1,5 +1,5 @@
 ---
-default: patch
+default: major
 ---
 
 garita reads a change's base, its links and its records more strictly, and asks for a person where it used to guess.
