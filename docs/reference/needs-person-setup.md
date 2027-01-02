@@ -5,6 +5,12 @@ needs a person: a record or a protected path that urzua's gate covers, weakened 
 garita cannot read. [RFC-11 §6](../rfc/RFC-11-approvals-belong-to-the-forge.md) says why it works as
 it does. This page is how to give it to a repository that merges into `main`.
 
+**Symbolic links and submodules.** An added or changed link needs a person, unless it leads in one
+step to a file of the repository. So do a link whose file the pull request takes away, and an added or
+changed submodule. The person judges where it leads. An approval does not turn the check green for one
+yet ([RFC-11, open question 1](../rfc/RFC-11-approvals-belong-to-the-forge.md)): merging it takes the
+bypass. A file behind an unchanged link is judged by its own path alone.
+
 ## Before you start
 
 Three things must be out first. Until they are, install the check but do not require it: it stays red
@@ -15,6 +21,11 @@ on every protected path, whoever approves
 - A urzua release after 0.5.2, which names the group and its people on `diff.decider-required`.
 - A garita whose own `.github/workflows/needs-person.yml` runs that urzua without `--config`. Copy the
   file after that change, not before.
+
+Give every record type that a gate covers `required_fields` in `.urzua/config.yaml`. That rule is how
+urzua 0.5.8 and earlier say that a record's header could not be read, so for a type without it the
+check can miss a decision in a header urzua can't parse. Set `type.record-outside-declared-dir` to
+`error` too, or a record moved into a folder no type covers is only a warning.
 
 ## In a pull request, which an agent can write
 

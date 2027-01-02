@@ -28,6 +28,31 @@ const DESCRIPTION_MAX: usize = 140;
 
 const PUSHER: &str = "the pusher of the head";
 
+/// A name the change or a report chose, as garita prints it: a backslash, a control, format or
+/// separator character, and what Markdown or a mention reads, become visible escapes, so a name
+/// can't hide text, reorder it, or call anyone.
+pub fn shown(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut chars = name.chars().peekable();
+    while let Some(c) = chars.next() {
+        let hidden = matches!(c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{ffa0}'
+            | '\u{e0100}'..='\u{e01ef}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}');
+        let links = c == ']' && chars.peek() == Some(&'(');
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '`' | '@' | '<' | '>' => out.push_str(&format!("\\u{{{:x}}}", u32::from(c))),
+            c if c.is_control() || hidden || links => {
+                out.push_str(&format!("\\u{{{:x}}}", u32::from(c)))
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// One need the status covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Need {
@@ -82,7 +107,8 @@ impl Need {
             Need::OldPath { path, class } => (
                 "needs-person/old-path",
                 format!(
-                    "class `{class}` needs a person only through `{path}`, the old path of a file the change renames or deletes, and whether the forge asks its owners is not settled"
+                    "class `{class}` needs a person only through `{}`, the old path of a file the change renames or deletes, and whether the forge asks its owners is not settled",
+                    shown(path)
                 ),
             ),
             Need::BaseStricter { class } => (

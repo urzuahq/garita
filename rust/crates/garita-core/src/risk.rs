@@ -18,6 +18,9 @@ pub const BUILTIN_PROTECTED: [&str; 4] = [
     "**/*.[qQ][nN][tT]",
 ];
 
+/// The finding, and the `matched_by` rule, of a symbolic link or submodule that needs a person.
+pub const LINK_RULE: &str = "risk-link";
+
 /// The one built-in pattern a repository may release with `risk.release_builtin` (RFC-9 §2a).
 pub const RELEASABLE: &str = ".github/workflows/**";
 
@@ -132,6 +135,29 @@ pub struct Matched {
     pub source: RiskSource,
     pub matched_by: Vec<MatchedBy>,
     pub folded: Option<Box<Matched>>,
+}
+
+/// `matched` raised to class `top`, a floor, with `entries` joining what set it.
+fn raise(matched: Matched, top: usize, entries: Vec<MatchedBy>) -> Matched {
+    if top < matched.class {
+        return matched;
+    }
+    let mut out = if top > matched.class {
+        Matched {
+            class: top,
+            source: RiskSource::Escalated,
+            matched_by: Vec::new(),
+            folded: None,
+        }
+    } else {
+        matched
+    };
+    for entry in entries {
+        if !out.matched_by.contains(&entry) {
+            out.matched_by.push(entry);
+        }
+    }
+    out
 }
 
 impl RiskPolicy {
@@ -312,33 +338,46 @@ impl RiskPolicy {
         let Some(top) = hits.iter().map(|(e, _)| e.class).max() else {
             return matched;
         };
-        if top < matched.class {
-            return matched;
-        }
-        let mut out = if top > matched.class {
-            Matched {
-                class: top,
-                source: RiskSource::Escalated,
-                matched_by: Vec::new(),
-                folded: None,
-            }
-        } else {
-            matched
-        };
         let name = &self.classes[top].name;
-        for (e, w) in hits.into_iter().filter(|(e, _)| e.class == top) {
-            let entry = MatchedBy {
+        let entries = hits
+            .into_iter()
+            .filter(|(e, _)| e.class == top)
+            .map(|(e, w)| MatchedBy {
                 rule: Some(w.rule.rule_id()),
                 path: w.file.clone().unwrap_or_default(),
                 line: w.line,
                 pattern: e.rule.clone(),
                 class: name.clone(),
-            };
-            if !out.matched_by.contains(&entry) {
-                out.matched_by.push(entry);
-            }
+            })
+            .collect();
+        raise(matched, top, entries)
+    }
+
+    /// `matched` raised to the highest class when the change holds symbolic links or submodules a
+    /// person must read: `links` names each. Each arm is raised alone.
+    pub fn raise_links(&self, mut matched: Matched, links: &[String]) -> Matched {
+        if links.is_empty() {
+            return matched;
         }
-        out
+        let folded = matched
+            .folded
+            .take()
+            .map(|f| Box::new(self.raise_links(*f, links)));
+        let top = self.highest();
+        let entries = links
+            .iter()
+            .map(|path| MatchedBy {
+                rule: Some(LINK_RULE.to_string()),
+                path: path.clone(),
+                line: None,
+                pattern: LINK_RULE.to_string(),
+                class: self.classes[top].name.clone(),
+            })
+            .collect();
+        Matched {
+            folded,
+            ..raise(matched, top, entries)
+        }
     }
 
     /// The report's `risk` for a match, with no required checks yet: the class the order ranks

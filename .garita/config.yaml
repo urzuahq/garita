@@ -1,4 +1,5 @@
 schema_version: 1
+on_crash: fail
 risk:
   classes:
     - { name: routine, approvals: 0 }

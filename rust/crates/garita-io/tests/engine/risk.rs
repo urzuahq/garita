@@ -68,6 +68,159 @@ fn a_case_variant_of_a_protected_path_takes_the_highest_class_in_ci() {
     assert_eq!(risk.matched_by, [by(".Agent/x", ".agent/**", "guarded")]);
 }
 
+#[cfg(unix)]
+const LINKS: &str = "risk:
+  classes:
+    - { name: routine, approvals: 0 }
+    - { name: protected, approvals: 1 }
+  default: routine
+  protected: [\"crates/*/Cargo.toml\"]
+";
+
+#[cfg(unix)]
+fn link(repo: &Repo, target: &str, at: &str) {
+    let at = repo.root().join(at);
+    let _ = std::fs::remove_file(&at);
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(target, at).unwrap();
+}
+
+/// The links a person must read, by `risk-link` entry, for a change `edit` makes on `base`.
+#[cfg(unix)]
+fn opened(base: impl Fn(&Repo), edit: impl Fn(&Repo)) -> Vec<String> {
+    let repo = Repo::new();
+    repo.config(&config(&repo, LINKS));
+    repo.write("docs/i.md", "i\n");
+    repo.write("docs/pkg/r.md", "r\n");
+    base(&repo);
+    repo.commit_all("base");
+    repo.git(&["switch", "-q", "-c", "feature"]);
+    edit(&repo);
+    let (_, risk) = push(&repo);
+    let risk = risk.unwrap();
+    let links: Vec<String> = risk
+        .matched_by
+        .iter()
+        .filter(|m| m.rule.as_deref() == Some("risk-link"))
+        .map(|m| m.path.clone())
+        .collect();
+    assert_eq!(risk.needs_person, !links.is_empty(), "{risk:#?}");
+    assert_eq!(
+        risk.class.as_deref() == Some("protected"),
+        !links.is_empty()
+    );
+    links
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_that_does_not_lead_in_one_step_to_a_file_needs_a_person() {
+    for target in [
+        "../docs/pkg",
+        "../docs/pkg/",
+        "../docs/hop",
+        "../d/pkg",
+        "../docs/nowhere",
+        "../docs/../docs/i.md",
+        "../../r/docs/i.md",
+        "/docs/i.md",
+        "..",
+        "pkg",
+    ] {
+        let found = opened(
+            |r| {
+                link(r, "pkg", "docs/hop");
+                link(r, "docs", "d");
+            },
+            |r| link(r, target, "crates/pkg"),
+        );
+        assert_eq!(found, ["crates/pkg"], "{target}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_file_or_one_the_change_leaves_alone_needs_no_person() {
+    let none = |_: &Repo| {};
+    assert!(opened(none, |r| link(r, "../docs/i.md", "crates/i.md")).is_empty());
+    let folder = |r: &Repo| link(r, "../docs/pkg", "crates/pkg");
+    assert!(opened(folder, |r| r.write("docs/pkg/new.md", "n\n")).is_empty());
+    assert!(
+        opened(folder, |r| {
+            std::fs::remove_file(r.root().join("crates/pkg")).unwrap();
+        })
+        .is_empty()
+    );
+    assert_eq!(
+        opened(folder, |r| link(r, "../docs", "crates/pkg")),
+        ["crates/pkg"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_whose_file_the_change_takes_away_needs_a_person() {
+    let base = |r: &Repo| link(r, "../docs/i.md", "crates/pkg");
+    let gone = |r: &Repo| std::fs::remove_file(r.root().join("docs/i.md")).unwrap();
+    assert_eq!(opened(base, gone), ["crates/pkg"]);
+    let folder = |r: &Repo| {
+        gone(r);
+        r.write("docs/i.md/Cargo.toml", "[package]\n");
+    };
+    assert_eq!(opened(base, folder), ["crates/pkg"]);
+}
+
+/// The links a person must read in `change`, cut from the same base as `first`, which has since
+/// been merged into `main`.
+#[cfg(unix)]
+fn opened_after(first: impl Fn(&Repo), change: impl Fn(&Repo)) -> Vec<String> {
+    let repo = Repo::new();
+    repo.config(&config(&repo, LINKS));
+    repo.write("docs/i.md", "i\n");
+    repo.commit_all("base");
+    repo.git(&["branch", "feature"]);
+    first(&repo);
+    repo.commit_all("first");
+    repo.git(&["switch", "-q", "feature"]);
+    change(&repo);
+    let (_, risk) = push(&repo);
+    let risk = risk.unwrap();
+    risk.matched_by.into_iter().map(|m| m.path).collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_judged_by_what_the_merge_with_the_target_holds() {
+    let to_folder = |r: &Repo| {
+        std::fs::remove_file(r.root().join("docs/i.md")).unwrap();
+        r.write("docs/i.md/Cargo.toml", "[package]\n");
+    };
+    let to_file = |r: &Repo| link(r, "../docs/i.md", "crates/pkg");
+    assert_eq!(opened_after(to_folder, to_file), ["crates/pkg"]);
+    assert_eq!(opened_after(to_file, to_folder), ["crates/pkg"]);
+    let edit = |r: &Repo| r.write("docs/other.md", "o\n");
+    assert!(opened_after(to_file, edit).is_empty());
+    let folder_link = |r: &Repo| link(r, "../docs", "crates/pkg");
+    assert!(opened_after(folder_link, edit).is_empty());
+    assert!(opened_after(edit, to_file).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_added_or_changed_submodule_needs_a_person() {
+    let at = |commit: &'static str| {
+        move |r: &Repo| {
+            let entry = format!("160000,{},crates/pkg", commit.repeat(40));
+            r.git(&["update-index", "--add", "--cacheinfo", &entry]);
+            std::fs::create_dir_all(r.root().join("crates/pkg")).unwrap();
+        }
+    };
+    let none = |_: &Repo| {};
+    assert_eq!(opened(none, at("1")), ["crates/pkg"]);
+    assert_eq!(opened(at("1"), at("2")), ["crates/pkg"]);
+    assert!(opened(at("1"), |r| r.write("docs/n.md", "n\n")).is_empty());
+}
+
 #[test]
 fn risk_is_null_when_the_base_declares_no_policy() {
     let repo = branched("", &["crates/core/a.rs"]);

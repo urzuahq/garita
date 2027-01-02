@@ -1,4 +1,8 @@
 //! The `test-weakening` builtin: what a test file's diff deletes, skips or stops asserting (RFC-7).
+//!
+//! Known limitation: an early `return` (or a language's equivalent) added to the top of a test
+//! body makes the rest unreachable without touching any skip marker or assertion line, so it is
+//! not detected. Disabling a test that way is caught only by review, not by this builtin.
 
 use std::collections::{BTreeSet, HashMap};
 use std::num::NonZeroU64;
@@ -200,6 +204,8 @@ static RUST: LazyLock<Row> = LazyLock::new(|| Row {
         r"#\[cfg_attr\(.*\bignore\b",
         r"#\[should_panic\b",
         r"#\[cfg_attr\(.*\bshould_panic\b",
+        // Predicates that are never true, so the item they mark is never compiled.
+        r"#!?\[cfg\(\s*(any\(\s*\)|not\(\s*all\(\s*\)\s*\)|false)\s*\)\]",
         r"\b(todo|unimplemented)!\s*\(",
     ]),
     assertions: regexes(&[r"\b(debug_)?assert(_eq|_ne|_matches)?!\s*\("]),
@@ -215,6 +221,8 @@ static SCRIPT: LazyLock<Row> = LazyLock::new(|| Row {
         r"\.(skip|only|todo|fixme)\s*\(",
         r"(^|[^\w.$])(it|test)\.(failing|fails)\b",
         r"(^|[^\w.$])(xit|xdescribe|fit|fdescribe)\s*\(",
+        // Bracket access, such as `it["skip"](...)`, reaches the same modifiers as `it.skip`.
+        r#"(^|[^\w.$])(it|test|describe|suite)\s*\[\s*['"](skip|only|todo|fixme|failing|fails)['"]"#,
     ]),
     assertions: regexes(&[r"(^|[^\w.$])expect\s*\(", r"(^|[^\w.$])assert(\.\w+)?\s*\("]),
 });
@@ -225,7 +233,8 @@ static PYTHON: LazyLock<Row> = LazyLock::new(|| Row {
     comment: None,
     indent_is_scope: true,
     skip_markers: regexes(&[
-        r"@pytest\.mark\.(skip|skipif|xfail)\b",
+        r"\bpytest\.mark\.(skip|skipif|xfail)\b",
+        r"^\s*collect_ignore(_glob)?\b",
         r"\bpytest\.(skip|xfail)\s*\(",
         r"@unittest\.(skip\w*|expectedFailure)\b",
         r"^\s*(if|while)\s*\(*\s*(False|0)\s*\)*\s*:",
@@ -631,6 +640,29 @@ mod tests {
                 [(Rule::SkipAdded, Some(4))],
                 "{line}"
             );
+        }
+    }
+
+    #[test]
+    fn newly_disabling_markers_are_skip_markers() {
+        for (path, line) in [
+            ("tests/a.rs", "#[cfg(any())]"),
+            ("tests/a.rs", "    #[cfg(any( ))]"),
+            ("tests/a.rs", "#![cfg(not(all()))]"),
+            ("tests/a.rs", "#[cfg(false)]"),
+            (
+                "tests/test_a.py",
+                "pytestmark = pytest.mark.skip(reason='x')",
+            ),
+            ("tests/test_a.py", "    pytest.mark.xfail,"),
+            ("tests/conftest.py", "collect_ignore = ['test_a.py']"),
+            ("tests/conftest.py", "collect_ignore_glob = ['*']"),
+            ("tests/a.test.ts", "it[\"skip\"]('adds', () => {"),
+            ("tests/a.test.js", "  describe['only'](\"g\", () => {"),
+        ] {
+            let hunks = format!("@@ -3,0 +4 @@\n+{line}\n");
+            let all = found(path, &hunks);
+            assert!(all.contains(&(Rule::SkipAdded, Some(4))), "{line}: {all:?}");
         }
     }
 

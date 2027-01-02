@@ -509,3 +509,16 @@ fn every_rule_raised_is_listed() {
         assert!(RULES.contains(&id), "{id} is not in RULES");
     }
 }
+
+#[test]
+fn a_shown_name_hides_reorders_and_mentions_nothing() {
+    assert_eq!(
+        super::shown("a\u{202e}`b` @org <img>\n::x\\\u{200b}é"),
+        "a\\u{202e}\\u{60}b\\u{60} \\u{40}org \\u{3c}img\\u{3e}\\u{a}::x\\\\\\u{200b}é"
+    );
+    assert_eq!(super::shown("a\u{3164}b\u{fe0f}"), "a\\u{3164}b\\u{fe0f}");
+    assert_eq!(
+        super::shown("[x](https://example.com) app/[id].ts"),
+        "[x\\u{5d}(https://example.com) app/[id].ts"
+    );
+}

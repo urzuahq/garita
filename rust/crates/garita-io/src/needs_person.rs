@@ -13,7 +13,7 @@ use garita_core::ObjectId;
 use garita_core::config::{CheckForm, Config};
 use garita_core::forge::Forge;
 use garita_core::forge::github::{PullRequest, Reader};
-use garita_core::forge::needs_person::{self, Need};
+use garita_core::forge::needs_person::{self, Need, shown};
 use garita_core::judge::DECIDER_RULE;
 use garita_core::report::{Examined, Report, RunContext, RunError, Severity};
 use garita_core::risk::{RiskPolicy, Touched};
@@ -62,10 +62,32 @@ struct Located {
     hostname: Option<String>,
 }
 
+/// The single branch ref `target` names, never a bare name git would read as a pushed tag of the
+/// same name: the target is a branch, so a tag standing in for it, or an ambiguous name, is refused.
+fn branch_ref(root: &Path, target: &str) -> Result<String, RunError> {
+    match git::matching_refs(root, target)
+        .map_err(|e| RunError::environment(e.to_string()))?
+        .as_slice()
+    {
+        [] => Err(RunError::usage(format!(
+            "the target `{target}` names no ref; fetch it first"
+        ))),
+        [one] if one.starts_with("refs/tags/") => Err(RunError::usage(format!(
+            "the target `{target}` names the tag `{one}`, not a branch; name the branch, such as refs/remotes/origin/main"
+        ))),
+        [one] => Ok(one.clone()),
+        many => Err(RunError::usage(format!(
+            "the target `{target}` is ambiguous; it names {}. Name the full ref, such as refs/remotes/origin/main",
+            many.join(", ")
+        ))),
+    }
+}
+
 fn locate(request: &Request) -> Result<Located, RunError> {
     let root = git::root(&request.dir).map_err(|e| RunError::environment(e.to_string()))?;
     let target = &request.target;
-    let tip = match git::resolve_commit(&root, target) {
+    let full = branch_ref(&root, target)?;
+    let tip = match git::resolve_commit(&root, &full) {
         Ok(Some(tip)) => tip,
         Ok(None) => {
             return Err(RunError::usage(format!(
@@ -75,7 +97,7 @@ fn locate(request: &Request) -> Result<Located, RunError> {
         Err(e) => return Err(RunError::environment(e.to_string())),
     };
     let (remote, branch) =
-        split_ref(&root, target).map_err(|e| RunError::environment(e.to_string()))?;
+        split_ref(&root, &full).map_err(|e| RunError::environment(e.to_string()))?;
     let Some(branch) = branch else {
         return Err(RunError::usage(format!(
             "the target `{target}` names no branch; name it, such as origin/main"
@@ -255,7 +277,8 @@ fn from_git(root: &Path, tip: &ObjectId, pr: &PullRequest) -> Vec<Need> {
             let rule = m.rule.as_deref().unwrap_or_default();
             needs.push(Need::Escalation(format!(
                 "`{rule}` in `{}` raises the change to class `{}`",
-                m.path, m.class
+                shown(&m.path),
+                m.class
             )));
         }
     }
@@ -369,69 +392,69 @@ fn content_needs(
     head: &str,
     on_target: &dyn Fn(&Value) -> Result<(), String>,
 ) -> Result<Vec<Need>, String> {
-    let shown = file.display();
+    let report_file = file.display();
     let size = std::fs::metadata(file)
-        .map_err(|e| format!("the needs report {shown} cannot be read: {e}"))?
+        .map_err(|e| format!("the needs report {report_file} cannot be read: {e}"))?
         .len();
     if size > NEEDS_MAX_BYTES {
         return Err(format!(
-            "the needs report {shown} is over {NEEDS_MAX_BYTES} bytes"
+            "the needs report {report_file} is over {NEEDS_MAX_BYTES} bytes"
         ));
     }
     let text = std::fs::read_to_string(file)
-        .map_err(|e| format!("the needs report {shown} cannot be read: {e}"))?;
+        .map_err(|e| format!("the needs report {report_file} cannot be read: {e}"))?;
     let report: Value = serde_json::from_str(&text)
-        .map_err(|e| format!("the needs report {shown} is not JSON: {e}"))?;
+        .map_err(|e| format!("the needs report {report_file} is not JSON: {e}"))?;
     let status = report["status"].as_str().unwrap_or_default();
+    // The status is the tool's own word (RFC-13 §5); garita takes only `not-run` (and a missing or
+    // errored status) as "did not complete", never enforcing a vocabulary on it.
     if status.is_empty() || status == "not-run" || !report["error"].is_null() {
         return Err(format!(
-            "the needs report {shown} has status `{status}`, so its findings may be missing"
+            "the needs report {report_file} has status `{}`, so its findings may be missing",
+            shown(status)
         ));
     }
     match report["commit"].as_str() {
         Some(commit) if commit == head => {}
         Some(commit) => {
             return Err(format!(
-                "the needs report {shown} is of commit {commit}, not the head {head}"
+                "the needs report {report_file} is of commit {}, not the head {head}",
+                shown(commit)
             ));
         }
         None => {
             return Err(format!(
-                "the needs report {shown} names no commit, so it may not be of the head {head}"
+                "the needs report {report_file} names no commit, so it may not be of the head {head}"
             ));
         }
     }
     let findings = report["findings"]
         .as_array()
-        .ok_or_else(|| format!("the needs report {shown} has no findings list"))?;
+        .ok_or_else(|| format!("the needs report {report_file} has no findings list"))?;
     let mut out = Vec::new();
     for f in findings {
         let Some(needs) = f.get("needs").filter(|n| !n.is_null()) else {
-            let rule = f["rule"].as_str().unwrap_or_default();
-            if rule.rsplit('/').next() == Some(DECIDER_RULE) {
-                return Err(format!(
-                    "the needs report {shown} has a `{rule}` finding that names no group, so \
-                     there is no group whose approvals could meet it"
-                ));
+            if let Some(need) = need_without_group(f, &report_file)? {
+                out.push(need);
             }
             continue;
         };
         let group = needs["group"]
             .as_str()
             .filter(|g| !g.is_empty())
-            .ok_or_else(|| format!("the needs report {shown} has a need with no group"))?;
+            .ok_or_else(|| format!("the needs report {report_file} has a need with no group"))?;
         let rule = f["rule"].as_str().unwrap_or("?");
         let place = f["file"]
             .as_str()
-            .map_or_else(String::new, |p| format!(" in `{p}`"));
-        let from = format!("`{rule}`{place}");
-        let group = group.to_string();
+            .map_or_else(String::new, |p| format!(" in `{}`", shown(p)));
+        let from = format!("`{}`{place}", shown(rule));
+        let group = shown(group);
         let mut unknown: Vec<String> = needs
             .as_object()
             .into_iter()
             .flat_map(|o| o.keys())
             .filter(|k| !NEED_FIELDS.contains(&k.as_str()))
-            .cloned()
+            .map(|k| shown(k))
             .collect();
         let logins = logins(&needs["logins"]).unwrap_or_else(|| {
             unknown.push("logins".to_string());
@@ -439,7 +462,7 @@ fn content_needs(
         });
         if !logins.is_empty() {
             on_target(&needs["resolved_at"]).map_err(|why| {
-                format!("{why} (who may meet group `{group}`, in the needs report {shown})")
+                format!("{why} (who may meet group `{group}`, in the needs report {report_file})")
             })?;
         }
         out.push(if unknown.is_empty() {
@@ -457,6 +480,46 @@ fn content_needs(
         });
     }
     Ok(out)
+}
+
+/// The need a finding with no `needs` object implies: `Err` for a decider finding that names no
+/// group, since approvals could never meet it; an unreadable need for a record urzua could not
+/// read, so that what it decides is unknown; `None` for any other finding, which is urzua's own
+/// check's to fail.
+fn need_without_group(f: &Value, shown_at: &dyn std::fmt::Display) -> Result<Option<Need>, String> {
+    let rule = f["rule"].as_str().unwrap_or_default();
+    if rule.rsplit('/').next() == Some(DECIDER_RULE) {
+        return Err(format!(
+            "the needs report {shown_at} has a `{}` finding that names no group, so there is no \
+             group whose approvals could meet it",
+            shown(rule)
+        ));
+    }
+    if !unreadable_record(rule, f) {
+        return Ok(None);
+    }
+    let place = f["file"]
+        .as_str()
+        .map_or_else(String::new, |p| format!(" `{}`", shown(p)));
+    let message = f["message"].as_str().unwrap_or("no reason given");
+    Ok(Some(Need::Unreadable(format!(
+        "the record{place} could not be read (`{}`): {}",
+        shown(rule),
+        shown(message)
+    ))))
+}
+
+/// Whether a finding says urzua could not read a record: a link in a record's place, or a header
+/// it could not parse. `header.required-fields` also reports one absent field, and then suggests
+/// the edit that adds it; without that suggestion no field was read. urzua doesn't promise that
+/// difference. Once it reports an unreadable record under `diff.decider-required`, with its group,
+/// this function has nothing left to do.
+fn unreadable_record(rule: &str, f: &Value) -> bool {
+    match rule.rsplit('/').next() {
+        Some("identity.record-symlink-escapes") => true,
+        Some("header.required-fields") => f["suggested_action"].is_null(),
+        _ => false,
+    }
 }
 
 /// The logins a need lists: none when it has no list, `None` when it is not a list of names.

@@ -170,7 +170,7 @@ jobs:
           flags=(--post)
           if [ "$ONLY_FAILURE" = true ]; then flags+=(--only-failure); fi
           rc=0
-          "$RUNNER_TEMP/garita/garita" needs-person --pr "$PR" --target origin/main "${flags[@]}" \
+          "$RUNNER_TEMP/garita/garita" needs-person --pr "$PR" --target refs/remotes/origin/main "${flags[@]}" \
             --needs "$RUNNER_TEMP/needs.json" || rc=$?
           # 1 is a failing status, posted; anything else means nothing was posted.
           if [ "$rc" -gt 1 ]; then
